@@ -1,7 +1,6 @@
 import { NavLink } from "react-router-dom";
-import { Car, FileBarChart2, LayoutDashboard, Map, Radio, UserCog, Users, Wrench, type LucideIcon } from "lucide-react";
+import { Car, FileBarChart2, LayoutDashboard, Map, Radio, ShieldCheck, UserCog, Users, Wallet, Wrench, type LucideIcon } from "lucide-react";
 
-import kotanLogo from "@/assets/logo.svg";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/context/AuthContext";
 import { tieneAccesoModulo } from "@/utils/permisos";
@@ -27,6 +26,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/inventario", label: "Inventario GPS", icon: Radio, modulo: "inventario" },
   { to: "/mantenimientos", label: "Mantenimientos", icon: Wrench, modulo: "mantenimientos" },
   { to: "/reportes", label: "Reportes", icon: FileBarChart2, modulo: "reportes" },
+  { to: "/finanzas", label: "Finanzas", icon: Wallet, modulo: "finanzas" },
   { to: "/usuarios", label: "Usuarios", icon: UserCog, soloAdmin: true },
 ];
 
@@ -64,15 +64,13 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
 
 export function SidebarBrand() {
   return (
-    <div className="flex h-14 items-center gap-2.5 border-b border-sidebar-border px-4">
-      <img
-        src={kotanLogo}
-        alt="KOTAN Seguridad Digital"
-        className="h-8 w-8 object-contain rounded-full shadow-sm"
-      />
+    <div className="flex h-14 items-center gap-2 border-b border-sidebar-border px-4">
+      <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+        <ShieldCheck className="h-4 w-4" />
+      </div>
       <div className="leading-tight">
-        <p className="text-sm font-bold text-sidebar-foreground tracking-tight">KOTAN Fleet</p>
-        <p className="text-[11px] font-medium text-sidebar-foreground/60">Seguridad Digital</p>
+        <p className="text-sm font-semibold text-sidebar-foreground">KOTAN Fleet</p>
+        <p className="text-xs text-sidebar-foreground/60">Seguridad Digital</p>
       </div>
     </div>
   );

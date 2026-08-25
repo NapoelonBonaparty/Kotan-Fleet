@@ -7,10 +7,10 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  Timestamp,
   updateDoc,
   where,
   type Unsubscribe,
-  type Timestamp,
 } from "firebase/firestore";
 
 import { db } from "@/lib/firebase";
@@ -30,6 +30,15 @@ export interface VehiculoFormData {
   clienteId: string;
   estatus: EstatusVehiculo;
   kilometrajeActual?: number;
+  cuotaMensual?: number;
+  /** "YYYY-MM-DD" del input type="date", o vacío para usar fechaCreacion como referencia de cobro. */
+  fechaInicioCobroStr?: string;
+}
+
+function fechaInicioCobroATimestamp(fechaStr?: string): Timestamp | null {
+  if (!fechaStr) return null;
+  // Mediodía local evita que la fecha "se corra" un día por la conversión a UTC (mismo patrón que mantenimientoService.ts).
+  return Timestamp.fromDate(new Date(`${fechaStr}T12:00:00`));
 }
 
 /** Suscripción en tiempo real a la colección "vehiculos". */
@@ -51,10 +60,13 @@ export async function placaExists(placas: string, excludeId?: string): Promise<b
 }
 
 export async function crearVehiculo(data: VehiculoFormData): Promise<string> {
+  const { fechaInicioCobroStr, ...resto } = data;
   const nuevo: Omit<Vehiculo, "id"> = {
-    ...data,
+    ...resto,
     placas: normalizePlaca(data.placas),
     gpsId: null,
+    cuotaMensual: data.cuotaMensual || undefined,
+    fechaInicioCobro: fechaInicioCobroATimestamp(fechaInicioCobroStr),
     fechaCreacion: serverTimestamp() as unknown as Timestamp,
   };
   const ref = await addDoc(collection(db, COLLECTIONS.VEHICULOS), nuevo);
@@ -63,7 +75,13 @@ export async function crearVehiculo(data: VehiculoFormData): Promise<string> {
 
 /** Actualiza los datos del vehículo. No toca "gpsId" — eso se maneja en gpsService.ts. */
 export async function actualizarVehiculo(id: string, data: VehiculoFormData): Promise<void> {
-  await updateDoc(doc(db, COLLECTIONS.VEHICULOS, id), { ...data, placas: normalizePlaca(data.placas) });
+  const { fechaInicioCobroStr, ...resto } = data;
+  await updateDoc(doc(db, COLLECTIONS.VEHICULOS, id), {
+    ...resto,
+    placas: normalizePlaca(data.placas),
+    cuotaMensual: data.cuotaMensual || undefined,
+    fechaInicioCobro: fechaInicioCobroATimestamp(fechaInicioCobroStr),
+  });
 }
 
 export async function setEstatusVehiculo(id: string, estatus: EstatusVehiculo): Promise<void> {

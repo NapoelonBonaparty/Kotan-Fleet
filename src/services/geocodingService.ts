@@ -22,7 +22,7 @@ export async function geocodeDireccion(direccion: string): Promise<GeocodeResult
   const address = direccion.trim();
   if (!address) return null;
 
-  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "AIzaSyBHuCOIlcaqylLlveecH32DqTKA10jPW54";
+  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "AIzaSyDmhlM_tmtp_IRUuXlGinSXA-thHSaiuAM";
   if (!apiKey) {
     console.warn("VITE_GOOGLE_MAPS_API_KEY no está configurada; no se puede geocodificar.");
     return null;

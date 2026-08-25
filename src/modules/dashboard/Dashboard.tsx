@@ -14,6 +14,7 @@ import {
   Satellite,
   Unlink,
   Users,
+  Wallet,
   Wrench,
   XCircle,
   type LucideIcon,
@@ -28,6 +29,7 @@ import { subscribeClientes } from "@/services/clienteService";
 import { subscribeDispositivosGps } from "@/services/gpsService";
 import { subscribeHistorialTraspasos } from "@/services/historialGpsService";
 import { subscribeMantenimientos } from "@/services/mantenimientoService";
+import { subscribePagos } from "@/services/pagoService";
 import { listarStaffActivo } from "@/services/usuarioService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
 import {
@@ -39,11 +41,13 @@ import {
   type EstatusGPS,
   type HistorialGpsTraspaso,
   type Mantenimiento,
+  type Pago,
   type TipoEventoGPS,
   type Usuario,
   type Vehiculo,
 } from "@/types";
-import { formatFecha, formatFechaHora } from "@/utils/format";
+import { calcularResumenFinanzas, periodoDeFecha } from "@/utils/facturacion";
+import { formatFecha, formatFechaHora, formatMoneda } from "@/utils/format";
 
 const ESTATUS_GPS_ORDEN: EstatusGPS[] = ["EN_STOCK", "INSTALADO", "EN_REPARACION", "BAJA_DEFECTUOSO", "EXTRAVIADO"];
 
@@ -58,7 +62,7 @@ const ICONO_EVENTO: Record<TipoEventoGPS, LucideIcon> = {
 
 interface KpiTileProps {
   label: string;
-  value: number;
+  value: number | string;
   hint: string;
   icon: LucideIcon;
   /** Resalta la tarjeta en ámbar cuando el número representa algo que requiere atención. */
@@ -95,16 +99,20 @@ export default function Dashboard() {
   const [mantenimientos, setMantenimientos] = useState<Mantenimiento[]>([]);
   const [historial, setHistorial] = useState<HistorialGpsTraspaso[]>([]);
   const [tecnicos, setTecnicos] = useState<Usuario[]>([]);
+  const [pagos, setPagos] = useState<Pago[]>([]);
   const [cargando, setCargando] = useState(true);
   // "Ahora" para calcular mantenimientos vencidos — se fija cada vez que llega una nueva
   // instantánea de mantenimientos (no en cada render): React no permite leer Date.now()
   // directamente al renderizar (rompe la pureza del render), así que se captura en el callback
   // del listener, que sí es un buen lugar para efectos secundarios.
   const [horaCorte, setHoraCorte] = useState(0);
+  // "YYYY-MM" de hoy, para el KPI de cartera vencida — mismo motivo que horaCorte (ver
+  // src/utils/facturacion.ts).
+  const [periodoHoy, setPeriodoHoy] = useState<string | null>(null);
 
   useEffect(() => {
     let fuentesListas = 0;
-    const TOTAL_FUENTES = 5;
+    const TOTAL_FUENTES = 6;
     function marcarLista() {
       fuentesListas += 1;
       if (fuentesListas >= TOTAL_FUENTES) setCargando(false);
@@ -134,6 +142,11 @@ export default function Dashboard() {
       setHistorial(data);
       marcarLista();
     }, manejarError);
+    const unsubPagos = subscribePagos((data) => {
+      setPagos(data);
+      setPeriodoHoy(periodoDeFecha(new Date()));
+      marcarLista();
+    }, manejarError);
     listarStaffActivo().then(setTecnicos).catch(manejarError);
 
     return () => {
@@ -142,6 +155,7 @@ export default function Dashboard() {
       unsubDispositivos();
       unsubMantenimientos();
       unsubHistorial();
+      unsubPagos();
     };
   }, []);
 
@@ -168,6 +182,13 @@ export default function Dashboard() {
       mantenimientosVencidos,
     };
   }, [clientes, vehiculos, dispositivos, mantenimientos, horaCorte]);
+
+  // Cartera vencida — mismo cálculo que usa el módulo de Finanzas (ver facturacion.ts), para que
+  // el KPI de aquí y el estado de cuenta de allá nunca se desalineen.
+  const resumenFinanzas = useMemo(
+    () => (periodoHoy ? calcularResumenFinanzas(clientes, vehiculos, pagos, periodoHoy) : null),
+    [clientes, vehiculos, pagos, periodoHoy],
+  );
 
   const gpsPorEstatus = useMemo(() => {
     const conteo: Record<EstatusGPS, number> = {
@@ -208,7 +229,7 @@ export default function Dashboard() {
         </Card>
       ) : (
         <div className="space-y-6">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             <KpiTile label="Clientes activos" value={kpis.clientesActivos} hint={`de ${kpis.clientesTotal} registrados`} icon={Users} />
             <KpiTile label="Vehículos activos" value={kpis.vehiculosActivos} hint={`de ${kpis.vehiculosTotal} registrados`} icon={Car} />
             <KpiTile label="GPS instalados" value={kpis.gpsInstalados} hint={`${kpis.gpsEnStock} en stock`} icon={Satellite} />
@@ -232,6 +253,17 @@ export default function Dashboard() {
               hint="en reparación, extraviados o de baja"
               icon={PackageX}
               alerta={kpis.gpsAtencion > 0}
+            />
+            <KpiTile
+              label="Cartera vencida"
+              value={formatMoneda(resumenFinanzas?.totalAdeudado ?? 0)}
+              hint={
+                resumenFinanzas && resumenFinanzas.clientesAtrasados > 0
+                  ? `${resumenFinanzas.clientesAtrasados} cliente${resumenFinanzas.clientesAtrasados === 1 ? "" : "s"} atrasado${resumenFinanzas.clientesAtrasados === 1 ? "" : "s"}`
+                  : "todos al corriente"
+              }
+              icon={Wallet}
+              alerta={(resumenFinanzas?.totalAdeudado ?? 0) > 0}
             />
           </div>
 

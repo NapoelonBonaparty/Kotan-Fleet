@@ -39,6 +39,8 @@ const vacio = (clienteIdPorDefecto?: string): VehiculoFormData => ({
   clienteId: clienteIdPorDefecto ?? "",
   estatus: "Activo",
   kilometrajeActual: undefined,
+  cuotaMensual: undefined,
+  fechaInicioCobroStr: "",
 });
 
 interface VehicleFormDialogProps {
@@ -89,6 +91,8 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
         clienteId: vehiculo.clienteId,
         estatus: vehiculo.estatus,
         kilometrajeActual: vehiculo.kilometrajeActual,
+        cuotaMensual: vehiculo.cuotaMensual,
+        fechaInicioCobroStr: vehiculo.fechaInicioCobro ? vehiculo.fechaInicioCobro.toDate().toISOString().slice(0, 10) : "",
       });
 
       const marcaConocida = MARCAS_VEHICULO.includes(vehiculo.marca);
@@ -487,6 +491,36 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                   value={form.kilometrajeActual ?? ""}
                   onChange={(e) => update("kilometrajeActual", e.target.value ? Number(e.target.value) : undefined)}
                 />
+              </div>
+
+              <div className="space-y-3 rounded-md border bg-muted/20 p-3 sm:col-span-2">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Facturación del servicio de monitoreo (opcional) — solo llénalo si quieres que este vehículo aparezca en Finanzas.
+                </p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="cuotaMensual">Cuota mensual (MXN)</Label>
+                    <Input
+                      id="cuotaMensual"
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={form.cuotaMensual ?? ""}
+                      onChange={(e) => update("cuotaMensual", e.target.value ? Number(e.target.value) : undefined)}
+                      placeholder="Sin cuota configurada"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="fechaInicioCobro">Cobra desde</Label>
+                    <Input
+                      id="fechaInicioCobro"
+                      type="date"
+                      value={form.fechaInicioCobroStr}
+                      onChange={(e) => update("fechaInicioCobroStr", e.target.value)}
+                    />
+                    <p className="text-xs text-muted-foreground">Vacío = se usa la fecha en que se registró el vehículo.</p>
+                  </div>
+                </div>
               </div>
             </fieldset>
 

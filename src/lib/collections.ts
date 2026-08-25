@@ -6,4 +6,5 @@ export const COLLECTIONS = {
   HISTORIAL_GPS_TRASPASOS: "historial_gps_traspasos",
   MANTENIMIENTOS: "mantenimientos",
   USUARIOS: "usuarios",
+  PAGOS: "pagos",
 } as const;

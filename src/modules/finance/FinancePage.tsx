@@ -1,0 +1,426 @@
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, ChevronDown, ChevronRight, CreditCard, Loader2, Pencil, Plus, Search, Wallet } from "lucide-react";
+import { toast } from "sonner";
+
+import { PageContainer } from "@/components/layout/PageContainer";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
+import { PaymentFormDialog } from "@/modules/finance/PaymentFormDialog";
+import { subscribeClientes } from "@/services/clienteService";
+import { subscribePagos } from "@/services/pagoService";
+import { subscribeVehiculos } from "@/services/vehiculoService";
+import { CONCEPTO_PAGO_LABELS, CONCEPTOS_PAGO, METODO_PAGO_LABELS, type Cliente, type ConceptoPago, type Pago, type Vehiculo } from "@/types";
+import { calcularResumenFinanzas, etiquetaPeriodo, periodoDeFecha } from "@/utils/facturacion";
+import { formatFecha, formatMoneda } from "@/utils/format";
+
+type FiltroCuenta = "Todos" | "Atrasados" | "Al corriente";
+
+/**
+ * Módulo de Finanzas (Paso 8): registrar pagos ligados a cliente/vehículo(s), y ver de un vistazo
+ * quién está al corriente y quién debe. Toda la lógica de atrasos vive en src/utils/facturacion.ts
+ * — un vehículo solo "debe" si tiene cuotaMensual configurada (ver VehicleFormDialog).
+ */
+export default function FinancePage() {
+  const [clientes, setClientes] = useState<Cliente[]>([]);
+  const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
+  const [pagos, setPagos] = useState<Pago[]>([]);
+  const [cargando, setCargando] = useState(true);
+  // "Hoy" en formato "YYYY-MM" para comparar contra los períodos facturables — se fija al llegar
+  // la primera instantánea de pagos, nunca directamente en un useMemo (ver facturacion.ts).
+  const [periodoHoy, setPeriodoHoy] = useState<string | null>(null);
+
+  const [busquedaCuenta, setBusquedaCuenta] = useState("");
+  const [filtroCuenta, setFiltroCuenta] = useState<FiltroCuenta>("Todos");
+  const [expandidos, setExpandidos] = useState<Set<string>>(new Set());
+
+  const [busquedaPagos, setBusquedaPagos] = useState("");
+  const [filtroConcepto, setFiltroConcepto] = useState<"Todos" | ConceptoPago>("Todos");
+
+  const [dialogAbierto, setDialogAbierto] = useState(false);
+  const [pagoEditando, setPagoEditando] = useState<Pago | null>(null);
+  const [clienteParaNuevoPago, setClienteParaNuevoPago] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    let fuentesListas = 0;
+    function marcarLista() {
+      fuentesListas += 1;
+      if (fuentesListas >= 3) setCargando(false);
+    }
+    function manejarError(error: unknown) {
+      console.error(error);
+      toast.error("No se pudo cargar la información de Finanzas.");
+    }
+
+    const unsubClientes = subscribeClientes((data) => {
+      setClientes(data);
+      marcarLista();
+    }, manejarError);
+    const unsubVehiculos = subscribeVehiculos((data) => {
+      setVehiculos(data);
+      marcarLista();
+    }, manejarError);
+    const unsubPagos = subscribePagos((data) => {
+      setPagos(data);
+      setPeriodoHoy(periodoDeFecha(new Date()));
+      marcarLista();
+    }, manejarError);
+
+    return () => {
+      unsubClientes();
+      unsubVehiculos();
+      unsubPagos();
+    };
+  }, []);
+
+  const clientesPorId = useMemo(() => new Map(clientes.map((c) => [c.id, c])), [clientes]);
+  const vehiculosPorId = useMemo(() => new Map(vehiculos.map((v) => [v.id, v])), [vehiculos]);
+
+  const resumen = useMemo(
+    () => (periodoHoy ? calcularResumenFinanzas(clientes, vehiculos, pagos, periodoHoy) : null),
+    [clientes, vehiculos, pagos, periodoHoy],
+  );
+
+  const cobradoEsteMes = useMemo(() => {
+    if (!periodoHoy) return 0;
+    return pagos.filter((p) => periodoDeFecha(p.fechaPago.toDate()) === periodoHoy).reduce((sum, p) => sum + p.monto, 0);
+  }, [pagos, periodoHoy]);
+
+  const filasFiltradas = useMemo(() => {
+    const texto = busquedaCuenta.trim().toLowerCase();
+    return (resumen?.filas ?? [])
+      .filter((f) => {
+        if (filtroCuenta === "Atrasados" && f.resumen.alCorriente) return false;
+        if (filtroCuenta === "Al corriente" && !f.resumen.alCorriente) return false;
+        if (!texto) return true;
+        return f.cliente.nombreCompleto.toLowerCase().includes(texto) || (f.cliente.empresaRazonSocial ?? "").toLowerCase().includes(texto);
+      })
+      .slice()
+      .sort((a, b) => {
+        if (a.resumen.alCorriente !== b.resumen.alCorriente) return a.resumen.alCorriente ? 1 : -1;
+        return b.resumen.montoAdeudado - a.resumen.montoAdeudado;
+      });
+  }, [resumen, busquedaCuenta, filtroCuenta]);
+
+  const pagosFiltrados = useMemo(() => {
+    const texto = busquedaPagos.trim().toLowerCase();
+    return pagos.filter((p) => {
+      if (filtroConcepto !== "Todos" && p.concepto !== filtroConcepto) return false;
+      if (!texto) return true;
+      const cliente = clientesPorId.get(p.clienteId);
+      return (
+        (cliente?.nombreCompleto ?? "").toLowerCase().includes(texto) ||
+        (p.referencia ?? "").toLowerCase().includes(texto) ||
+        p.vehiculoIds.some((id) => (vehiculosPorId.get(id)?.placas ?? "").toLowerCase().includes(texto))
+      );
+    });
+  }, [pagos, busquedaPagos, filtroConcepto, clientesPorId, vehiculosPorId]);
+
+  function alternarExpandido(clienteId: string) {
+    setExpandidos((prev) => {
+      const siguiente = new Set(prev);
+      if (siguiente.has(clienteId)) siguiente.delete(clienteId);
+      else siguiente.add(clienteId);
+      return siguiente;
+    });
+  }
+
+  function abrirNuevoPago(clienteId?: string) {
+    setPagoEditando(null);
+    setClienteParaNuevoPago(clienteId);
+    setDialogAbierto(true);
+  }
+
+  function abrirEditarPago(pago: Pago) {
+    setPagoEditando(pago);
+    setClienteParaNuevoPago(undefined);
+    setDialogAbierto(true);
+  }
+
+  return (
+    <PageContainer
+      title="Finanzas"
+      description="Mensualidades de monitoreo, quién está al corriente y quién debe."
+      actions={
+        <Button size="sm" onClick={() => abrirNuevoPago()}>
+          <Plus className="h-4 w-4" />
+          Registrar pago
+        </Button>
+      }
+    >
+      <div className="mb-4 grid gap-4 sm:grid-cols-3">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Cartera vencida</CardTitle>
+            <AlertTriangle className={cn("h-4 w-4", (resumen?.totalAdeudado ?? 0) > 0 ? "text-warning" : "text-muted-foreground")} />
+          </CardHeader>
+          <CardContent>
+            <div className={cn("text-2xl font-bold", (resumen?.totalAdeudado ?? 0) > 0 && "text-warning")}>
+              {formatMoneda(resumen?.totalAdeudado ?? 0)}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {resumen && resumen.clientesAtrasados > 0
+                ? `${resumen.clientesAtrasados} de ${resumen.clientesFacturables} clientes atrasados`
+                : "todos al corriente"}
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Cobrado este mes</CardTitle>
+            <Wallet className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{formatMoneda(cobradoEsteMes)}</div>
+            <p className="mt-1 text-xs text-muted-foreground">suma de pagos con fecha de este mes</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">Clientes facturados</CardTitle>
+            <CreditCard className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{resumen?.clientesFacturables ?? 0}</div>
+            <p className="mt-1 text-xs text-muted-foreground">con al menos un vehículo con cuota configurada</p>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Tabs defaultValue="cuenta">
+        <TabsList>
+          <TabsTrigger value="cuenta">
+            <Wallet className="h-3.5 w-3.5" />
+            Estado de cuenta
+          </TabsTrigger>
+          <TabsTrigger value="pagos">
+            <CreditCard className="h-3.5 w-3.5" />
+            Historial de pagos
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="cuenta">
+          <Card>
+            <CardContent className="space-y-4 pt-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="relative sm:max-w-sm sm:flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input value={busquedaCuenta} onChange={(e) => setBusquedaCuenta(e.target.value)} placeholder="Buscar cliente…" className="pl-9" />
+                </div>
+                <Select value={filtroCuenta} onValueChange={(v) => setFiltroCuenta(v as FiltroCuenta)}>
+                  <SelectTrigger className="sm:w-44">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Todos">Todos</SelectItem>
+                    <SelectItem value="Atrasados">Atrasados</SelectItem>
+                    <SelectItem value="Al corriente">Al corriente</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <p className="text-xs text-muted-foreground">
+                Solo se listan clientes con al menos un vehículo con cuota configurada — para agregar uno, edítalo desde Vehículos.
+              </p>
+
+              <div className="rounded-md border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead />
+                      <TableHead>Cliente</TableHead>
+                      <TableHead>Vehículos</TableHead>
+                      <TableHead>Estatus</TableHead>
+                      <TableHead>Atraso</TableHead>
+                      <TableHead>Adeudo</TableHead>
+                      <TableHead className="text-right">Acciones</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {cargando && (
+                      <TableRow>
+                        <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
+                          <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    {!cargando && filasFiltradas.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
+                          {resumen && resumen.clientesFacturables === 0
+                            ? "Aún no hay ningún vehículo con cuota configurada."
+                            : "No hay clientes que coincidan con los filtros."}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    {!cargando &&
+                      filasFiltradas.map((fila) => {
+                        const expandido = expandidos.has(fila.cliente.id);
+                        return (
+                          <Fragment key={fila.cliente.id}>
+                            <TableRow>
+                              <TableCell className="w-8">
+                                <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => alternarExpandido(fila.cliente.id)}>
+                                  {expandido ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                                  <span className="sr-only">Ver detalle</span>
+                                </Button>
+                              </TableCell>
+                              <TableCell className="text-sm font-medium">
+                                {fila.cliente.nombreCompleto}
+                                {fila.cliente.empresaRazonSocial && (
+                                  <div className="text-xs font-normal text-muted-foreground">{fila.cliente.empresaRazonSocial}</div>
+                                )}
+                              </TableCell>
+                              <TableCell className="text-sm text-muted-foreground">{fila.resumen.vehiculosFacturables}</TableCell>
+                              <TableCell>
+                                <Badge variant={fila.resumen.alCorriente ? "success" : "warning"}>
+                                  {fila.resumen.alCorriente ? "Al corriente" : "Atrasado"}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="text-sm text-muted-foreground">
+                                {fila.resumen.mesesAtrasoMax > 0 ? `${fila.resumen.mesesAtrasoMax} mes${fila.resumen.mesesAtrasoMax === 1 ? "" : "es"}` : "—"}
+                              </TableCell>
+                              <TableCell className="text-sm font-medium">{formatMoneda(fila.resumen.montoAdeudado)}</TableCell>
+                              <TableCell className="text-right">
+                                <Button variant="ghost" size="sm" onClick={() => abrirNuevoPago(fila.cliente.id)}>
+                                  Registrar pago
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                            {expandido && (
+                              <TableRow>
+                                <TableCell />
+                                <TableCell colSpan={6} className="bg-muted/20 py-3">
+                                  <div className="space-y-1.5">
+                                    {fila.vehiculos.map(({ vehiculo, estado }) => (
+                                      <div key={vehiculo.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                        <span className="font-mono font-medium">{vehiculo.placas}</span>
+                                        <span className="text-muted-foreground">{formatMoneda(estado.cuotaMensual)}/mes</span>
+                                        {estado.mesesAtrasados > 0 ? (
+                                          <span className="text-warning-foreground">
+                                            Debe {estado.periodosVencidos.map(etiquetaPeriodo).join(", ")} — {formatMoneda(estado.montoAdeudado)}
+                                          </span>
+                                        ) : (
+                                          <span className="text-muted-foreground">Al corriente</span>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </TableCell>
+                              </TableRow>
+                            )}
+                          </Fragment>
+                        );
+                      })}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="pagos">
+          <Card>
+            <CardContent className="space-y-4 pt-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="relative sm:max-w-sm sm:flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={busquedaPagos}
+                    onChange={(e) => setBusquedaPagos(e.target.value)}
+                    placeholder="Buscar por cliente, placa o referencia…"
+                    className="pl-9"
+                  />
+                </div>
+                <Select value={filtroConcepto} onValueChange={(v) => setFiltroConcepto(v as "Todos" | ConceptoPago)}>
+                  <SelectTrigger className="sm:w-48">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Todos">Todos los conceptos</SelectItem>
+                    {CONCEPTOS_PAGO.map((c) => (
+                      <SelectItem key={c} value={c}>
+                        {CONCEPTO_PAGO_LABELS[c]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="overflow-x-auto rounded-md border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Fecha</TableHead>
+                      <TableHead>Cliente</TableHead>
+                      <TableHead>Vehículo(s)</TableHead>
+                      <TableHead>Concepto</TableHead>
+                      <TableHead>Período(s)</TableHead>
+                      <TableHead>Monto</TableHead>
+                      <TableHead>Método</TableHead>
+                      <TableHead className="text-right">Acciones</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {cargando && (
+                      <TableRow>
+                        <TableCell colSpan={8} className="py-10 text-center text-sm text-muted-foreground">
+                          <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    {!cargando && pagosFiltrados.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={8} className="py-10 text-center text-sm text-muted-foreground">
+                          {busquedaPagos ? "No hay pagos que coincidan con la búsqueda." : "Aún no hay pagos registrados."}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    {!cargando &&
+                      pagosFiltrados.map((p) => {
+                        const cliente = clientesPorId.get(p.clienteId);
+                        const placas = p.vehiculoIds.map((id) => vehiculosPorId.get(id)?.placas ?? "—").join(", ");
+                        return (
+                          <TableRow key={p.id}>
+                            <TableCell className="text-sm text-muted-foreground">{formatFecha(p.fechaPago)}</TableCell>
+                            <TableCell className="text-sm">{cliente?.nombreCompleto ?? "—"}</TableCell>
+                            <TableCell className="font-mono text-sm text-muted-foreground">{placas || "General"}</TableCell>
+                            <TableCell className="text-sm">{CONCEPTO_PAGO_LABELS[p.concepto]}</TableCell>
+                            <TableCell className="text-sm text-muted-foreground">{p.periodos.map(etiquetaPeriodo).join(", ") || "—"}</TableCell>
+                            <TableCell className="text-sm font-medium">{formatMoneda(p.monto)}</TableCell>
+                            <TableCell className="text-sm text-muted-foreground">{METODO_PAGO_LABELS[p.metodoPago]}</TableCell>
+                            <TableCell className="text-right">
+                              <Button variant="ghost" size="icon" onClick={() => abrirEditarPago(p)}>
+                                <Pencil className="h-4 w-4" />
+                                <span className="sr-only">Editar</span>
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      <PaymentFormDialog
+        open={dialogAbierto}
+        onOpenChange={setDialogAbierto}
+        pago={pagoEditando}
+        clientes={clientes}
+        vehiculos={vehiculos}
+        pagos={pagos}
+        periodoHoy={periodoHoy}
+        clienteIdInicial={clienteParaNuevoPago}
+      />
+    </PageContainer>
+  );
+}

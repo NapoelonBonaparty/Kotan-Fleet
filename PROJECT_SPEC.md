@@ -193,6 +193,9 @@ src/
 | 6 | Módulo de Mantenimientos y traspasos (swap de GPS) | ✅ Hecho — ver sección 9.5 |
 | 7 | Dashboard con datos reales y exportación de reportes (PDF/Excel) | ✅ Hecho — ver sección 9.6 |
 | 8 | Módulo de Usuarios completo: alta de cuentas y permisos por módulo por persona | ✅ Hecho — ver sección 9.7 |
+| 9 | Módulo de Finanzas completo: registro de pagos ligados a cliente/vehículo, atrasos y estado de cuenta | ✅ Hecho — ver sección 9.8 |
+| 10 | Corrección de bug de guardado (Firestore + campos vacíos) y escaneo de INE con autocompletado en Clientes | ✅ Hecho — ver sección 9.9 |
+| 11 | Expediente del cliente (vista de detalle de solo lectura) + lightbox para ampliar evidencias (incluida la foto completa de la INE) | ✅ Hecho — ver sección 9.10 |
 
 ### 9.1 Mapa de flota: solo direcciones, no rastreo en tiempo real
 
@@ -221,6 +224,20 @@ en el repo).
 necesitan Storage — se resolvieron guardándose comprimidas directamente en Firestore (ver 9.3).
 Este blocker de Blaze queda sin urgencia; solo volvería a importar si algún día se necesita
 guardar archivos que no quepan ni comprimidos (videos, PDFs pesados, etc.).
+
+**Actualización 2026-08-25 (más tarde), corrección importante: el proyecto SÍ está en plan
+Blaze.** Al entrar a la consola de Firebase para publicar las reglas del módulo de Finanzas
+(Paso 9), la página de resumen del proyecto mostró "Kotan Seguridad · Plan Blaze" con crédito
+promocional de $5,025.45 MXN vigente hasta el 6 de octubre de 2026 — esto contradice todo lo
+documentado arriba en esta sección, y también la razón que se dio en 9.7 para descartar una Cloud
+Function con el Admin SDK. No quedó registro de cuándo ni quién cambió el plan entre sesiones.
+**Esto no obliga a reconstruir nada de lo ya hecho** — la app secundaria de Firebase para crear
+cuentas (9.7) y las evidencias como data URL en Firestore (9.3) siguen funcionando bien y no
+tienen ninguna urgencia de cambiar — pero si en el futuro conviene una Cloud Function (por
+ejemplo, para borrar cuentas de Auth de verdad en vez de solo desactivarlas, o mover archivos
+pesados a Storage) ya es técnicamente posible sin pedirle nada nuevo al dueño del proyecto. Vale
+la pena que alguien en KOTAN confirme en Configuración → Uso y facturación que efectivamente
+quieren estar en Blaze (con una forma de pago registrada) y que no fue un cambio accidental.
 
 ### 9.3 Evidencias fotográficas (INE, fotos): guardadas en Firestore, no en Storage
 
@@ -423,8 +440,11 @@ correctamente, se avisa explícitamente en el mensaje de error — esa cuenta de
 que completarla desde "Editar", no se puede deshacer desde el cliente.
 
 Alternativa descartada: Cloud Function con el Admin SDK (`admin.auth().createUser`) es el enfoque
-"correcto" de backend, pero requiere plan Blaze (pago por uso) — este proyecto está
-deliberadamente en Spark (gratuito, sección 9.2), así que no es una opción hoy.
+"correcto" de backend; en su momento se descartó porque requiere plan Blaze y este proyecto
+figuraba en Spark. **Corrección (2026-08-25, ver 9.2): el proyecto resultó estar en Blaze** — la
+opción ya es técnicamente viable, pero no hay necesidad real de migrar: la app secundaria de
+Firebase de arriba ya funciona correctamente y evita la complejidad de desplegar y mantener una
+Cloud Function aparte.
 
 **Contraseñas: nunca las maneja el Admin.** No existe (ni puede existir sin Admin SDK) un endpoint
 para que el Admin fije o cambie la contraseña de otra persona directamente. `UserFormDialog`
@@ -455,6 +475,196 @@ Auto-protección: nadie puede cambiarse su propio rol ni desactivar su propia cu
 - No hay borrado de cuentas (ni de Firestore ni de Auth) desde la UI — desactivar (`activo: false`)
   es la única forma de retirar acceso, consistente con el resto del sistema (nada se borra
   permanentemente, ver sección 5).
+
+### 9.8 Módulo de Finanzas: registro de pagos, atrasos y estado de cuenta (Paso 9)
+
+**Modelo de facturación: por vehículo, y apagado por defecto.** Cada `Vehiculo` tiene dos campos
+opcionales nuevos, `cuotaMensual` y `fechaInicioCobro` (`src/types/vehiculo.ts`, capturables en el
+mismo diálogo de alta/edición, sección "Facturación del servicio de monitoreo"). Un vehículo sin
+`cuotaMensual` (o en $0) se considera **no facturable** — no aparece en ningún cálculo de atrasos
+ni en las tablas de Finanzas, ni suma al KPI de cartera vencida del Dashboard. Esto es deliberado:
+todos los vehículos que ya existían antes de este módulo tienen su `fechaCreacion` marcada por
+cuándo se digitalizaron en esta app, no por cuándo arrancó su servicio real — si el cálculo hubiera
+asumido facturación automática desde esa fecha, el día que se activara este módulo le habría
+"inventado" meses de deuda a clientes que en la realidad están al corriente. Por eso el arranque de
+facturación de cada vehículo lo declara un Admin/Operador explícitamente (`cuotaMensual` +
+opcionalmente `fechaInicioCobro`; si no se define esta última, se usa `fechaCreacion` del
+vehículo). **En la práctica esto significa que, recién subido este módulo, nadie aparece debiendo
+nada hasta que se le configure una cuota a los vehículos que sí se cobran.**
+
+**Un pago puede cubrir varios vehículos y varios meses a la vez.** El documento `Pago`
+(`src/types/pago.ts`, colección `pagos`) guarda `vehiculoIds: string[]` (0, 1 o varios — pensado
+para un cliente con flota que paga todas sus unidades en una sola transacción) y
+`periodos: string[]` con formato `"YYYY-MM"` (pensado para alguien que se pone al corriente de
+varios meses atrasados de una vez). `periodos` solo tiene sentido cuando
+`concepto === "Mensualidad"` — para "Instalación"/"Reparación"/"Otro" siempre se guarda vacío.
+Como el resto del proyecto, `Pago` no denormaliza nombres de cliente/vehículo — solo guarda los
+ids, y `PaymentFormDialog.tsx`/`FinancePage.tsx` resuelven los nombres con un `Map` armado en
+`useMemo`, igual que Mantenimientos.
+
+**Cálculo de atrasos centralizado (`src/utils/facturacion.ts`).** Una sola función de entrada,
+`calcularResumenFinanzas(clientes, vehiculos, pagos, periodoHoy)`, agrupa pagos por vehículo,
+compara los períodos que un vehículo facturable "debería" tener pagados (desde su inicio de cobro
+hasta `periodoHoy`) contra los que sí tienen un pago de tipo Mensualidad registrado, y agrega ese
+resultado por cliente. La usan igual el Dashboard (tarjeta "Cartera vencida") y `FinancePage.tsx`
+(tabla completa de estado de cuenta), para no mantener la misma lógica de agrupación
+cliente→vehículos→pagos en dos archivos distintos. Ninguna función de este archivo llama
+`Date.now()`/`new Date()` internamente — `periodoHoy` siempre se calcula afuera (en un `useEffect`
+o dentro del callback de la suscripción a `pagos`, igual que el patrón ya existente `horaCorte`
+del Dashboard) y se le pasa ya listo, para poder usarlas libremente dentro de `useMemo` sin chocar
+con la regla de pureza del render de oxlint (`react/purity`).
+
+**`FinancePage.tsx` (`/finanzas`).** Tres tarjetas KPI (cartera vencida, cobrado este mes,
+clientes facturados) y dos pestañas: "Estado de cuenta" (una fila por cliente con al menos un
+vehículo facturable, ordenados con los atrasados primero, expandible para ver el desglose por
+vehículo, con acción rápida "Registrar pago" que pre-llena a ese cliente) e "Historial de pagos"
+(la bitácora completa, con búsqueda y filtro por concepto, y acción de editar por fila).
+`PaymentFormDialog.tsx` es el formulario de alta/edición: cliente → lista de vehículos de ese
+cliente (checkboxes, se limpia sola si cambias de cliente) → concepto → selector de mes(es) (solo
+si el concepto es Mensualidad, con botón para agregar/quitar meses) → monto (autosugerido como
+cuota × número de meses seleccionados, hasta que el usuario lo toque manualmente) →
+método/fecha/referencia/notas, más un recordatorio de cuánto deben los vehículos seleccionados
+antes de registrar el pago.
+
+**Acceso (`firestore.rules`).** Mismo nivel que Clientes: cualquier staff activo (incluyendo
+Técnico, si un Admin le da visibilidad del módulo desde Usuarios) puede **leer** pagos y estado de
+cuenta — útil para que alguien en campo sepa si un cliente está al corriente antes de una visita —
+pero solo ADMIN/OPERADOR_CABINA pueden **escribir** (crear o editar pagos). Un Técnico con el
+módulo "Finanzas" habilitado en Usuarios vería la página, pero cualquier intento de guardar un
+pago fallaría contra las reglas — los técnicos no manejan dinero. Reglas publicadas en producción
+el 2026-08-25.
+
+**Pendiente, fuera de alcance de este paso:**
+- No hay borrado de pagos desde la UI, solo alta y edición — consistente con el resto del sistema
+  (nada se borra permanentemente, sección 5). Un pago capturado por error se corrige editándolo,
+  no eliminándolo.
+- Reportes solo exporta la bitácora cruda de pagos (pestaña "Pagos" en `/reportes`) — todavía no
+  exporta una versión imprimible del estado de cuenta/atrasos por cliente; esa vista solo vive
+  dentro de Finanzas.
+- La facturación es mensual únicamente (no hay cuotas quincenales/anuales, ni descuentos o
+  recargos automáticos por pago tardío).
+
+### 9.9 Bug de guardado (Firestore + campos vacíos) y escaneo de INE en Clientes (Paso 10)
+
+**El bug: "No se pudo guardar el cliente. Revisa tu conexión a Firebase e intenta de nuevo."**
+Reportado por el usuario al intentar crear un cliente con RFC (o correo, o empresa/razón social)
+en blanco. La causa NO era de conexión: `ClientFormDialog.tsx` arma los datos a guardar con el
+patrón `campo: valor?.trim() || undefined` para omitir campos opcionales vacíos — un patrón que
+resultó estar repetido en casi todos los `services/` del proyecto (`evidenciaService.ts`,
+`pagoService.ts`, `mantenimientoService.ts`, `vehiculoService.ts`). El SDK modular de Firestore,
+por default, **lanza una excepción en cuanto `addDoc`/`updateDoc` recibe cualquier campo con valor
+`undefined`** ("Unsupported field value: undefined") — la intención de ese patrón siempre fue
+"omite este campo", pero Firestore lo rechaza en vez de omitirlo. El `catch` genérico de cada
+formulario atrapaba esa excepción y mostraba el mismo mensaje de "revisa tu conexión", que no
+tiene nada que ver con la causa real — de ahí que "se viera todo raro" (la app seguía
+funcionando normal para todo lo demás, porque el problema era específico a esa combinación exacta
+de campos vacíos en ESE guardado).
+
+**Corrección, en un solo lugar (`src/lib/firebase.ts`):** `getFirestore(app)` cambió a
+`initializeFirestore(app, { ignoreUndefinedProperties: true })`. Con esta opción, Firestore omite
+los campos `undefined` en vez de rechazar todo el escrito — exactamente el comportamiento que el
+patrón `|| undefined` ya asumía en todos lados. Esto corrige el bug no solo en Clientes, sino en
+cualquier módulo que tuviera el mismo patrón (Vehículos, Mantenimientos, Pagos, Evidencias),
+aunque no se hubiera reportado todavía ahí. Único cuidado a futuro: con esta opción activa, un
+`updateDoc({ campo: undefined })` ya NO borra un campo existente (solo lo omite del escrito) — para
+borrar un campo de verdad hay que usar `deleteField()` explícitamente (ver `setFotoPerfilCliente`
+en `clienteService.ts` como ejemplo).
+
+**Escaneo de INE con autocompletado.** Pedido del usuario: poder cargar la INE al dar de alta un
+cliente, que se autocompleten los datos relevantes de la persona, y que se recorte solo la foto de
+su rostro para usarla como avatar del cliente — reusando las APIs de Google Cloud que ya tenía
+habilitadas (Cloud Vision, entre otras). Implementado en `src/services/ineOcrService.ts`,
+siguiendo el mismo criterio que la lectura de placas (`plateOcrService.ts`, sección 9.4): **lector
+de apoyo, nunca fuente de verdad**.
+
+- Una sola llamada a Cloud Vision pide dos features a la vez: `TEXT_DETECTION` (todo el texto
+  impreso) y `FACE_DETECTION` (para recortar el rostro) — misma `VITE_GOOGLE_MAPS_API_KEY` que ya
+  usa la lectura de placas, sin variables de entorno nuevas.
+- `extraerCampos` es una heurística basada en las etiquetas que suele traer impresa la credencial
+  ("NOMBRE", "DOMICILIO", "FECHA DE NACIMIENTO") más una búsqueda de patrón fijo para el CURP (18
+  caracteres con formato muy distintivo, así que se busca en todo el texto sin depender de que la
+  etiqueta "CURP" se haya leído bien). El formato de la INE ha cambiado varias veces a lo largo de
+  los años, así que esta heurística puede fallar o venir incompleta — por diseño, **nunca bloquea
+  la captura manual** y **nunca sobreescribe un campo que el usuario ya haya escrito** (mismo
+  criterio que `decodeVin` en `vinService.ts`).
+- El rostro detectado se recorta con margen extra (más arriba, para frente/cabello) directamente
+  con `<canvas>` sobre la misma imagen ya comprimida, y se vuelve a comprimir a una miniatura
+  cuadrada de unos cuantos KB — no reusa el presupuesto de 700 KB de `imageCompression.ts` porque
+  para un avatar pequeño no hace falta.
+- Campos nuevos en `Cliente` (`src/types/cliente.ts`): `curp?`, `fechaNacimiento?` (Timestamp,
+  mismo patrón mediodía-local que `fechaInicioCobro` de Vehículo) y `fotoPerfilDataUrl?` (el
+  recorte de rostro, guardado directamente en el documento del cliente — no como evidencia aparte,
+  porque así está disponible de inmediato para mostrarlo como avatar en la tabla de Clientes sin
+  tener que suscribirse a la subcolección de evidencias solo para eso).
+- La foto COMPLETA de la INE sí se guarda como evidencia normal (`clientes/{id}/evidencias`, tipo
+  "INE") vía `subirEvidenciaComprimida` — el mismo lugar donde ya vivía la carga manual de INE
+  desde antes (sección 9.3). El botón nuevo "Escanear INE" es un camino más rápido que además
+  autocompleta el formulario; **no reemplaza** la carga manual, que sigue disponible tal cual para
+  fotos adicionales o cuando el escaneo automático no funciona bien.
+- Momento en que se guarda la evidencia/avatar: si el cliente ya existe (editando, o ya se creó en
+  esta misma sesión del diálogo) se guarda de inmediato al escanear. Si es un alta nueva y todavía
+  no hay id, el resultado del escaneo se queda en memoria (`ineParaGuardarAlCrear`) y se persiste
+  justo después de que `crearCliente` obtiene el id — ver `ClientFormDialog.tsx`.
+- El botón de escaneo vive dentro del mismo `<fieldset>` que el resto del formulario, así que
+  queda deshabilitado igual que los demás campos durante la breve fase de "cliente ya creado, solo
+  faltan evidencias" — en ese momento ya no tiene nada que autocompletar, así que no hace falta
+  que siga disponible ahí (la carga manual de INE en Evidencias sigue funcionando normal).
+
+**Pendiente, fuera de alcance de este paso:**
+- La heurística de `extraerCampos` no se probó contra fotos reales de INE (el sandbox de Claude no
+  tiene forma de generar ni obtener una) — quedó escrita y documentada con el mismo criterio de
+  "mejor esfuerzo" que el resto de los lectores OCR del proyecto, pero vale la pena que el primer
+  uso real en campo se revise con calma para ver qué tan bien lee las credenciales que maneja
+  KOTAN.
+- No hay un botón para quitar/reemplazar el avatar una vez guardado (sí se puede volver a escanear
+  la INE para sobreescribirlo, o subir otra foto de perfil no existe todavía como acción directa).
+- El costo de Cloud Vision por escaneo ahora es el doble que antes (dos features por imagen en vez
+  de una) — sigue siendo la misma API/facturación que ya tenían habilitada para placas, y con el
+  proyecto en plan Blaze (sección 9.2) esto no debería ser un problema, pero es la primera vez que
+  el proyecto pide dos features en una sola llamada a Vision.
+
+### 9.10 Expediente del cliente (vista de detalle) y lightbox de evidencias (Paso 11)
+
+**Pedido del usuario:** que después de registrar un cliente haya un ícono de persona junto a su
+nombre que, al hacer click, despliegue toda la información capturada de ese cliente, y que dentro
+de esa vista, dar click en la INE muestre la foto completa (no solo el recorte usado como avatar).
+La referencia visual que mandó (una app de "Expediente Oficial de Beneficiario" para censo
+político/social) **no se copió** — es un dominio de datos completamente distinto (nivel de
+simpatía, grupos asignados, sindicatos, historial de apoyos) que no aplica a KOTAN. Solo se tomó el
+patrón de interacción: ícono → click → expediente con la info ya capturada, con fotos ampliables.
+
+- **`src/modules/clients/ClientDetailDialog.tsx` (nuevo).** Diálogo de solo lectura que muestra el
+  avatar, nombre, empresa/razón social, badges de tipo y estatus, y todos los campos capturados
+  (teléfono, correo, RFC, CURP, fecha de nacimiento, dirección, "cliente desde") en una cuadrícula
+  de dos columnas. Debajo reusa `EvidenciasSection` tal cual (mismo componente que usa el formulario
+  de edición), así que las evidencias del cliente (incluida la INE) se ven y se pueden
+  subir/eliminar desde aquí también — no es una copia de datos, es la misma subcolección en vivo.
+  Trae un botón "Editar cliente" en el pie que cierra este diálogo y abre `ClientFormDialog` para
+  el mismo cliente (mismo flujo de edición que ya existía, sin duplicar lógica).
+- **Ícono clickeable, no uno nuevo.** El círculo con foto/ícono de persona (`UserRound`) que ya
+  existía junto al nombre en la tabla de Clientes (agregado en el paso anterior, sección 9.9, como
+  avatar) ahora está envuelto en un botón — es exactamente el "ícono de persona junto a su nombre"
+  que pidió el usuario, así que no se agregó un segundo ícono redundante. Al hacer click abre el
+  expediente de ese cliente (`ClientsPage.tsx`: nuevo estado `clienteViendoDetalle`).
+- **Lightbox en `EvidenciasSection.tsx` (beneficia a Clientes, Vehículos y Mantenimientos por
+  igual, ya que los tres módulos reusan este mismo componente).** Antes, cada miniatura de
+  evidencia (64×64) solo tenía un botón de eliminar que cubría el 100% del área con
+  `absolute inset-0` — invisible hasta el hover, pero *siempre* capturaba el click aunque no se
+  viera, porque `opacity-0` no quita el hit-testing. Se corrigió con
+  `pointer-events-none` + `group-hover:pointer-events-auto` en ese overlay, para que solo intercepte
+  clicks cuando realmente está visible; debajo se agregó un botón que envuelve la imagen y abre un
+  `Dialog` con la foto a tamaño completo (`max-h-[70vh]`, `object-contain`) más el nombre del grupo
+  y la fecha de subida. Así, dar click en la miniatura de INE dentro del expediente (o en cualquier
+  miniatura de cualquier módulo) muestra la foto completa tal como se guardó.
+
+**Pendiente, fuera de alcance de este paso:**
+- El expediente muestra un "snapshot" del cliente tomado al momento del click (mismo patrón que ya
+  usa `clienteEditando` para el formulario de edición) — si alguien más edita ese cliente mientras
+  el expediente sigue abierto, los campos de arriba no se refrescan solos hasta cerrarlo y volverlo
+  a abrir (las evidencias sí son en vivo, porque `EvidenciasSection` tiene su propia suscripción).
+- No se agregó botón para descargar/imprimir el expediente — si KOTAN lo necesita más adelante
+  (para compartir un expediente con otra persona, por ejemplo), se puede agregar exportando a PDF
+  con `jspdf`, que ya está instalado y en uso en el módulo de Reportes.
 
 Este documento se actualiza conforme avanza el proyecto — cuando termines un módulo, marca su
 estado aquí para que la siguiente sesión de trabajo (con Claude o con quien sea) sepa exactamente

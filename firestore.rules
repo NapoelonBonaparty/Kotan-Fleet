@@ -92,5 +92,13 @@ service cloud.firestore {
         allow read, write: if isStaff();
       }
     }
+
+    // pagos: mismo nivel de acceso que clientes — cualquier staff activo puede CONSULTAR el
+    // estado de cuenta (útil para un técnico antes de salir a campo), pero solo Admin/Operador
+    // registran o corrigen cobros. Los técnicos no manejan dinero.
+    match /pagos/{pagoId} {
+      allow read: if isStaff();
+      allow write: if hasRole(['ADMIN', 'OPERADOR_CABINA']);
+    }
   }
 }

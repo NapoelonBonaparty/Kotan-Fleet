@@ -14,10 +14,11 @@ import FleetMapPage from "@/modules/map/FleetMapPage";
 import InventoryIntakePage from "@/modules/inventory/InventoryIntakePage";
 import MaintenancePage from "@/modules/maintenance/MaintenancePage";
 import ReportsPage from "@/modules/reports/ReportsPage";
+import FinancePage from "@/modules/finance/FinancePage";
 
 export default function App() {
   return (
-    <BrowserRouter basename={import.meta.env.BASE_URL}>
+    <BrowserRouter>
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<Login />} />
@@ -75,6 +76,14 @@ export default function App() {
               element={
                 <ProtectedRoute modulo="reportes">
                   <ReportsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="finanzas"
+              element={
+                <ProtectedRoute modulo="finanzas">
+                  <FinancePage />
                 </ProtectedRoute>
               }
             />

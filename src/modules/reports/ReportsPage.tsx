@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Car, History, Radio, Users, Wrench } from "lucide-react";
+import { Car, CreditCard, History, Radio, Users, Wrench } from "lucide-react";
 import { toast } from "sonner";
 
 import { PageContainer } from "@/components/layout/PageContainer";
@@ -9,15 +9,17 @@ import {
   HistorialReportTab,
   InventarioReportTab,
   MantenimientosReportTab,
+  PagosReportTab,
   VehiculosReportTab,
 } from "@/modules/reports/ReportTabs";
 import { subscribeClientes } from "@/services/clienteService";
 import { subscribeDispositivosGps } from "@/services/gpsService";
 import { subscribeHistorialTraspasos } from "@/services/historialGpsService";
 import { subscribeMantenimientos } from "@/services/mantenimientoService";
+import { subscribePagos } from "@/services/pagoService";
 import { listarStaffActivo } from "@/services/usuarioService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
-import type { Cliente, DispositivoGps, HistorialGpsTraspaso, Mantenimiento, Usuario, Vehiculo } from "@/types";
+import type { Cliente, DispositivoGps, HistorialGpsTraspaso, Mantenimiento, Pago, Usuario, Vehiculo } from "@/types";
 
 /**
  * Módulo de Reportes: exportación a PDF/Excel de las 5 colecciones principales, cada una en su
@@ -32,6 +34,7 @@ export default function ReportsPage() {
   const [mantenimientos, setMantenimientos] = useState<Mantenimiento[]>([]);
   const [historial, setHistorial] = useState<HistorialGpsTraspaso[]>([]);
   const [tecnicos, setTecnicos] = useState<Usuario[]>([]);
+  const [pagos, setPagos] = useState<Pago[]>([]);
 
   const [cargado, setCargado] = useState({
     clientes: false,
@@ -39,6 +42,7 @@ export default function ReportsPage() {
     dispositivos: false,
     mantenimientos: false,
     historial: false,
+    pagos: false,
   });
   const cargando = !Object.values(cargado).every(Boolean);
 
@@ -73,6 +77,10 @@ export default function ReportsPage() {
       setHistorial(data);
       marcarCargado("historial");
     }, manejarError("el historial de traspasos"));
+    const unsubPagos = subscribePagos((data) => {
+      setPagos(data);
+      marcarCargado("pagos");
+    }, manejarError("los pagos"));
     listarStaffActivo()
       .then(setTecnicos)
       .catch((error) => console.error(error));
@@ -83,6 +91,7 @@ export default function ReportsPage() {
       unsubDispositivos();
       unsubMantenimientos();
       unsubHistorial();
+      unsubPagos();
     };
   }, []);
 
@@ -92,7 +101,7 @@ export default function ReportsPage() {
   const tecnicosPorId = useMemo(() => new Map(tecnicos.map((t) => [t.uid, t])), [tecnicos]);
 
   return (
-    <PageContainer title="Reportes" description="Exportación de vehículos, clientes, inventario y mantenimientos en PDF y Excel.">
+    <PageContainer title="Reportes" description="Exportación de vehículos, clientes, inventario, mantenimientos y pagos en PDF y Excel.">
       <Tabs defaultValue="vehiculos">
         <div className="overflow-x-auto">
           <TabsList className="w-max min-w-full sm:w-fit sm:min-w-0">
@@ -115,6 +124,10 @@ export default function ReportsPage() {
           <TabsTrigger value="historial">
             <History className="h-3.5 w-3.5" />
             Historial de traspasos
+          </TabsTrigger>
+          <TabsTrigger value="pagos">
+            <CreditCard className="h-3.5 w-3.5" />
+            Pagos
           </TabsTrigger>
           </TabsList>
         </div>
@@ -142,6 +155,10 @@ export default function ReportsPage() {
 
         <TabsContent value="historial">
           <HistorialReportTab historial={historial} vehiculosPorId={vehiculosPorId} tecnicosPorId={tecnicosPorId} cargando={cargando} />
+        </TabsContent>
+
+        <TabsContent value="pagos">
+          <PagosReportTab pagos={pagos} clientesPorId={clientesPorId} vehiculosPorId={vehiculosPorId} cargando={cargando} />
         </TabsContent>
       </Tabs>
     </PageContainer>

@@ -17,3 +17,8 @@ export function formatFechaHora(ts?: Timestamp | null): string {
     minute: "2-digit",
   });
 }
+
+/** Formatea un número como moneda MXN ("$1,250.00"). Usado en todo el módulo de Finanzas. */
+export function formatMoneda(monto: number): string {
+  return monto.toLocaleString("es-MX", { style: "currency", currency: "MXN" });
+}

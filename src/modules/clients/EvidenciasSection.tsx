@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import { Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useAuth } from "@/context/AuthContext";
 import { eliminarEvidencia, subirEvidencia, subscribeEvidencias } from "@/services/evidenciaService";
+import { formatFechaHora } from "@/utils/format";
 import type { Evidencia, TipoEvidencia } from "@/types";
 
 export interface GrupoEvidencia {
@@ -38,6 +40,7 @@ export function EvidenciasSection({
   const { firebaseUser } = useAuth();
   const [evidencias, setEvidencias] = useState<Evidencia[]>([]);
   const [subiendoTipo, setSubiendoTipo] = useState<TipoEvidencia | null>(null);
+  const [ampliada, setAmpliada] = useState<{ evidencia: Evidencia; etiqueta: string } | null>(null);
 
   useEffect(() => {
     return subscribeEvidencias(parentCollection, parentId, setEvidencias, (error) => console.error(error));
@@ -85,8 +88,30 @@ export function EvidenciasSection({
           subiendo={subiendoTipo === grupo.tipo}
           onSubir={(file) => subir(grupo.tipo, file)}
           onEliminar={handleEliminar}
+          onVerAmpliada={(evidencia) => setAmpliada({ evidencia, etiqueta: grupo.etiqueta })}
         />
       ))}
+
+      <Dialog open={!!ampliada} onOpenChange={(open) => !open && setAmpliada(null)}>
+        <DialogContent className="max-w-2xl">
+          {ampliada && (
+            <>
+              <DialogHeader>
+                <DialogTitle>{ampliada.etiqueta}</DialogTitle>
+                <DialogDescription>
+                  {ampliada.evidencia.nombre ? `${ampliada.evidencia.nombre} · ` : ""}
+                  Subida el {formatFechaHora(ampliada.evidencia.fechaSubida)}
+                </DialogDescription>
+              </DialogHeader>
+              <img
+                src={ampliada.evidencia.dataUrl}
+                alt={ampliada.evidencia.nombre ?? ampliada.etiqueta}
+                className="max-h-[70vh] w-full rounded-md border object-contain"
+              />
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -98,6 +123,7 @@ function EvidenciaGrupo({
   subiendo,
   onSubir,
   onEliminar,
+  onVerAmpliada,
 }: {
   etiqueta: string;
   icono: ComponentType<{ className?: string }>;
@@ -105,6 +131,7 @@ function EvidenciaGrupo({
   subiendo: boolean;
   onSubir: (file: File) => void;
   onEliminar: (evidencia: Evidencia) => void;
+  onVerAmpliada: (evidencia: Evidencia) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -117,11 +144,16 @@ function EvidenciaGrupo({
       <div className="flex flex-wrap gap-2">
         {items.map((evidencia) => (
           <div key={evidencia.id} className="group relative h-16 w-16 overflow-hidden rounded-md border">
-            <img src={evidencia.dataUrl} alt={evidencia.nombre ?? etiqueta} className="h-full w-full object-cover" />
+            <button type="button" onClick={() => onVerAmpliada(evidencia)} className="block h-full w-full">
+              <img src={evidencia.dataUrl} alt={evidencia.nombre ?? etiqueta} className="h-full w-full object-cover" />
+            </button>
             <button
               type="button"
-              onClick={() => onEliminar(evidencia)}
-              className="absolute inset-0 flex items-center justify-center bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100"
+              onClick={(e) => {
+                e.stopPropagation();
+                onEliminar(evidencia);
+              }}
+              className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/60 text-white opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100"
             >
               <Trash2 className="h-4 w-4" />
               <span className="sr-only">Eliminar</span>

@@ -5,3 +5,4 @@ export * from "./vehiculo";
 export * from "./gps";
 export * from "./mantenimiento";
 export * from "./usuario";
+export * from "./pago";

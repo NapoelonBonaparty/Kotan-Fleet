@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Loader2, Mail, MapPin, Pencil, Phone, Plus, Search } from "lucide-react";
+import { Loader2, Mail, MapPin, Pencil, Phone, Plus, Search, UserRound } from "lucide-react";
 import { toast } from "sonner";
 
 import { PageContainer } from "@/components/layout/PageContainer";
@@ -9,6 +9,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ClientDetailDialog } from "@/modules/clients/ClientDetailDialog";
 import { ClientFormDialog } from "@/modules/clients/ClientFormDialog";
 import { setEstatusCliente, subscribeClientes } from "@/services/clienteService";
 import type { Cliente, EstatusCliente, TipoCliente } from "@/types";
@@ -28,6 +29,7 @@ export default function ClientsPage() {
   const [filtroEstatus, setFiltroEstatus] = useState<FiltroEstatus>("Activo");
   const [dialogAbierto, setDialogAbierto] = useState(false);
   const [clienteEditando, setClienteEditando] = useState<Cliente | null>(null);
+  const [clienteViendoDetalle, setClienteViendoDetalle] = useState<Cliente | null>(null);
 
   useEffect(() => {
     const unsubscribe = subscribeClientes(
@@ -67,6 +69,10 @@ export default function ClientsPage() {
   function abrirEditar(cliente: Cliente) {
     setClienteEditando(cliente);
     setDialogAbierto(true);
+  }
+
+  function abrirDetalle(cliente: Cliente) {
+    setClienteViendoDetalle(cliente);
   }
 
   async function toggleEstatus(cliente: Cliente) {
@@ -146,10 +152,32 @@ export default function ClientsPage() {
                   clientesFiltrados.map((cliente) => (
                     <TableRow key={cliente.id}>
                       <TableCell>
-                        <div className="font-medium">{cliente.nombreCompleto}</div>
-                        {cliente.empresaRazonSocial && (
-                          <div className="text-xs text-muted-foreground">{cliente.empresaRazonSocial}</div>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => abrirDetalle(cliente)}
+                          title="Ver expediente del cliente"
+                          className="-m-1 flex cursor-pointer items-center gap-2.5 rounded-md p-1 text-left transition-colors hover:bg-accent"
+                        >
+                          <div className="h-8 w-8 shrink-0 overflow-hidden rounded-full border bg-muted">
+                            {cliente.fotoPerfilDataUrl ? (
+                              <img
+                                src={cliente.fotoPerfilDataUrl}
+                                alt={cliente.nombreCompleto}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-muted-foreground">
+                                <UserRound className="h-4 w-4" />
+                              </div>
+                            )}
+                          </div>
+                          <div>
+                            <div className="font-medium">{cliente.nombreCompleto}</div>
+                            {cliente.empresaRazonSocial && (
+                              <div className="text-xs text-muted-foreground">{cliente.empresaRazonSocial}</div>
+                            )}
+                          </div>
+                        </button>
                       </TableCell>
                       <TableCell>
                         <Badge variant="secondary">{TIPO_BADGE[cliente.tipoCliente]}</Badge>
@@ -194,6 +222,15 @@ export default function ClientsPage() {
       </Card>
 
       <ClientFormDialog open={dialogAbierto} onOpenChange={setDialogAbierto} cliente={clienteEditando} />
+      <ClientDetailDialog
+        cliente={clienteViendoDetalle}
+        open={!!clienteViendoDetalle}
+        onOpenChange={(open) => !open && setClienteViendoDetalle(null)}
+        onEditar={(cliente) => {
+          setClienteViendoDetalle(null);
+          abrirEditar(cliente);
+        }}
+      />
     </PageContainer>
   );
 }

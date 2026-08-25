@@ -85,9 +85,9 @@ export const ROL_LABELS: Record<RolUsuario, string> = {
  * `rol === "ADMIN"` (ver ProtectedRoute/Sidebar), nunca es personalizable — así ningún Admin
  * puede, ni por accidente, darle a alguien más acceso a administrar cuentas ajenas.
  */
-export type ModuloApp = "clientes" | "vehiculos" | "mapa" | "inventario" | "mantenimientos" | "reportes";
+export type ModuloApp = "clientes" | "vehiculos" | "mapa" | "inventario" | "mantenimientos" | "reportes" | "finanzas";
 
-export const MODULOS_APP: ModuloApp[] = ["clientes", "vehiculos", "mapa", "inventario", "mantenimientos", "reportes"];
+export const MODULOS_APP: ModuloApp[] = ["clientes", "vehiculos", "mapa", "inventario", "mantenimientos", "reportes", "finanzas"];
 
 export const MODULO_LABELS: Record<ModuloApp, string> = {
   clientes: "Clientes",
@@ -96,6 +96,7 @@ export const MODULO_LABELS: Record<ModuloApp, string> = {
   inventario: "Inventario GPS",
   mantenimientos: "Mantenimientos",
   reportes: "Reportes",
+  finanzas: "Finanzas",
 };
 
 /**
@@ -105,7 +106,32 @@ export const MODULO_LABELS: Record<ModuloApp, string> = {
  * `src/utils/permisos.ts`.
  */
 export const MODULOS_POR_DEFECTO_ROL: Record<RolUsuario, ModuloApp[]> = {
-  ADMIN: ["clientes", "vehiculos", "mapa", "inventario", "mantenimientos", "reportes"],
-  OPERADOR_CABINA: ["clientes", "vehiculos", "mapa", "inventario", "mantenimientos", "reportes"],
+  ADMIN: ["clientes", "vehiculos", "mapa", "inventario", "mantenimientos", "reportes", "finanzas"],
+  OPERADOR_CABINA: ["clientes", "vehiculos", "mapa", "inventario", "mantenimientos", "reportes", "finanzas"],
   TECNICO: ["inventario", "mantenimientos"],
+};
+
+/** Forma en que el cliente entregó el pago. */
+export type MetodoPago = "Efectivo" | "Transferencia" | "Tarjeta" | "Depósito" | "Otro";
+
+export const METODOS_PAGO: MetodoPago[] = ["Efectivo", "Transferencia", "Tarjeta", "Depósito", "Otro"];
+
+export const METODO_PAGO_LABELS: Record<MetodoPago, string> = {
+  Efectivo: "Efectivo",
+  Transferencia: "Transferencia",
+  Tarjeta: "Tarjeta",
+  Depósito: "Depósito bancario",
+  Otro: "Otro",
+};
+
+/** Qué cubre el pago. "Mensualidad" es el único concepto que usa el campo `periodos` de Pago. */
+export type ConceptoPago = "Mensualidad" | "Instalación" | "Reparación" | "Otro";
+
+export const CONCEPTOS_PAGO: ConceptoPago[] = ["Mensualidad", "Instalación", "Reparación", "Otro"];
+
+export const CONCEPTO_PAGO_LABELS: Record<ConceptoPago, string> = {
+  Mensualidad: "Mensualidad de monitoreo",
+  Instalación: "Instalación",
+  Reparación: "Reparación",
+  Otro: "Otro",
 };

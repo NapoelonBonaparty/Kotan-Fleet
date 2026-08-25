@@ -17,5 +17,14 @@ export interface Vehiculo {
   gpsId: string | null;
   estatus: EstatusVehiculo;
   kilometrajeActual?: number;
+  /**
+   * Cuota mensual del servicio de monitoreo GPS de este vehículo. Ausente o 0 = este vehículo no
+   * se factura — no aparece en Finanzas ni genera atrasos (así los vehículos que ya existían antes
+   * de este módulo no le "inventan" deuda a nadie el día que se activa). Ver
+   * src/utils/facturacion.ts y PROJECT_SPEC.md sección 9.8.
+   */
+  cuotaMensual?: number;
+  /** Desde cuándo se factura. Si `cuotaMensual` está definida pero esto no, se usa `fechaCreacion`. */
+  fechaInicioCobro?: Timestamp | null;
   fechaCreacion: Timestamp;
 }

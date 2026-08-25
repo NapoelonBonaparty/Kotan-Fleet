@@ -2,14 +2,15 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
+  Timestamp,
   updateDoc,
   type Unsubscribe,
-  type Timestamp,
 } from "firebase/firestore";
 
 import { db } from "@/lib/firebase";
@@ -24,8 +25,18 @@ export interface ClienteFormData {
   telefono: string;
   correo?: string;
   direccion?: string;
+  curp?: string;
+  /** "YYYY-MM-DD" del input type="date", capturado a mano o autocompletado al escanear la INE. */
+  fechaNacimientoStr?: string;
   tipoCliente: TipoCliente;
   estatus: EstatusCliente;
+}
+
+function fechaNacimientoATimestamp(fechaStr?: string): Timestamp | null {
+  if (!fechaStr) return null;
+  // Mediodía local evita que la fecha "se corra" un día por la conversión a UTC (mismo patrón que
+  // fechaInicioCobroATimestamp en vehiculoService.ts / mantenimientoService.ts).
+  return Timestamp.fromDate(new Date(`${fechaStr}T12:00:00`));
 }
 
 /** Suscripción en tiempo real a la colección "clientes", ordenada por nombre. */
@@ -54,10 +65,12 @@ async function resolverCoordenadas(direccion: string | undefined): Promise<Pick<
 }
 
 export async function crearCliente(data: ClienteFormData): Promise<string> {
+  const { fechaNacimientoStr, ...resto } = data;
   const coords = await resolverCoordenadas(data.direccion);
   const nuevo: Omit<Cliente, "id"> = {
-    ...data,
+    ...resto,
     ...coords,
+    fechaNacimiento: fechaNacimientoATimestamp(fechaNacimientoStr),
     fechaCreacion: serverTimestamp() as unknown as Timestamp,
   };
   const ref = await addDoc(collection(db, COLLECTIONS.CLIENTES), nuevo);
@@ -65,8 +78,26 @@ export async function crearCliente(data: ClienteFormData): Promise<string> {
 }
 
 export async function actualizarCliente(id: string, data: ClienteFormData, direccionCambio: boolean): Promise<void> {
+  const { fechaNacimientoStr, ...resto } = data;
   const coords = direccionCambio ? await resolverCoordenadas(data.direccion) : {};
-  await updateDoc(doc(db, COLLECTIONS.CLIENTES, id), { ...data, ...coords });
+  await updateDoc(doc(db, COLLECTIONS.CLIENTES, id), {
+    ...resto,
+    ...coords,
+    fechaNacimiento: fechaNacimientoATimestamp(fechaNacimientoStr),
+  });
+}
+
+/**
+ * Guarda (o borra, pasando null) el avatar del cliente — el recorte de rostro que sale de
+ * escanear su INE (ver ineOcrService.ts). Separado de actualizarCliente porque se llama en un
+ * momento distinto del flujo (justo después de escanear, no al enviar el formulario principal) —
+ * mismo criterio que setEstatusCliente.
+ */
+export async function setFotoPerfilCliente(id: string, fotoPerfilDataUrl: string | null): Promise<void> {
+  // deleteField() explícito para el caso null — con ignoreUndefinedProperties activo (ver
+  // src/lib/firebase.ts), un simple `undefined` aquí no borraría el campo, solo se omitiría del
+  // update y dejaría la foto vieja intacta.
+  await updateDoc(doc(db, COLLECTIONS.CLIENTES, id), { fotoPerfilDataUrl: fotoPerfilDataUrl ?? deleteField() });
 }
 
 /** Reintenta geocodificar un cliente que quedó sin lat/lng (dirección incompleta, falla de red, etc). */

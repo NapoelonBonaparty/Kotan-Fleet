@@ -7,11 +7,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ReportTable } from "@/modules/reports/ReportTable";
 import { exportarExcel, exportarPDF, nombreConFecha } from "@/services/reportService";
 import {
+  CONCEPTO_PAGO_LABELS,
+  CONCEPTOS_PAGO,
   ESTATUS_GPS_LABELS,
   ESTATUS_MANTENIMIENTO_LABELS,
+  METODO_PAGO_LABELS,
   TIPO_EVENTO_GPS_LABELS,
   TIPO_SERVICIO_MANTENIMIENTO_LABELS,
   type Cliente,
+  type ConceptoPago,
   type DispositivoGps,
   type EstatusCliente,
   type EstatusGPS,
@@ -19,11 +23,13 @@ import {
   type EstatusVehiculo,
   type HistorialGpsTraspaso,
   type Mantenimiento,
+  type Pago,
   type TipoEventoGPS,
   type Usuario,
   type Vehiculo,
 } from "@/types";
-import { formatFecha } from "@/utils/format";
+import { etiquetaPeriodo } from "@/utils/facturacion";
+import { formatFecha, formatMoneda } from "@/utils/format";
 
 // ---------- Vehículos ----------
 
@@ -436,6 +442,96 @@ export function HistorialReportTab({ historial, vehiculosPorId, tecnicosPorId, c
           vacioMensaje="No hay eventos que coincidan con los filtros."
           onExportarPDF={() => exportarPDF("Historial de traspasos GPS", COLUMNAS_HISTORIAL, filas, nombreConFecha("historial_gps"))}
           onExportarExcel={() => exportarExcel("Historial GPS", COLUMNAS_HISTORIAL, filas, nombreConFecha("historial_gps"))}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
+// ---------- Pagos ----------
+
+const COLUMNAS_PAGOS = ["Fecha", "Cliente", "Vehículo(s)", "Concepto", "Período(s)", "Monto", "Método", "Referencia"];
+
+interface PagosReportTabProps {
+  pagos: Pago[];
+  clientesPorId: Map<string, Cliente>;
+  vehiculosPorId: Map<string, Vehiculo>;
+  cargando: boolean;
+}
+
+/** Ledger de cobros — complementa el "Estado de cuenta" del módulo de Finanzas, que no se exporta aquí (ver PROJECT_SPEC.md sección 9.8). */
+export function PagosReportTab({ pagos, clientesPorId, vehiculosPorId, cargando }: PagosReportTabProps) {
+  const [busqueda, setBusqueda] = useState("");
+  const [filtroConcepto, setFiltroConcepto] = useState<"Todos" | ConceptoPago>("Todos");
+
+  const filtrados = useMemo(() => {
+    const texto = busqueda.trim().toLowerCase();
+    return pagos.filter((p) => {
+      if (filtroConcepto !== "Todos" && p.concepto !== filtroConcepto) return false;
+      if (!texto) return true;
+      const cliente = clientesPorId.get(p.clienteId);
+      return (
+        (cliente?.nombreCompleto ?? "").toLowerCase().includes(texto) ||
+        (p.referencia ?? "").toLowerCase().includes(texto) ||
+        p.vehiculoIds.some((id) => (vehiculosPorId.get(id)?.placas ?? "").toLowerCase().includes(texto))
+      );
+    });
+  }, [pagos, busqueda, filtroConcepto, clientesPorId, vehiculosPorId]);
+
+  const filas = useMemo(
+    () =>
+      filtrados.map((p) => {
+        const cliente = clientesPorId.get(p.clienteId);
+        const placas = p.vehiculoIds.map((id) => vehiculosPorId.get(id)?.placas ?? "—").join(", ");
+        return [
+          formatFecha(p.fechaPago),
+          cliente?.nombreCompleto ?? "—",
+          placas || "General",
+          CONCEPTO_PAGO_LABELS[p.concepto],
+          p.periodos.map(etiquetaPeriodo).join(", ") || "—",
+          formatMoneda(p.monto),
+          METODO_PAGO_LABELS[p.metodoPago],
+          p.referencia || "—",
+        ];
+      }),
+    [filtrados, clientesPorId, vehiculosPorId],
+  );
+
+  return (
+    <Card>
+      <CardContent className="space-y-4 pt-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative sm:max-w-sm sm:flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              placeholder="Buscar por cliente, placa o referencia…"
+              className="pl-9"
+            />
+          </div>
+          <Select value={filtroConcepto} onValueChange={(v) => setFiltroConcepto(v as "Todos" | ConceptoPago)}>
+            <SelectTrigger className="sm:w-48">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="Todos">Todos los conceptos</SelectItem>
+              {CONCEPTOS_PAGO.map((c) => (
+                <SelectItem key={c} value={c}>
+                  {CONCEPTO_PAGO_LABELS[c]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <ReportTable
+          columnas={COLUMNAS_PAGOS}
+          filas={filas}
+          cargando={cargando}
+          vacioMensaje="No hay pagos que coincidan con los filtros."
+          onExportarPDF={() => exportarPDF("Reporte de pagos", COLUMNAS_PAGOS, filas, nombreConFecha("pagos"))}
+          onExportarExcel={() => exportarExcel("Pagos", COLUMNAS_PAGOS, filas, nombreConFecha("pagos"))}
         />
       </CardContent>
     </Card>
