@@ -1,5 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
-import { FolderOpen, Loader2, Mail, MapPin, Pencil, Phone, Plus, Search, UserRound } from "lucide-react";
+import {
+  Car,
+  FilterX,
+  FolderOpen,
+  Loader2,
+  Mail,
+  MapPin,
+  Pencil,
+  Phone,
+  Plus,
+  Radio,
+  Search,
+  UserCheck,
+  UserRound,
+  Users,
+  UserX,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { PageContainer } from "@/components/layout/PageContainer";
@@ -12,7 +29,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ClientDetailDialog } from "@/modules/clients/ClientDetailDialog";
 import { ClientFormDialog } from "@/modules/clients/ClientFormDialog";
 import { setEstatusCliente, subscribeClientes } from "@/services/clienteService";
-import type { Cliente, EstatusCliente, TipoCliente } from "@/types";
+import { subscribeVehiculos } from "@/services/vehiculoService";
+import type { Cliente, EstatusCliente, TipoCliente, Vehiculo } from "@/types";
 
 const TIPO_BADGE: Record<TipoCliente, string> = {
   Particular: "Particular",
@@ -21,18 +39,26 @@ const TIPO_BADGE: Record<TipoCliente, string> = {
 };
 
 type FiltroEstatus = "Todos" | EstatusCliente;
+type FiltroTipo = "Todos" | TipoCliente;
+type FiltroDocumentacion = "Todos" | "ConINE" | "SinINE" | "Geolocalizado" | "SinGeolocalizar" | "ConVehiculos" | "SinVehiculos";
 
 export default function ClientsPage() {
   const [clientes, setClientes] = useState<Cliente[]>([]);
+  const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
   const [cargando, setCargando] = useState(true);
+
+  // Filtros con valor por defecto "Todos"
   const [busqueda, setBusqueda] = useState("");
-  const [filtroEstatus, setFiltroEstatus] = useState<FiltroEstatus>("Activo");
+  const [filtroEstatus, setFiltroEstatus] = useState<FiltroEstatus>("Todos");
+  const [filtroTipo, setFiltroTipo] = useState<FiltroTipo>("Todos");
+  const [filtroDoc, setFiltroDoc] = useState<FiltroDocumentacion>("Todos");
+
   const [dialogAbierto, setDialogAbierto] = useState(false);
   const [clienteEditando, setClienteEditando] = useState<Cliente | null>(null);
   const [clienteViendoDetalle, setClienteViendoDetalle] = useState<Cliente | null>(null);
 
   useEffect(() => {
-    const unsubscribe = subscribeClientes(
+    const unsubClientes = subscribeClientes(
       (data) => {
         setClientes(data);
         setCargando(false);
@@ -41,25 +67,89 @@ export default function ClientsPage() {
         console.error(error);
         toast.error("No se pudo cargar la lista de clientes.");
         setCargando(false);
-      },
+      }
     );
-    return unsubscribe;
+
+    const unsubVehiculos = subscribeVehiculos(
+      (data) => setVehiculos(data),
+      (error) => console.error("Error al cargar vehículos:", error)
+    );
+
+    return () => {
+      unsubClientes();
+      unsubVehiculos();
+    };
   }, []);
+
+  // Mapeo de vehículos por ID de cliente
+  const vehiculosPorCliente = useMemo(() => {
+    const map = new Map<string, Vehiculo[]>();
+    for (const v of vehiculos) {
+      const list = map.get(v.clienteId) ?? [];
+      list.push(v);
+      map.set(v.clienteId, list);
+    }
+    return map;
+  }, [vehiculos]);
+
+  // Conteo para KPIs
+  const stats = useMemo(() => {
+    const total = clientes.length;
+    const activos = clientes.filter((c) => c.estatus === "Activo").length;
+    const inactivos = clientes.filter((c) => c.estatus === "Inactivo").length;
+    const particulares = clientes.filter((c) => c.tipoCliente === "Particular").length;
+    const flotillas = clientes.filter((c) => c.tipoCliente === "Flotillero" || c.tipoCliente === "Empresarial").length;
+    const conVehiculos = clientes.filter((c) => (vehiculosPorCliente.get(c.id)?.length ?? 0) > 0).length;
+
+    return { total, activos, inactivos, particulares, flotillas, conVehiculos };
+  }, [clientes, vehiculosPorCliente]);
+
+  const hayFiltrosActivos = busqueda !== "" || filtroEstatus !== "Todos" || filtroTipo !== "Todos" || filtroDoc !== "Todos";
+
+  function limpiarFiltros() {
+    setBusqueda("");
+    setFiltroEstatus("Todos");
+    setFiltroTipo("Todos");
+    setFiltroDoc("Todos");
+  }
 
   const clientesFiltrados = useMemo(() => {
     const texto = busqueda.trim().toLowerCase();
+
     return clientes.filter((c) => {
+      // 1. Filtro de Estatus
       if (filtroEstatus !== "Todos" && c.estatus !== filtroEstatus) return false;
+
+      // 2. Filtro de Tipo de Cliente
+      if (filtroTipo !== "Todos" && c.tipoCliente !== filtroTipo) return false;
+
+      // 3. Filtro de Documentación / Operativo
+      if (filtroDoc !== "Todos") {
+        const tieneIne = Boolean(c.fotoPerfilDataUrl);
+        const tieneGeo = Boolean(c.lat && c.lng);
+        const cantAutos = vehiculosPorCliente.get(c.id)?.length ?? 0;
+
+        if (filtroDoc === "ConINE" && !tieneIne) return false;
+        if (filtroDoc === "SinINE" && tieneIne) return false;
+        if (filtroDoc === "Geolocalizado" && !tieneGeo) return false;
+        if (filtroDoc === "SinGeolocalizar" && tieneGeo) return false;
+        if (filtroDoc === "ConVehiculos" && cantAutos === 0) return false;
+        if (filtroDoc === "SinVehiculos" && cantAutos > 0) return false;
+      }
+
+      // 4. Búsqueda de texto amplia
       if (!texto) return true;
       return (
         c.nombreCompleto.toLowerCase().includes(texto) ||
         c.telefono.includes(texto) ||
         (c.rfc ?? "").toLowerCase().includes(texto) ||
+        (c.curp ?? "").toLowerCase().includes(texto) ||
         (c.correo ?? "").toLowerCase().includes(texto) ||
+        (c.direccion ?? "").toLowerCase().includes(texto) ||
         (c.empresaRazonSocial ?? "").toLowerCase().includes(texto)
       );
     });
-  }, [clientes, busqueda, filtroEstatus]);
+  }, [clientes, busqueda, filtroEstatus, filtroTipo, filtroDoc, vehiculosPorCliente]);
 
   function abrirNuevo() {
     setClienteEditando(null);
@@ -89,45 +179,231 @@ export default function ClientsPage() {
   return (
     <PageContainer
       title="Clientes"
-      description="Particulares, flotillas y empresas dadas de alta en KOTAN."
+      description="Padrón general de particulares, flotillas y empresas dadas de alta en KOTAN."
       actions={
-        <Button size="sm" onClick={abrirNuevo}>
+        <Button size="sm" onClick={abrirNuevo} className="gap-1.5 shadow-sm">
           <Plus className="h-4 w-4" />
-          Nuevo cliente
+          <span>Nuevo cliente</span>
         </Button>
       }
     >
+      {/* Resumen Rápido / KPI Pills Interactivos */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mb-4">
+        <button
+          type="button"
+          onClick={() => {
+            setFiltroEstatus("Todos");
+            setFiltroTipo("Todos");
+            setFiltroDoc("Todos");
+          }}
+          className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+            filtroEstatus === "Todos" && filtroTipo === "Todos" && filtroDoc === "Todos"
+              ? "bg-primary/10 border-primary shadow-sm"
+              : "bg-card hover:bg-muted/50"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Total</span>
+            <Users className="h-4 w-4 text-muted-foreground" />
+          </div>
+          <p className="text-xl font-bold mt-1">{stats.total}</p>
+          <p className="text-[10px] text-muted-foreground">Padrón completo</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFiltroEstatus("Activo")}
+          className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+            filtroEstatus === "Activo"
+              ? "bg-emerald-500/10 border-emerald-500 shadow-sm"
+              : "bg-card hover:bg-muted/50"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">
+              Activos
+            </span>
+            <UserCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+          </div>
+          <p className="text-xl font-bold mt-1 text-emerald-700 dark:text-emerald-400">{stats.activos}</p>
+          <p className="text-[10px] text-muted-foreground">En servicio</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFiltroTipo("Particular")}
+          className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+            filtroTipo === "Particular"
+              ? "bg-blue-500/10 border-blue-500 shadow-sm"
+              : "bg-card hover:bg-muted/50"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-blue-700 dark:text-blue-400 uppercase tracking-wider">
+              Particulares
+            </span>
+            <UserRound className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+          </div>
+          <p className="text-xl font-bold mt-1 text-blue-700 dark:text-blue-400">{stats.particulares}</p>
+          <p className="text-[10px] text-muted-foreground">Personas físicas</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFiltroTipo("Flotillero")}
+          className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+            filtroTipo === "Flotillero"
+              ? "bg-purple-500/10 border-purple-500 shadow-sm"
+              : "bg-card hover:bg-muted/50"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-purple-700 dark:text-purple-400 uppercase tracking-wider">
+              Flotillas / Emp.
+            </span>
+            <Car className="h-4 w-4 text-purple-600 dark:text-purple-400" />
+          </div>
+          <p className="text-xl font-bold mt-1 text-purple-700 dark:text-purple-400">{stats.flotillas}</p>
+          <p className="text-[10px] text-muted-foreground">Múltiples unidades</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFiltroDoc("ConVehiculos")}
+          className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+            filtroDoc === "ConVehiculos"
+              ? "bg-amber-500/10 border-amber-500 shadow-sm"
+              : "bg-card hover:bg-muted/50"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400 uppercase tracking-wider">
+              Con Autos
+            </span>
+            <Radio className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+          </div>
+          <p className="text-xl font-bold mt-1 text-amber-700 dark:text-amber-400">{stats.conVehiculos}</p>
+          <p className="text-[10px] text-muted-foreground">Con flota asignada</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFiltroEstatus("Inactivo")}
+          className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+            filtroEstatus === "Inactivo"
+              ? "bg-rose-500/10 border-rose-500 shadow-sm"
+              : "bg-card hover:bg-muted/50"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-rose-700 dark:text-rose-400 uppercase tracking-wider">
+              Inactivos
+            </span>
+            <UserX className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+          </div>
+          <p className="text-xl font-bold mt-1 text-rose-700 dark:text-rose-400">{stats.inactivos}</p>
+          <p className="text-[10px] text-muted-foreground">Bajas o pausados</p>
+        </button>
+      </div>
+
       <Card>
         <CardContent className="space-y-4 pt-6">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative sm:max-w-sm sm:flex-1">
+          {/* Barra de Filtros Inteligentes */}
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            {/* Buscador general */}
+            <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={busqueda}
                 onChange={(e) => setBusqueda(e.target.value)}
-                placeholder="Buscar por nombre, teléfono, RFC o correo…"
-                className="pl-9"
+                placeholder="Buscar por nombre, teléfono, RFC, CURP, empresa o dirección…"
+                className="pl-9 pr-8"
               />
+              {busqueda && (
+                <button
+                  type="button"
+                  onClick={() => setBusqueda("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
-            <Select value={filtroEstatus} onValueChange={(v) => setFiltroEstatus(v as FiltroEstatus)}>
-              <SelectTrigger className="sm:w-44">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="Activo">Activos</SelectItem>
-                <SelectItem value="Inactivo">Inactivos</SelectItem>
-                <SelectItem value="Todos">Todos</SelectItem>
-              </SelectContent>
-            </Select>
+
+            {/* Selectores de Filtro */}
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Filtro 1: Estatus */}
+              <div className="w-full sm:w-auto">
+                <Select value={filtroEstatus} onValueChange={(v) => setFiltroEstatus(v as FiltroEstatus)}>
+                  <SelectTrigger className="w-full sm:w-36 text-xs h-9">
+                    <SelectValue placeholder="Estatus" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Todos">Todos los estatus</SelectItem>
+                    <SelectItem value="Activo">Solo Activos</SelectItem>
+                    <SelectItem value="Inactivo">Solo Inactivos</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Filtro 2: Tipo de Cliente */}
+              <div className="w-full sm:w-auto">
+                <Select value={filtroTipo} onValueChange={(v) => setFiltroTipo(v as FiltroTipo)}>
+                  <SelectTrigger className="w-full sm:w-40 text-xs h-9">
+                    <SelectValue placeholder="Tipo de cliente" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Todos">Todos los tipos</SelectItem>
+                    <SelectItem value="Particular">Particular</SelectItem>
+                    <SelectItem value="Flotillero">Flotillero</SelectItem>
+                    <SelectItem value="Empresarial">Empresarial</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Filtro 3: Expediente / Documentación */}
+              <div className="w-full sm:w-auto">
+                <Select value={filtroDoc} onValueChange={(v) => setFiltroDoc(v as FiltroDocumentacion)}>
+                  <SelectTrigger className="w-full sm:w-44 text-xs h-9">
+                    <SelectValue placeholder="Documentación" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Todos">Toda la documentación</SelectItem>
+                    <SelectItem value="ConVehiculos">Con autos asignados</SelectItem>
+                    <SelectItem value="SinVehiculos">Sin autos asignados</SelectItem>
+                    <SelectItem value="ConINE">Con INE / Foto escaneada</SelectItem>
+                    <SelectItem value="SinINE">Pendiente de INE</SelectItem>
+                    <SelectItem value="Geolocalizado">Geolocalizado en mapa</SelectItem>
+                    <SelectItem value="SinGeolocalizar">Sin geolocalizar</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Botón para Limpiar Filtros */}
+              {hayFiltrosActivos && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={limpiarFiltros}
+                  className="h-9 px-2.5 text-xs gap-1 text-muted-foreground hover:text-foreground"
+                  title="Restablecer todos los filtros"
+                >
+                  <FilterX className="h-3.5 w-3.5" />
+                  <span>Limpiar</span>
+                </Button>
+              )}
+            </div>
           </div>
 
-          <div className="rounded-md border">
+          {/* Tabla de Clientes Enriquecida */}
+          <div className="rounded-md border overflow-hidden">
             <Table>
               <TableHeader>
-                <TableRow>
-                  <TableHead>Nombre</TableHead>
+                <TableRow className="bg-muted/40">
+                  <TableHead>Nombre / Padrón</TableHead>
                   <TableHead>Tipo</TableHead>
                   <TableHead>Contacto</TableHead>
+                  <TableHead>Flota Asignada</TableHead>
                   <TableHead>Dirección</TableHead>
                   <TableHead>Estatus</TableHead>
                   <TableHead className="text-right">Acciones</TableHead>
@@ -136,97 +412,195 @@ export default function ClientsPage() {
               <TableBody>
                 {cargando && (
                   <TableRow>
-                    <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
+                    <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
                       <Loader2 className="mx-auto h-5 w-5 animate-spin" />
                     </TableCell>
                   </TableRow>
                 )}
                 {!cargando && clientesFiltrados.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
-                      {busqueda ? "No hay clientes que coincidan con la búsqueda." : "Aún no hay clientes registrados."}
+                    <TableCell colSpan={7} className="py-12 text-center text-sm text-muted-foreground space-y-2">
+                      <p className="font-medium">
+                        {hayFiltrosActivos
+                          ? "No se encontraron clientes con los filtros aplicados."
+                          : "Aún no hay clientes registrados en el sistema."}
+                      </p>
+                      {hayFiltrosActivos && (
+                        <Button variant="outline" size="sm" onClick={limpiarFiltros} className="text-xs">
+                          Mostrar todos los clientes
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 )}
                 {!cargando &&
-                  clientesFiltrados.map((cliente) => (
-                    <TableRow key={cliente.id}>
-                      <TableCell>
-                        <button
-                          type="button"
-                          onClick={() => abrirDetalle(cliente)}
-                          title="Ver expediente del cliente"
-                          className="-m-1 flex cursor-pointer items-center gap-2.5 rounded-md p-1 text-left transition-colors hover:bg-accent"
-                        >
-                          <div className="h-8 w-8 shrink-0 overflow-hidden rounded-full border bg-muted">
-                            {cliente.fotoPerfilDataUrl ? (
-                              <img
-                                src={cliente.fotoPerfilDataUrl}
-                                alt={cliente.nombreCompleto}
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-                                <UserRound className="h-4 w-4" />
-                              </div>
-                            )}
-                          </div>
-                          <div>
-                            <div className="font-medium">{cliente.nombreCompleto}</div>
-                            {cliente.empresaRazonSocial && (
-                              <div className="text-xs text-muted-foreground">{cliente.empresaRazonSocial}</div>
-                            )}
-                          </div>
-                        </button>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="secondary">{TIPO_BADGE[cliente.tipoCliente]}</Badge>
-                      </TableCell>
-                      <TableCell className="text-sm">
-                        <div className="flex items-center gap-1.5 text-muted-foreground">
-                          <Phone className="h-3.5 w-3.5" /> {cliente.telefono}
-                        </div>
-                        {cliente.correo && (
-                          <div className="flex items-center gap-1.5 text-muted-foreground">
-                            <Mail className="h-3.5 w-3.5" /> {cliente.correo}
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="max-w-[220px] text-sm text-muted-foreground">
-                        {cliente.direccion ? (
-                          <div className="flex items-start gap-1.5">
-                            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                            <span className="line-clamp-2">{cliente.direccion}</span>
-                          </div>
-                        ) : (
-                          "—"
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <button onClick={() => toggleEstatus(cliente)} className="cursor-pointer">
-                          <Badge variant={cliente.estatus === "Activo" ? "success" : "secondary"}>{cliente.estatus}</Badge>
-                        </button>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-8 px-2 text-xs gap-1.5 text-primary hover:bg-primary/10"
+                  clientesFiltrados.map((cliente) => {
+                    const autos = vehiculosPorCliente.get(cliente.id) ?? [];
+                    const tieneIne = Boolean(cliente.fotoPerfilDataUrl);
+                    const tieneGeo = Boolean(cliente.lat && cliente.lng);
+
+                    return (
+                      <TableRow key={cliente.id} className="hover:bg-muted/30">
+                        {/* Columna Nombre y Avatar */}
+                        <TableCell>
+                          <button
+                            type="button"
                             onClick={() => abrirDetalle(cliente)}
-                            title="Ver expediente del cliente"
+                            title="Ver expediente completo del cliente"
+                            className="-m-1 flex cursor-pointer items-center gap-3 rounded-md p-1 text-left transition-colors hover:bg-accent"
                           >
-                            <FolderOpen className="h-4 w-4" />
-                            <span className="hidden sm:inline">Expediente</span>
-                          </Button>
-                          <Button variant="ghost" size="icon" onClick={() => abrirEditar(cliente)} title="Editar">
-                            <Pencil className="h-4 w-4" />
-                            <span className="sr-only">Editar</span>
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                            <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-full border bg-muted">
+                              {cliente.fotoPerfilDataUrl ? (
+                                <img
+                                  src={cliente.fotoPerfilDataUrl}
+                                  alt={cliente.nombreCompleto}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center text-muted-foreground">
+                                  <UserRound className="h-4 w-4" />
+                                </div>
+                              )}
+                              {tieneIne && (
+                                <span
+                                  className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-500 border-2 border-background"
+                                  title="INE registrada"
+                                />
+                              )}
+                            </div>
+                            <div>
+                              <div className="font-semibold text-sm text-foreground flex items-center gap-1.5">
+                                <span>{cliente.nombreCompleto}</span>
+                              </div>
+                              <div className="text-xs text-muted-foreground flex items-center gap-2">
+                                {cliente.empresaRazonSocial ? (
+                                  <span className="font-medium text-primary">{cliente.empresaRazonSocial}</span>
+                                ) : (
+                                  <span>ID: {cliente.id.slice(0, 6)}…</span>
+                                )}
+                                {cliente.curp && (
+                                  <span className="font-mono text-[10px] bg-muted px-1 rounded">
+                                    {cliente.curp.slice(0, 10)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </button>
+                        </TableCell>
+
+                        {/* Columna Tipo */}
+                        <TableCell>
+                          <Badge variant="secondary" className="text-[11px]">
+                            {TIPO_BADGE[cliente.tipoCliente]}
+                          </Badge>
+                        </TableCell>
+
+                        {/* Columna Contacto */}
+                        <TableCell className="text-xs">
+                          <div className="flex items-center gap-1.5 font-medium text-foreground">
+                            <Phone className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                            <span>{cliente.telefono}</span>
+                          </div>
+                          {cliente.correo && (
+                            <div className="flex items-center gap-1.5 text-muted-foreground truncate max-w-[180px] mt-0.5">
+                              <Mail className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{cliente.correo}</span>
+                            </div>
+                          )}
+                        </TableCell>
+
+                        {/* Columna Flota Asignada */}
+                        <TableCell className="text-xs">
+                          {autos.length > 0 ? (
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                                <Car className="h-3.5 w-3.5 text-primary shrink-0" />
+                                <span>{autos.length} unidad(es)</span>
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                {autos.slice(0, 2).map((a) => (
+                                  <span key={a.id} className="font-mono text-[10px] bg-muted px-1 rounded border">
+                                    {a.placas}
+                                  </span>
+                                ))}
+                                {autos.length > 2 && (
+                                  <span className="text-[10px] text-muted-foreground font-semibold">
+                                    +{autos.length - 2}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-muted-foreground italic text-xs">Sin unidades</span>
+                          )}
+                        </TableCell>
+
+                        {/* Columna Dirección */}
+                        <TableCell className="max-w-[200px] text-xs text-muted-foreground">
+                          {cliente.direccion ? (
+                            <div className="flex items-start gap-1.5">
+                              <MapPin
+                                className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                                  tieneGeo ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"
+                                }`}
+                              />
+                              <span className="line-clamp-2">{cliente.direccion}</span>
+                            </div>
+                          ) : (
+                            <span className="italic">—</span>
+                          )}
+                        </TableCell>
+
+                        {/* Columna Estatus */}
+                        <TableCell>
+                          <button
+                            type="button"
+                            onClick={() => toggleEstatus(cliente)}
+                            className="cursor-pointer"
+                            title="Haz clic para cambiar estatus"
+                          >
+                            <Badge
+                              variant={cliente.estatus === "Activo" ? "success" : "secondary"}
+                              className="text-[11px] gap-1"
+                            >
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  cliente.estatus === "Activo" ? "bg-emerald-500" : "bg-muted-foreground"
+                                }`}
+                              />
+                              <span>{cliente.estatus}</span>
+                            </Badge>
+                          </button>
+                        </TableCell>
+
+                        {/* Columna Acciones */}
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-8 px-2 text-xs gap-1.5 text-primary hover:bg-primary/10"
+                              onClick={() => abrirDetalle(cliente)}
+                              title="Ver expediente del cliente"
+                            >
+                              <FolderOpen className="h-4 w-4" />
+                              <span className="hidden sm:inline">Expediente</span>
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => abrirEditar(cliente)}
+                              title="Editar cliente"
+                              className="h-8 w-8"
+                            >
+                              <Pencil className="h-4 w-4" />
+                              <span className="sr-only">Editar</span>
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
               </TableBody>
             </Table>
           </div>
