@@ -82,7 +82,7 @@ export default function Login() {
             <img src={kotanLogo} alt="KOTAN Seguridad Digital" className="h-14 w-14 object-contain rounded-full shadow-md" />
           </div>
           <CardTitle className="text-xl font-bold">KOTAN Fleet</CardTitle>
-          <CardDescription>KOTAN Seguridad Digital — Comitán, Chiapas</CardDescription>
+          <CardDescription>KOTAN Seguridad Digital</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
