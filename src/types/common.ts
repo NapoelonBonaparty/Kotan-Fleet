@@ -1,0 +1,111 @@
+// Tipos compartidos del dominio KOTAN Fleet.
+// erasableSyntaxOnly está activo en tsconfig, por lo que usamos "union types"
+// de strings en vez de "enum" de TypeScript (los enum generan código en runtime).
+
+export type TipoCliente = "Particular" | "Flotillero" | "Empresarial";
+export type EstatusCliente = "Activo" | "Inactivo";
+
+export type TipoVehiculo = "Taxi" | "Particular" | "Camion" | "Moto" | "Otro";
+export type EstatusVehiculo = "Activo" | "Inactivo" | "En Taller";
+
+/** Estatus del ciclo de vida de un dispositivo GPS. */
+export type EstatusGPS = "EN_STOCK" | "INSTALADO" | "EN_REPARACION" | "BAJA_DEFECTUOSO" | "EXTRAVIADO";
+
+export const ESTATUS_GPS_LABELS: Record<EstatusGPS, string> = {
+  EN_STOCK: "En stock",
+  INSTALADO: "Instalado",
+  EN_REPARACION: "En reparación",
+  BAJA_DEFECTUOSO: "Baja / defectuoso",
+  EXTRAVIADO: "Extraviado",
+};
+
+export type MarcaGPS = "Coban" | "Teltonika" | "Sinotrack" | "Concox" | "Otro";
+
+export const MARCAS_GPS: MarcaGPS[] = ["Coban", "Teltonika", "Sinotrack", "Concox", "Otro"];
+
+export type SimCarrier = "Telcel" | "AT&T" | "Movistar" | "Otro";
+
+export type TipoEventoGPS =
+  | "ALTA_INVENTARIO"
+  | "INSTALACION"
+  | "CAMBIO_GPS_DESMONTE"
+  | "TRASPASO_VEHICULO"
+  | "BAJA";
+
+export const TIPO_EVENTO_GPS_LABELS: Record<TipoEventoGPS, string> = {
+  ALTA_INVENTARIO: "Alta de inventario",
+  INSTALACION: "Instalación",
+  CAMBIO_GPS_DESMONTE: "Desmonte",
+  TRASPASO_VEHICULO: "Traspaso a otro vehículo",
+  BAJA: "Baja",
+};
+
+export type TipoServicioMantenimiento =
+  | "INSTALACION_NUEVA"
+  | "REVISION_PREVENTIVA"
+  | "CAMBIO_GPS"
+  | "FALLA_CABLEADO_CORTE"
+  | "DESMONTE";
+
+export const TIPO_SERVICIO_MANTENIMIENTO_LABELS: Record<TipoServicioMantenimiento, string> = {
+  INSTALACION_NUEVA: "Instalación nueva",
+  REVISION_PREVENTIVA: "Revisión preventiva",
+  CAMBIO_GPS: "Cambio de GPS",
+  FALLA_CABLEADO_CORTE: "Falla / cableado cortado",
+  DESMONTE: "Desmonte",
+};
+
+export type EstatusMantenimiento = "PENDIENTE" | "EN_PROCESO" | "COMPLETADO";
+
+export const ESTATUS_MANTENIMIENTO_LABELS: Record<EstatusMantenimiento, string> = {
+  PENDIENTE: "Pendiente",
+  EN_PROCESO: "En proceso",
+  COMPLETADO: "Completado",
+};
+
+/** Tipo de evidencia fotográfica adjunta a un cliente, vehículo o mantenimiento (subcolección "evidencias"). */
+export type TipoEvidencia = "INE" | "Placa" | "Vehiculo" | "Trabajo" | "Otro";
+
+/** Roles del sistema (RBAC). Ver firestore.rules para cómo se aplican. */
+export type RolUsuario = "ADMIN" | "OPERADOR_CABINA" | "TECNICO";
+
+export const ROL_LABELS: Record<RolUsuario, string> = {
+  ADMIN: "SuperAdmin",
+  OPERADOR_CABINA: "Operador de cabina",
+  TECNICO: "Técnico instalador",
+};
+
+/**
+ * Módulos de navegación que se pueden activar/desactivar por persona, independientemente del rol
+ * (módulo de Usuarios, sección 9.7 de PROJECT_SPEC.md). El rol sigue siendo lo único que decide
+ * permisos de ESCRITURA a nivel de datos (ver firestore.rules, sin cambios) — esta lista solo
+ * controla qué aparece en el Sidebar y qué rutas puede abrir cada quien.
+ *
+ * "usuarios" no está en esta lista a propósito: ese módulo siempre depende solo de
+ * `rol === "ADMIN"` (ver ProtectedRoute/Sidebar), nunca es personalizable — así ningún Admin
+ * puede, ni por accidente, darle a alguien más acceso a administrar cuentas ajenas.
+ */
+export type ModuloApp = "clientes" | "vehiculos" | "mapa" | "inventario" | "mantenimientos" | "reportes";
+
+export const MODULOS_APP: ModuloApp[] = ["clientes", "vehiculos", "mapa", "inventario", "mantenimientos", "reportes"];
+
+export const MODULO_LABELS: Record<ModuloApp, string> = {
+  clientes: "Clientes",
+  vehiculos: "Vehículos",
+  mapa: "Mapa de flota",
+  inventario: "Inventario GPS",
+  mantenimientos: "Mantenimientos",
+  reportes: "Reportes",
+};
+
+/**
+ * Módulos que ve cada rol por defecto. Se usa para (a) precargar las casillas al crear una cuenta
+ * nueva (el Admin las puede ajustar antes de guardar) y (b) como respaldo en tiempo real para
+ * cuentas que ya existían antes de que se guardara `modulosPermitidos` en su documento — ver
+ * `src/utils/permisos.ts`.
+ */
+export const MODULOS_POR_DEFECTO_ROL: Record<RolUsuario, ModuloApp[]> = {
+  ADMIN: ["clientes", "vehiculos", "mapa", "inventario", "mantenimientos", "reportes"],
+  OPERADOR_CABINA: ["clientes", "vehiculos", "mapa", "inventario", "mantenimientos", "reportes"],
+  TECNICO: ["inventario", "mantenimientos"],
+};

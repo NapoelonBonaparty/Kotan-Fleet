@@ -1,0 +1,149 @@
+import { useEffect, useMemo, useState } from "react";
+import { Car, History, Radio, Users, Wrench } from "lucide-react";
+import { toast } from "sonner";
+
+import { PageContainer } from "@/components/layout/PageContainer";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  ClientesReportTab,
+  HistorialReportTab,
+  InventarioReportTab,
+  MantenimientosReportTab,
+  VehiculosReportTab,
+} from "@/modules/reports/ReportTabs";
+import { subscribeClientes } from "@/services/clienteService";
+import { subscribeDispositivosGps } from "@/services/gpsService";
+import { subscribeHistorialTraspasos } from "@/services/historialGpsService";
+import { subscribeMantenimientos } from "@/services/mantenimientoService";
+import { listarStaffActivo } from "@/services/usuarioService";
+import { subscribeVehiculos } from "@/services/vehiculoService";
+import type { Cliente, DispositivoGps, HistorialGpsTraspaso, Mantenimiento, Usuario, Vehiculo } from "@/types";
+
+/**
+ * Módulo de Reportes: exportación a PDF/Excel de las 5 colecciones principales, cada una en su
+ * propia pestaña con búsqueda/filtro — "lo que ves filtrado es lo que se exporta" (ver
+ * ReportTable.tsx y reportService.ts). Todas las suscripciones viven aquí arriba y se pasan como
+ * props a cada pestaña, para no repetir 5 veces la misma lectura de Firestore.
+ */
+export default function ReportsPage() {
+  const [clientes, setClientes] = useState<Cliente[]>([]);
+  const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
+  const [dispositivos, setDispositivos] = useState<DispositivoGps[]>([]);
+  const [mantenimientos, setMantenimientos] = useState<Mantenimiento[]>([]);
+  const [historial, setHistorial] = useState<HistorialGpsTraspaso[]>([]);
+  const [tecnicos, setTecnicos] = useState<Usuario[]>([]);
+
+  const [cargado, setCargado] = useState({
+    clientes: false,
+    vehiculos: false,
+    dispositivos: false,
+    mantenimientos: false,
+    historial: false,
+  });
+  const cargando = !Object.values(cargado).every(Boolean);
+
+  useEffect(() => {
+    function marcarCargado(clave: keyof typeof cargado) {
+      setCargado((actual) => (actual[clave] ? actual : { ...actual, [clave]: true }));
+    }
+    function manejarError(nombre: string) {
+      return (error: unknown) => {
+        console.error(error);
+        toast.error(`No se pudo cargar ${nombre} para el reporte.`);
+      };
+    }
+
+    const unsubClientes = subscribeClientes((data) => {
+      setClientes(data);
+      marcarCargado("clientes");
+    }, manejarError("los clientes"));
+    const unsubVehiculos = subscribeVehiculos((data) => {
+      setVehiculos(data);
+      marcarCargado("vehiculos");
+    }, manejarError("los vehículos"));
+    const unsubDispositivos = subscribeDispositivosGps((data) => {
+      setDispositivos(data);
+      marcarCargado("dispositivos");
+    }, manejarError("el inventario de GPS"));
+    const unsubMantenimientos = subscribeMantenimientos((data) => {
+      setMantenimientos(data);
+      marcarCargado("mantenimientos");
+    }, manejarError("los mantenimientos"));
+    const unsubHistorial = subscribeHistorialTraspasos((data) => {
+      setHistorial(data);
+      marcarCargado("historial");
+    }, manejarError("el historial de traspasos"));
+    listarStaffActivo()
+      .then(setTecnicos)
+      .catch((error) => console.error(error));
+
+    return () => {
+      unsubClientes();
+      unsubVehiculos();
+      unsubDispositivos();
+      unsubMantenimientos();
+      unsubHistorial();
+    };
+  }, []);
+
+  const clientesPorId = useMemo(() => new Map(clientes.map((c) => [c.id, c])), [clientes]);
+  const vehiculosPorId = useMemo(() => new Map(vehiculos.map((v) => [v.id, v])), [vehiculos]);
+  const dispositivosPorId = useMemo(() => new Map(dispositivos.map((d) => [d.id, d])), [dispositivos]);
+  const tecnicosPorId = useMemo(() => new Map(tecnicos.map((t) => [t.uid, t])), [tecnicos]);
+
+  return (
+    <PageContainer title="Reportes" description="Exportación de vehículos, clientes, inventario y mantenimientos en PDF y Excel.">
+      <Tabs defaultValue="vehiculos">
+        <div className="overflow-x-auto">
+          <TabsList className="w-max min-w-full sm:w-fit sm:min-w-0">
+          <TabsTrigger value="vehiculos">
+            <Car className="h-3.5 w-3.5" />
+            Vehículos
+          </TabsTrigger>
+          <TabsTrigger value="clientes">
+            <Users className="h-3.5 w-3.5" />
+            Clientes
+          </TabsTrigger>
+          <TabsTrigger value="inventario">
+            <Radio className="h-3.5 w-3.5" />
+            Inventario GPS
+          </TabsTrigger>
+          <TabsTrigger value="mantenimientos">
+            <Wrench className="h-3.5 w-3.5" />
+            Mantenimientos
+          </TabsTrigger>
+          <TabsTrigger value="historial">
+            <History className="h-3.5 w-3.5" />
+            Historial de traspasos
+          </TabsTrigger>
+          </TabsList>
+        </div>
+
+        <TabsContent value="vehiculos">
+          <VehiculosReportTab vehiculos={vehiculos} clientesPorId={clientesPorId} dispositivosPorId={dispositivosPorId} cargando={cargando} />
+        </TabsContent>
+
+        <TabsContent value="clientes">
+          <ClientesReportTab clientes={clientes} vehiculos={vehiculos} cargando={cargando} />
+        </TabsContent>
+
+        <TabsContent value="inventario">
+          <InventarioReportTab dispositivos={dispositivos} vehiculosPorId={vehiculosPorId} cargando={cargando} />
+        </TabsContent>
+
+        <TabsContent value="mantenimientos">
+          <MantenimientosReportTab
+            mantenimientos={mantenimientos}
+            vehiculosPorId={vehiculosPorId}
+            tecnicosPorId={tecnicosPorId}
+            cargando={cargando}
+          />
+        </TabsContent>
+
+        <TabsContent value="historial">
+          <HistorialReportTab historial={historial} vehiculosPorId={vehiculosPorId} tecnicosPorId={tecnicosPorId} cargando={cargando} />
+        </TabsContent>
+      </Tabs>
+    </PageContainer>
+  );
+}

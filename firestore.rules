@@ -1,0 +1,96 @@
+rules_version = '2';
+
+// Borrador inicial de reglas de seguridad para KOTAN Fleet.
+// RBAC basado en el rol guardado en el documento /usuarios/{uid} del usuario autenticado.
+// Revisar y endurecer antes de pasar a producción (ej. limitar campos editables por rol,
+// validar formato de IMEI/placas en las escrituras, etc.).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid));
+    }
+
+    function hasRole(roles) {
+      return isSignedIn()
+        && userDoc().data.activo == true
+        && userDoc().data.rol in roles;
+    }
+
+    function isAdmin() {
+      return hasRole(['ADMIN']);
+    }
+
+    // Cualquier miembro activo del equipo (Admin, Operador de cabina, Técnico).
+    function isStaff() {
+      return hasRole(['ADMIN', 'OPERADOR_CABINA', 'TECNICO']);
+    }
+
+    // usuarios: cualquier staff activo puede leer la lista completa (la necesita, por ejemplo,
+    // el picker de "técnico responsable" al crear un Mantenimiento) — pero solo Admin puede
+    // crear/editar/dar de baja cuentas.
+    match /usuarios/{userId} {
+      allow read: if isStaff();
+      allow write: if isAdmin();
+    }
+
+    // clientes: solo Admin/Operador los editan (los técnicos no tienen razón para tocar datos
+    // de clientes).
+    match /clientes/{clienteId} {
+      allow read: if isStaff();
+      allow write: if hasRole(['ADMIN', 'OPERADOR_CABINA']);
+
+      // Evidencias (INE, fotos) del cliente: mismo nivel de acceso que el cliente en sí — es
+      // información sensible (identificación oficial), no la ven los técnicos.
+      match /evidencias/{evidenciaId} {
+        allow read, write: if hasRole(['ADMIN', 'OPERADOR_CABINA']);
+      }
+    }
+
+    // vehiculos: cualquier staff activo puede escribir — un técnico necesita poder actualizar
+    // "gpsId"/"estatus"/"kilometrajeActual" al instalar o dar servicio a un GPS en campo, no
+    // solo Admin/Operador. La creación/baja de vehículos igual queda visible solo para
+    // Admin/Operador en la UI (el backend permite más para no bloquear el flujo operativo).
+    match /vehiculos/{vehiculoId} {
+      allow read: if isStaff();
+      allow write: if isStaff();
+
+      // Evidencias (foto de placa, fotos del vehículo): mismo nivel de acceso que el vehículo en
+      // sí — a diferencia de la INE de un cliente, esto no es información sensible y el técnico
+      // en campo es justo quien las va a subir.
+      match /evidencias/{evidenciaId} {
+        allow read, write: if isStaff();
+      }
+    }
+
+    // dispositivos_gps: los técnicos también escriben (alta de inventario, cambios de estatus).
+    match /dispositivos_gps/{gpsId} {
+      allow read: if isStaff();
+      allow write: if isStaff();
+    }
+
+    // historial_gps_traspasos: bitácora — el equipo crea eventos, pero no se editan ni borran
+    // (solo Admin, para correcciones excepcionales).
+    match /historial_gps_traspasos/{eventoId} {
+      allow read: if isStaff();
+      allow create: if isStaff();
+      allow update, delete: if isAdmin();
+    }
+
+    match /mantenimientos/{mantenimientoId} {
+      allow read: if isStaff();
+      allow write: if isStaff();
+
+      // Evidencias (fotos del trabajo realizado): mismo nivel de acceso que el mantenimiento en
+      // sí — igual que en vehículos, no es información sensible.
+      match /evidencias/{evidenciaId} {
+        allow read, write: if isStaff();
+      }
+    }
+  }
+}

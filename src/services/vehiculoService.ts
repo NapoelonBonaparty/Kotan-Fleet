@@ -1,0 +1,71 @@
+import {
+  addDoc,
+  collection,
+  doc,
+  getDocs,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  updateDoc,
+  where,
+  type Unsubscribe,
+  type Timestamp,
+} from "firebase/firestore";
+
+import { db } from "@/lib/firebase";
+import { COLLECTIONS } from "@/lib/collections";
+import { normalizePlaca } from "@/utils/validators";
+import type { EstatusVehiculo, TipoVehiculo, Vehiculo } from "@/types";
+
+export interface VehiculoFormData {
+  placas: string;
+  numeroEconomico?: string;
+  marca: string;
+  modelo: string;
+  anio: number;
+  color?: string;
+  numeroSerieVin?: string;
+  tipoVehiculo: TipoVehiculo;
+  clienteId: string;
+  estatus: EstatusVehiculo;
+  kilometrajeActual?: number;
+}
+
+/** Suscripción en tiempo real a la colección "vehiculos". */
+export function subscribeVehiculos(onData: (vehiculos: Vehiculo[]) => void, onError?: (error: unknown) => void): Unsubscribe {
+  const q = query(collection(db, COLLECTIONS.VEHICULOS), orderBy("placas"));
+  return onSnapshot(
+    q,
+    (snap) => onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Vehiculo, "id">) }))),
+    onError,
+  );
+}
+
+/** Valida que la placa no esté repetida (excluyendo el propio vehículo al editar). */
+export async function placaExists(placas: string, excludeId?: string): Promise<boolean> {
+  const normalizada = normalizePlaca(placas);
+  const q = query(collection(db, COLLECTIONS.VEHICULOS), where("placas", "==", normalizada));
+  const snap = await getDocs(q);
+  return snap.docs.some((d) => d.id !== excludeId);
+}
+
+export async function crearVehiculo(data: VehiculoFormData): Promise<string> {
+  const nuevo: Omit<Vehiculo, "id"> = {
+    ...data,
+    placas: normalizePlaca(data.placas),
+    gpsId: null,
+    fechaCreacion: serverTimestamp() as unknown as Timestamp,
+  };
+  const ref = await addDoc(collection(db, COLLECTIONS.VEHICULOS), nuevo);
+  return ref.id;
+}
+
+/** Actualiza los datos del vehículo. No toca "gpsId" — eso se maneja en gpsService.ts. */
+export async function actualizarVehiculo(id: string, data: VehiculoFormData): Promise<void> {
+  await updateDoc(doc(db, COLLECTIONS.VEHICULOS, id), { ...data, placas: normalizePlaca(data.placas) });
+}
+
+export async function setEstatusVehiculo(id: string, estatus: EstatusVehiculo): Promise<void> {
+  await updateDoc(doc(db, COLLECTIONS.VEHICULOS, id), { estatus });
+}

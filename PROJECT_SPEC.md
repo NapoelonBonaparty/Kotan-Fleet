@@ -1,0 +1,461 @@
+# KOTAN Fleet — Especificación del Proyecto
+
+> Este archivo es la fuente de verdad del proyecto: contexto de negocio, arquitectura,
+> modelo de datos y plan de trabajo. Consérvalo actualizado — es el documento que debe
+> acompañar a cualquier asistente (o desarrollador) que retome el desarrollo.
+
+## 1. Contexto del proyecto (KOTAN Seguridad Digital)
+
+- **Empresa:** KOTAN Seguridad Digital (Comitán de Domínguez, Chiapas).
+- **Volumen:** administración de más de 1,500 unidades vehiculares y dispositivos de telemetría GPS.
+- **Problema actual:** control manual en hojas de cálculo (Excel), lo que genera duplicidad de IMEIs,
+  falta de trazabilidad en traspasos de GPS entre vehículos, descontrol en el stock físico y demoras
+  en reportes.
+- **Objetivo:** centralizar en tiempo real el registro de clientes, vehículos, stock físico de GPS
+  (con soporte para escáner), asignaciones, mantenimientos y reportes operativos.
+
+## 2. Transición de tecnologías (documento original vs. arquitectura seleccionada)
+
+| Componente | Documento original | Arquitectura seleccionada | Ventajas para KOTAN |
+|---|---|---|---|
+| Frontend | Blade / HTML / Bootstrap | React (Vite + Tailwind CSS + Lucide Icons + shadcn/ui) | Interfaz SPA ultra rápida, reactiva y fluida para mesas de control y operaciones. |
+| Backend / DB | PHP + Laravel + MySQL | Firebase (Firestore + Firebase Auth + Storage + Cloud Functions) | Base de datos NoSQL reactiva en tiempo real (ideal para ver estados de flotas y stock al instante sin recargar). |
+| Autenticación | Laravel Auth Sessions | Firebase Authentication (RBAC vía documento de rol en Firestore) | Roles: SuperAdmin, Operativo / Atención, Técnico Instalador. |
+| Captura de GPS | Formulario manual | Módulo de escaneo rápido (pistola USB/BT + cámara web) | Registro masivo de IMEIs en segundos sin errores tipográficos. |
+
+## 3. Modelo de datos (Cloud Firestore)
+
+```mermaid
+erDiagram
+    CLIENTES ||--o{ VEHICULOS : posee
+    VEHICULOS |o--o| DISPOSITIVOS_GPS : "gps instalado"
+    DISPOSITIVOS_GPS ||--o{ HISTORIAL_GPS_TRASPASOS : historial
+    VEHICULOS ||--o{ MANTENIMIENTOS : genera
+    USUARIOS ||--o{ MANTENIMIENTOS : atiende
+    USUARIOS ||--o{ HISTORIAL_GPS_TRASPASOS : registra
+
+    CLIENTES {
+        string id
+        string nombreCompleto
+        string tipoCliente
+        string estatus
+    }
+    VEHICULOS {
+        string id
+        string placas
+        string clienteId
+        string gpsId
+        string estatus
+    }
+    DISPOSITIVOS_GPS {
+        string id
+        string imei
+        string estatus
+        string vehiculoId
+    }
+    HISTORIAL_GPS_TRASPASOS {
+        string id
+        string gpsId
+        string tipoEvento
+    }
+    MANTENIMIENTOS {
+        string id
+        string vehiculoId
+        string tipoServicio
+        string estatus
+    }
+    USUARIOS {
+        string uid
+        string nombre
+        string rol
+    }
+```
+
+### Colecciones principales
+
+**clientes**
+`id, nombreCompleto, empresaRazonSocial, rfc, telefono, correo, direccion, tipoCliente (Particular / Flotillero / Empresarial), estatus (Activo / Inactivo), fechaCreacion, lat, lng (geocodificados desde direccion, ver 9.1), geocodeFallido (true si la geocodificación no pudo resolverse)`
+
+> Subcolección `clientes/{id}/evidencias`: fotos del cliente (INE, vehículo, otras), guardadas
+> directamente en Firestore como data URL comprimida — no usa Storage. Ver sección 9.3.
+
+**vehiculos**
+`id, placas (único), numeroEconomico, marca, modelo, anio, color, numeroSerieVin, tipoVehiculo (Taxi, Particular, Camion, Moto, Otro), clienteId, gpsId (referencia al GPS activo), estatus (Activo, Inactivo, En Taller), kilometrajeActual`
+
+> `marca`/`modelo` se siguen guardando como texto libre, pero en la UI se capturan con un
+> selector en cascada contra un catálogo (`src/data/vehiculosCatalogo.ts`) con opción "Otra/Otro"
+> para lo no listado — ver sección 9.4. Subcolección `vehiculos/{id}/evidencias`: foto de la
+> placa (con lectura automática por OCR) y fotos del vehículo, mismo mecanismo que en clientes.
+> Ver sección 9.3 y 9.4.
+
+**dispositivos_gps**
+`id, imei (único, indexado), numeroSerie, marcaModelo (Coban, Teltonika, Sinotrack, Concox…), simCardNumero, simCarrier (Telcel, AT&T…), simIccid, estatus (EN_STOCK, INSTALADO, EN_REPARACION, BAJA_DEFECTUOSO, EXTRAVIADO), vehiculoId (null si está en stock), tecnicoResponsableId, fechaIngreso, fechaInstalacion`
+
+**historial_gps_traspasos**
+`id, gpsId, imei, tipoEvento (ALTA_INVENTARIO, INSTALACION, CAMBIO_GPS_DESMONTE, TRASPASO_VEHICULO, BAJA), vehiculoAnteriorId, vehiculoNuevoId, tecnicoId, motivo, fechaEvento`
+
+**mantenimientos**
+`id, vehiculoId, tipoServicio (INSTALACION_NUEVA, REVISION_PREVENTIVA, CAMBIO_GPS, FALLA_CABLEADO_CORTE, DESMONTE), gpsAnteriorId, gpsNuevoId, tecnicoId, observaciones, estatus (PENDIENTE, EN_PROCESO, COMPLETADO), fechaProgramada, fechaRealizada`
+
+> Subcolección `mantenimientos/{id}/evidencias`: fotos de la reparación/instalación — reusar
+> `evidenciaService.ts` tal cual (ya es genérico por `parentCollection`/`parentId`), igual que en
+> Clientes. No usar Storage — ver sección 9.3.
+
+**usuarios**
+`uid, nombre, correo, rol (ADMIN, OPERADOR_CABINA, TECNICO), activo, ultimoLogin`
+
+> Nota de implementación: los nombres de colección se mantuvieron en snake_case (tal cual el
+> documento original) porque son literales de Firestore; los campos se escribieron en camelCase
+> por ser la convención estándar en TypeScript/React. Ambos están centralizados en
+> `src/lib/collections.ts` y `src/types/`.
+
+## 4. Escáner de pistola (Barcode/QR/IMEI)
+
+Las pistolas de códigos de barras (USB o Bluetooth) funcionan bajo el protocolo HID (Human
+Interface Device): emulan la pulsación de un teclado a velocidad ultra rápida terminando con Enter.
+
+- **Input con autofoco** (`QuickScanBar`): campo de texto siempre enfocado; la pistola "escribe" el
+  código y presiona Enter. También sirve como respaldo de captura manual. Implementado en
+  `src/components/scanner/QuickScanBar.tsx`, usado en el módulo de Inventario.
+- **Listener global** (`useBarcodeScanner`): detecta ráfagas de caracteres (menos de ~40ms entre
+  teclas) en cualquier parte de la página, sin necesidad de que un campo tenga foco. Pensado para
+  flujos como "escanear un GPS para vincularlo" sin tener que dar clic primero. Implementado en
+  `src/hooks/useBarcodeScanner.ts` (listo para usarse en el módulo de Vehículos).
+- **Respaldo con cámara móvil:** pendiente — se sugiere `html5-qrcode` (ya instalado) para técnicos
+  en campo que usen la cámara de su celular.
+
+## 5. Reglas de calidad y UX
+
+1. Feedback inmediato en escaneo: beep audible (positivo/negativo, ver `src/utils/beep.ts`) y estatus
+   visual inmediato (verde/rojo/ámbar) por cada lectura.
+2. Validaciones estrictas: ningún IMEI ni placa puede duplicarse (`src/utils/validators.ts` +
+   verificación contra Firestore).
+3. Diseño mobile-first y responsivo: sidebar colapsable en móvil (`Sheet`), mismo flujo para técnicos
+   en campo que para operadores de escritorio.
+4. Seguridad Firestore: `firestore.rules` con RBAC por rol (ver sección 6).
+
+## 6. Stack técnico
+
+- **Frontend:** React 19 (SPA con Vite 8), TypeScript, Tailwind CSS v3, Lucide React, componentes
+  estilo shadcn/ui sobre primitivos Radix, React Router v7.
+- **Backend as a Service:** Firebase SDK v12 (modular) — Authentication (Email/Password + rol en
+  Firestore), Cloud Firestore (también guarda las evidencias fotográficas, como data URL
+  comprimida — no se usa Storage, ver 9.3), Hosting.
+- **Escaneo y exportación:** `html5-qrcode` (cámara), hook propio `useBarcodeScanner` + componente
+  `QuickScanBar` (pistola HID), `jspdf` + `jspdf-autotable` y `xlsx` para reportes, `date-fns` para
+  fechas en español.
+- **Google Maps Platform / Cloud Vision:** API key de GCP en `VITE_GOOGLE_MAPS_API_KEY` (Cloud
+  Vision, Geocoding, Maps JavaScript, Places, Places (New)). En uso: Maps JS + Geocoding para el
+  mapa de flota (9.1), Cloud Vision (TEXT_DETECTION) para leer placas desde una foto (9.4).
+- **NHTSA vPIC:** API pública y gratuita (sin key) del gobierno de EE. UU. para decodificar VIN
+  (marca/modelo/año) — ver 9.4. Fuente estadounidense, así que es mejor esfuerzo para vehículos
+  del mercado mexicano, nunca una fuente de verdad.
+
+## 7. Roles (RBAC)
+
+- **ADMIN (SuperAdmin):** acceso total, gestión de usuarios del sistema, configuración global y
+  auditoría.
+- **OPERADOR_CABINA (Operador de cabina / atención a clientes):** gestión de clientes, vehículos,
+  consulta de stock y generación de reportes.
+- **TECNICO (Técnico instalador):** mantenimientos asignados, escaneo rápido de GPS para
+  instalaciones/cambios y captura de evidencias fotográficas.
+
+## 8. Estructura de carpetas
+
+```
+src/
+├── assets/            # Logos de KOTAN, etc.
+├── components/
+│   ├── ui/             # Primitivos estilo shadcn (Button, Input, Card, Table, Sheet…)
+│   ├── scanner/         # QuickScanBar
+│   └── layout/          # Sidebar, Navbar, AppLayout, PageContainer, ComingSoon, ProtectedRoute
+├── context/            # AuthContext (Auth + perfil de Firestore en tiempo real)
+├── hooks/              # useBarcodeScanner (útiles pendientes: useFirestoreQuery, usePagination)
+├── lib/                # firebase.ts, collections.ts, utils.ts (cn helper)
+├── modules/            # auth, dashboard, clients, vehicles, inventory, maintenance, reports
+├── services/            # Capa de datos Firestore (gpsService.ts — patrón para los siguientes)
+├── types/              # Interfaces TypeScript del modelo de datos
+└── utils/              # validators.ts, beep.ts
+```
+
+## 9. Plan de pasos
+
+| Paso | Descripción | Estado |
+|---|---|---|
+| 1 | Inicializar Vite + React + TS + Tailwind, instalar dependencias | ✅ Hecho |
+| 2 | Crear proyecto en Firebase Console, habilitar Auth + Firestore, `.env` real | ✅ Hecho — proyecto `kotan-seguridad` conectado, `.env` con credenciales reales, documento `usuarios/{uid}` del primer ADMIN (proland@gmail.com) creado en Firestore y `firestore.rules` publicado. Pendiente: `storage.rules` no se pudo publicar porque Storage ahora exige plan Blaze (pago por uso) — no bloquea nada todavía, ver sección 9.1 |
+| 3 | AuthContext, pantalla de Login, layout con sidebar responsiva | ✅ Hecho |
+| 4 | Módulo de dispositivos GPS y escáner (hook + recepción masiva de inventario) | ✅ Hecho el flujo completo de alta por escáner; falta el resto del CRUD de inventario (edición, baja, reparación) |
+| 5 | Módulos de Clientes y Vehículos (CRUD + vínculo con GPS escaneado) | ✅ Hecho — CRUD completo de ambos, con asignar/quitar GPS (`gpsService.ts`: instalarGpsEnVehiculo, desinstalarGpsDeVehiculo, traspasarGpsAVehiculo, transaccional) |
+| 5.1 | Mapa de flota (extra, no estaba en el plan original) | ✅ Hecho — `/mapa`, geocodifica la dirección de cada cliente con vehículos (Geocoding API) y la ubica en Google Maps JS. No es rastreo en tiempo real, ver sección 9.1 |
+| 5.2 | Evidencias fotográficas (INE + fotos) en Clientes (extra, no estaba en el plan original) | ✅ Hecho — se agregan justo después de crear el cliente; se comprimen en el navegador y se guardan como data URL en Firestore (no usa Storage). Ver sección 9.3 |
+| 5.3 | Vehículos: catálogo marca/modelo, foto+OCR de placa, autocompletar por VIN, evidencias (extra, no estaba en el plan original) | ✅ Hecho — ver sección 9.4 |
+| 6 | Módulo de Mantenimientos y traspasos (swap de GPS) | ✅ Hecho — ver sección 9.5 |
+| 7 | Dashboard con datos reales y exportación de reportes (PDF/Excel) | ✅ Hecho — ver sección 9.6 |
+| 8 | Módulo de Usuarios completo: alta de cuentas y permisos por módulo por persona | ✅ Hecho — ver sección 9.7 |
+
+### 9.1 Mapa de flota: solo direcciones, no rastreo en tiempo real
+
+El mapa en `/mapa` ubica a los clientes (con vehículos asignados) usando su **dirección
+registrada**, geocodificada con la Google Geocoding API (`VITE_GOOGLE_MAPS_API_KEY`, ya
+provisionada). Esto NO es la posición real de los dispositivos GPS — es un punto de partida útil
+mientras KOTAN no tenga conectada una fuente de posición en vivo de los rastreadores (Coban,
+Teltonika, Sinotrack, Concox). Cuando definan esa fuente (típicamente la plataforma/API propia
+del fabricante), se puede alimentar el mismo mapa con la posición real en vez de (o junto a) los
+pines por dirección — decisión ya conversada con el usuario el 2026-08-25.
+
+### 9.2 Pendiente: Storage requiere plan Blaze
+
+Firebase ahora exige que el proyecto esté en el plan **Blaze** (pago por uso, con forma de pago
+registrada) antes de poder crear el bucket de Cloud Storage y publicar `storage.rules`. El plan
+**Spark** (gratuito) en el que está `kotan-seguridad` ya no permite aprovisionar Storage por
+defecto. Esto es una decisión de facturación que debe hacer el dueño del proyecto directamente en
+la consola (Configuración → Uso y facturación → Modificar plan) — no bloquea nada del sistema hoy
+porque ningún módulo usa Storage todavía (las evidencias fotográficas de mantenimientos, Paso 6,
+son las que eventualmente lo necesitarán). Blaze conserva una cuota gratuita generosa (Storage,
+Firestore y Auth siguen sin costo dentro de límites amplios); solo se cobra si el uso los supera.
+Cuando decidan actualizar el plan, avisen para publicar `storage.rules` (ya está escrito y listo
+en el repo).
+
+**Actualización 2026-08-25:** las evidencias fotográficas (INE, fotos de vehículo) ya NO
+necesitan Storage — se resolvieron guardándose comprimidas directamente en Firestore (ver 9.3).
+Este blocker de Blaze queda sin urgencia; solo volvería a importar si algún día se necesita
+guardar archivos que no quepan ni comprimidos (videos, PDFs pesados, etc.).
+
+### 9.3 Evidencias fotográficas (INE, fotos): guardadas en Firestore, no en Storage
+
+El cliente pidió explícitamente no usar Firebase Storage y guardar las fotos "como texto" en
+Firestore, sin comprimir. Eso último no es técnicamente posible: **un documento de Firestore no
+puede pasar de 1 MiB (1,048,576 bytes)**, y una foto de celular sin comprimir normalmente pesa
+3-8 MB — no cabe sin importar cómo se escriba el código. Se avisó de esta limitación antes de
+construir y se implementó la versión más cercana posible a lo pedido:
+
+- Cada foto se redimensiona (máx. 1280px de lado mayor) y comprime a JPEG en el navegador con
+  `<canvas>` antes de guardarse (`src/utils/imageCompression.ts`, función
+  `compressImageToDataUrl`), apuntando a ~700 KB para dejar margen amplio bajo el límite de 1 MiB.
+- Se guarda como subcolección `evidencias` bajo el documento padre (hoy `clientes/{id}/evidencias`,
+  un documento por foto) y no como un campo dentro del documento del cliente, así cada foto es
+  independiente y el documento del cliente no crece sin límite.
+- `src/services/evidenciaService.ts` es genérico (recibe `parentCollection` + `parentId`) y ya se
+  reusa tal cual en `vehiculos/{id}/evidencias` (ver 9.4) — pensado para reusarse igual en
+  `mantenimientos/{id}/evidencias` en el Paso 6, no reescribir esta lógica, solo llamarla con la
+  colección/id correctos. `EvidenciasSection.tsx` (el componente de UI, no solo el servicio) es
+  igual de genérico desde la sesión del 2026-08-25 — recibe `parentCollection`/`parentId`/`grupos`.
+- Reglas de Firestore: cada subcolección `evidencias` necesita su propio bloque `match` (mismo
+  nivel de acceso que el documento padre) — ya está hecho para `clientes`, `vehiculos` y, desde el
+  Paso 6, también `mantenimientos` (grupo "Trabajo", ver 9.5).
+- UX: la sección "Evidencias" solo aparece cuando ya existe el id del documento padre (no se puede
+  subir una foto a un documento que aún no existe). En Clientes y Vehículos esto significa que el
+  diálogo de "Nuevo..." se queda abierto después de crear (sin cerrar) para mostrar la sección y
+  dejar subir fotos de inmediato, en vez de cerrar y obligar a reabrir en modo edición.
+
+### 9.4 Vehículos: catálogo marca/modelo, foto+OCR de placa, autocompletar por VIN
+
+Pedido del usuario: evitar typos en marca/modelo (ej. "Versa" vs "Bersa"), poder tomarle foto a
+la placa para que se lea sola, fotos del vehículo, y que el VIN autocomplete lo más posible.
+Implementado en `VehicleFormDialog.tsx`:
+
+- **Catálogo marca/modelo** (`src/data/vehiculosCatalogo.ts`): Marca y Modelo se capturan con un
+  `Select` en cascada (Modelo depende de la Marca elegida) en vez de texto libre. No es
+  exhaustivo — cubre las marcas más comunes en México (autos, pickups, motos). Ambos campos
+  tienen una opción "Otra/Otro" que revela un campo de texto libre, para no bloquear nunca el
+  registro de un vehículo real solo porque no está en la lista.
+- **Lectura de placa por foto** (`src/services/plateOcrService.ts`): botón de cámara junto al
+  campo Placas → comprime la foto (reusa `imageCompression.ts`) → Google Cloud Vision API
+  (`TEXT_DETECTION`, misma `VITE_GOOGLE_MAPS_API_KEY`) → un heurístico busca en el texto detectado
+  el token que más se parece a una placa mexicana. **Las placas mexicanas no tienen un formato
+  único** (varía por estado y año), así que esto es un lector de apoyo: siempre precarga el campo
+  para que el usuario lo confirme o corrija, nunca lo da por bueno solo. La misma foto se guarda
+  después como evidencia tipo "Placa" (no se comprime dos veces).
+- **Autocompletar por VIN** (`src/services/vinService.ts`): al perder el foco el campo VIN, si
+  tiene 17 caracteres válidos, se consulta la API pública del NHTSA (vPIC, EE. UU., sin costo ni
+  API key) y se rellenan marca/modelo/año **solo si están vacíos** — nunca pisa algo que el
+  usuario ya haya capturado, y solo corre al crear (no al editar). Como es una base de datos
+  estadounidense, es mejor esfuerzo para vehículos del mercado mexicano — puede venir incompleta o
+  con el nombre del modelo distinto al comercial local; siempre queda editable.
+- **Evidencias**: mismo patrón que Clientes (9.3) — subcolección `vehiculos/{id}/evidencias`, con
+  grupos "Placa" y "Fotos del vehículo". A diferencia de la INE de un cliente, estas fotos NO son
+  información sensible, así que el acceso es `isStaff()` (igual que el resto de `vehiculos`) en
+  vez de restringido a Admin/Operador — un técnico en campo es justo quien las sube.
+
+### 9.5 Mantenimientos y traspasos de GPS (Paso 6)
+
+Módulo en `/mantenimientos` (`src/modules/maintenance/`): tickets de servicio que, al marcarse
+como completados, ejecutan la acción real sobre el GPS — no es solo una bitácora manual.
+
+- **`mantenimientos`** (`mantenimientoService.ts`): `tipoServicio` (INSTALACION_NUEVA,
+  REVISION_PREVENTIVA, CAMBIO_GPS, FALLA_CABLEADO_CORTE, DESMONTE), `estatus` (PENDIENTE,
+  EN_PROCESO, COMPLETADO), técnico responsable, fecha programada/realizada, observaciones.
+- **La acción sobre el GPS ocurre al transicionar el ticket a "Completado"**, no antes — mientras
+  el ticket está Pendiente/En proceso es solo un registro de intención. `MaintenanceFormDialog.tsx`
+  detecta esa transición (`estatus` pasa a COMPLETADO por primera vez) y, según `tipoServicio`,
+  llama a las funciones transaccionales **ya existentes** de `gpsService.ts` (no se reimplementó
+  lógica de transacciones nueva — decisión deliberada, ver más abajo):
+  - `CAMBIO_GPS` / `DESMONTE`: primero `desinstalarGpsDeVehiculo` (el técnico elige destino:
+    EN_STOCK o EN_REPARACION).
+  - `INSTALACION_NUEVA` / `CAMBIO_GPS`: después (o directo, si no había GPS previo) llama a
+    `instalarGpsEnVehiculo` con un GPS elegido de los que están en stock.
+  - Ambas llamadas ya escriben automáticamente a `historial_gps_traspasos` (comportamiento
+    heredado de `gpsService.ts`, sin cambios).
+  - **Caso borde conocido — `CAMBIO_GPS` parcialmente fallido:** el desmonte y la instalación son
+    dos transacciones separadas (cada función de `gpsService.ts` es atómica por sí sola, pero las
+    dos juntas no lo son). Si el desmonte se completa pero la instalación del GPS nuevo falla
+    después (ej. se pierde la conexión a media operación), el ticket queda en un estado
+    intermedio real: el vehículo se quedó sin GPS. El diálogo distingue este caso en el mensaje de
+    error para que quede claro qué sí se alcanzó a hacer, pero no hay rollback automático — hay
+    que reintentar manualmente la instalación (el ticket se puede volver a guardar).
+  - **Por qué se reusó `gpsService.ts` en vez de escribir transacciones nuevas:** este sandbox no
+    tiene salida de red hacia Firebase, así que ninguna lógica transaccional nueva se puede probar
+    de extremo a extremo aquí. Reusar funciones ya probadas en producción (Vehículos) es más
+    seguro que escribir y no poder verificar código transaccional nuevo.
+- **Técnico responsable** (`Select` en el formulario): lista de `usuarios` activos vía
+  `src/services/usuarioService.ts` (`listarStaffActivo`, sin filtro de rol — cualquier staff
+  activo puede ser el técnico). Esto exigió ampliar `firestore.rules`: la regla de lectura de
+  `usuarios` era `isSignedIn() && (uid propio || isAdmin())`, que permite leer el documento propio
+  pero **no** permite hacer `list`/query de la colección completa si no eres Admin — el picker se
+  quedaba vacío para Operadores/Técnicos. Se cambió a `allow read: if isStaff();` (ya publicado en
+  la consola).
+- **Evidencias del trabajo**: mismo patrón que Clientes/Vehículos (9.3) — se agregó el grupo
+  `"Trabajo"` a `TipoEvidencia` y el bloque `match /mantenimientos/{id}/evidencias/{id}` en
+  `firestore.rules`. Aparece igual que en los otros módulos: solo después de crear el ticket
+  (`<fieldset disabled>` sobre los campos, botón "Listo").
+- **Pestaña "Historial de traspasos GPS"** (segunda pestaña de `/mantenimientos`, componente
+  `Tabs` nuevo en `src/components/ui/tabs.tsx` sobre `@radix-ui/react-tabs` — ya estaba instalado
+  como dependencia sin usar, cero paquetes npm nuevos): tabla de solo lectura sobre
+  `historial_gps_traspasos`, que hasta ahora se escribía pero no se mostraba en ningún lado de la
+  UI.
+- **Pendiente / gap conocido:** `traspasarGpsAVehiculo` (mover un GPS directo de un vehículo a
+  otro, sin pasar por stock) sigue sin un botón/flujo en la UI — hoy el único camino para mover un
+  GPS de un vehículo a otro es desmontarlo (a stock) y luego instalarlo en el otro vehículo vía un
+  segundo ticket. Si KOTAN necesita el traspaso directo como flujo frecuente, es la siguiente
+  mejora natural de este módulo.
+
+### 9.6 Dashboard con datos reales y Reportes PDF/Excel (Paso 7)
+
+**Dashboard (`src/modules/dashboard/Dashboard.tsx`).** No existe una colección ni un servicio de
+"estadísticas" — el Dashboard se suscribe con las mismas funciones `subscribeXxx` que ya usan
+Vehículos/Clientes/Inventario/Mantenimientos, y deriva todo con `useMemo`:
+
+- 6 tarjetas KPI: clientes activos, vehículos activos, GPS instalados, vehículos activos sin GPS
+  (alerta), mantenimientos abiertos (con conteo de vencidos), GPS que necesitan atención (en
+  reparación + extraviados + de baja). Las tarjetas de alerta se resaltan en ámbar
+  (`text-warning`, ya definido en `tailwind.config.js`) cuando el número es mayor a cero.
+  "Vencido" para un mantenimiento se calcula contra un timestamp (`horaCorte`) que se fija en el
+  callback del listener de `mantenimientos`, no directamente con `Date.now()` durante el render
+  — oxlint (`react/purity`) marca como problema leer un valor impuro mientras se renderiza; el
+  patrón correcto es capturarlo en un efecto/callback y guardarlo en estado.
+- "Inventario GPS por estatus": barras horizontales simples con `<div>` + `width: %` (no hay
+  librería de gráficas instalada — se decidió no agregar una para 5 barras).
+- "Próximos mantenimientos": los siguientes 6 tickets no completados, ordenados por
+  `fechaProgramada` ascendente.
+- "Actividad reciente de GPS": últimos 8 eventos de `historial_gps_traspasos` con ícono por tipo
+  de evento.
+- Ambos paneles laterales llevan un link a `/reportes` o `/mantenimientos` para profundizar.
+
+**Reportes (`src/modules/reports/`).** Pantalla de exportación a PDF/Excel, con una pestaña por
+colección principal (Vehículos, Clientes, Inventario GPS, Mantenimientos, Historial de
+traspasos), cada una con su propio buscador/filtro de estatus — igual que las tablas de sus
+módulos respectivos. Principio de diseño: **"lo que ves filtrado es lo que se exporta"** — el
+botón de PDF/Excel exporta exactamente las filas visibles en pantalla en ese momento, no toda la
+colección sin filtrar.
+
+- `src/services/reportService.ts`: dos helpers genéricos, `exportarPDF` (jsPDF +
+  jspdf-autotable) y `exportarExcel` (SheetJS `xlsx`). No conocen nada del dominio — reciben
+  encabezados y filas ya formateadas como texto. Ambos paquetes ya estaban en `package.json` sin
+  usarse desde el scaffold inicial (igual que pasó con `@radix-ui/react-tabs` en el Paso 6) — se
+  aprovecharon en vez de instalar algo nuevo.
+- `src/modules/reports/ReportTable.tsx`: tabla de solo lectura + botones "Excel"/"PDF",
+  compartida por las 5 pestañas.
+- `src/modules/reports/ReportTabs.tsx`: un componente por colección (`VehiculosReportTab`,
+  `ClientesReportTab`, `InventarioReportTab`, `MantenimientosReportTab`, `HistorialReportTab`),
+  cada uno con su búsqueda/filtro y su mapeo de columnas.
+- `src/modules/reports/ReportsPage.tsx`: un único punto con las 5 suscripciones en tiempo real
+  (evita que cada pestaña repita la misma lectura de Firestore), organizado con el componente
+  `Tabs` del Paso 6.
+- Acceso restringido a ADMIN/OPERADOR_CABINA en `Sidebar.tsx` (los técnicos no lo necesitan) —
+  ya estaba así desde que se creó la ruta placeholder, no fue necesario tocar `firestore.rules`
+  porque Reportes solo lee lo que esas colecciones ya permiten leer a cualquier `isStaff()`.
+
+**Refactor menor:** `formatFecha` (antes solo en `MaintenancePage.tsx`) se movió a
+`src/utils/format.ts` junto con `formatFechaHora` (nueva, incluye hora — usada en "Actividad
+reciente" del Dashboard), para no repetir la misma función en cada módulo nuevo que muestra
+fechas.
+
+### 9.7 Módulo de Usuarios: alta de cuentas y permisos por módulo por persona (Paso 8)
+
+**Modelo de permisos de dos capas.** `firestore.rules` sigue siendo la única frontera de
+seguridad real y **no se tocó en este paso** — sigue decidiendo todo por `rol`
+(ADMIN/OPERADOR_CABINA/TECNICO) exactamente igual que antes. Lo nuevo es un campo opcional
+`modulosPermitidos?: ModuloApp[]` en `usuarios/{uid}` (`src/types/usuario.ts`) que un Admin ajusta
+por persona desde este módulo, y que solo controla **qué aparece en el Sidebar y qué rutas puede
+abrir** cada quien (`src/components/layout/Sidebar.tsx`, `src/components/layout/ProtectedRoute.tsx`
+vía la nueva prop `modulo`). Nunca se lee ese campo directamente: todo pasa por
+`src/utils/permisos.ts` (`modulosDeUsuario`/`tieneAccesoModulo`), que si el campo no existe
+(cuentas creadas antes de este paso) usa `MODULOS_POR_DEFECTO_ROL[rol]` como respaldo — ver
+`src/types/common.ts`. Como esta capa solo puede **restringir** lo que un rol ya podría ver, nunca
+ampliarlo más allá de lo que `firestore.rules` permite escribir, no introduce ninguna exposición de
+seguridad nueva.
+
+Los 6 módulos ajustables son Clientes, Vehículos, Mapa de flota, Inventario GPS, Mantenimientos y
+Reportes. Dos ítems del Sidebar quedan **fuera** de esta lista a propósito, siempre atados solo al
+rol: Dashboard (todo el staff activo lo ve) y **Usuarios**, que solo ve `rol === "ADMIN"` — así
+ningún Admin puede, ni por accidente, darle a otra persona acceso a administrar cuentas ajenas.
+
+**Cambio de comportamiento para cuentas TECNICO existentes.** `MODULOS_POR_DEFECTO_ROL.TECNICO`
+quedó en `["inventario", "mantenimientos"]` (antes, sin este módulo, cualquier staff activo veía
+Clientes/Vehículos/Mapa sin restricción — solo Reportes y Usuarios ya estaban restringidos por
+rol). Esto refleja el alcance de ese rol descrito en la sección 7, pero en la práctica significa
+que **cualquier cuenta TECNICO ya existente deja de ver Clientes/Vehículos/Mapa en el Sidebar en
+cuanto se suba este cambio**, porque su documento no tiene `modulosPermitidos` guardado todavía y
+cae al valor por defecto. Si en la operación real los técnicos sí necesitan entrar a Clientes o
+Vehículos, hay que abrir Usuarios → editar a cada técnico → marcar esas casillas manualmente; no
+es algo que se corrija solo.
+
+**Alta de cuenta sin cerrar la sesión del Admin (`src/services/usuarioService.ts`,
+`crearUsuarioCompleto`).** `createUserWithEmailAndPassword` firma automáticamente como el usuario
+recién creado en la instancia de Auth que se le pase — usar la app principal habría desconectado
+al Admin a media operación. Se resuelve con una **app secundaria de Firebase efímera**
+(`initializeApp(firebaseConfig, nombreUnico)`, de ahí que `firebaseConfig` ahora se exporte desde
+`src/lib/firebase.ts`): se crea la cuenta con la instancia de Auth de esa app aislada, se cierra su
+sesión y se destruye la app (`deleteApp`) en un `finally`, sin tocar nunca la sesión del Admin en
+la app principal. Si falla el guardado del perfil en Firestore después de que Auth ya se creó
+correctamente, se avisa explícitamente en el mensaje de error — esa cuenta de Auth ya existe y hay
+que completarla desde "Editar", no se puede deshacer desde el cliente.
+
+Alternativa descartada: Cloud Function con el Admin SDK (`admin.auth().createUser`) es el enfoque
+"correcto" de backend, pero requiere plan Blaze (pago por uso) — este proyecto está
+deliberadamente en Spark (gratuito, sección 9.2), así que no es una opción hoy.
+
+**Contraseñas: nunca las maneja el Admin.** No existe (ni puede existir sin Admin SDK) un endpoint
+para que el Admin fije o cambie la contraseña de otra persona directamente. `UserFormDialog`
+ofrece dos caminos al crear una cuenta: enviar el correo estándar de Firebase
+(`sendPasswordResetEmail`) para que la persona misma la establezca (default, recomendado), o que
+el Admin capture una temporal legible (alfabeto sin caracteres ambiguos I/l/1/O/0) para
+dictarla/anotarla — en ambos casos la persona puede cambiarla después. El mismo correo de
+"restablecer contraseña" está disponible como acción rápida por fila en la tabla, para cuentas que
+ya existen (se les olvidó, o se quiere forzar un cambio).
+
+**`UsersAdminPage.tsx` / `UserFormDialog.tsx`.** Tabla con búsqueda (nombre/correo), filtro por
+rol y por estatus, columna de badges con los módulos efectivos de cada quien
+(`modulosDeUsuario`), y acciones por fila: enviar correo de contraseña, activar/desactivar,
+editar. El diálogo de alta/edición cambia campos según el modo — el correo no se puede editar una
+vez creada la cuenta (si está mal, se desactiva esa cuenta y se da de alta una nueva) — y cambiar
+el rol reinicia la selección de módulos a lo típico de ese rol (el Admin la puede ajustar después).
+Auto-protección: nadie puede cambiarse su propio rol ni desactivar su propia cuenta desde aquí
+(se quedaría sin forma de deshacerlo); tiene que pedírselo a otro Admin.
+
+**Pendiente, fuera de alcance de este paso:**
+- `ultimoLogin` existe en el tipo `Usuario` pero nada lo actualiza todavía (ningún listener escribe
+  ese campo al iniciar sesión) — si se agrega a la tabla en el futuro, siempre mostrará "—".
+- Los módulos son visibilidad de navegación, no permisos de acción por CRUD (crear/editar/borrar
+  dentro de un módulo). Por ejemplo, si un Admin le diera "Clientes" a un Técnico, ese Técnico
+  podría **ver** la lista de clientes, pero cualquier intento de crear/editar seguiría fallando
+  contra `firestore.rules` (que sigue exigiendo `isAdmin()` o `isOperador()` para escribir ahí) —
+  vería el error de Firestore, no un mensaje amigable explicándolo.
+- No hay borrado de cuentas (ni de Firestore ni de Auth) desde la UI — desactivar (`activo: false`)
+  es la única forma de retirar acceso, consistente con el resto del sistema (nada se borra
+  permanentemente, ver sección 5).
+
+Este documento se actualiza conforme avanza el proyecto — cuando termines un módulo, marca su
+estado aquí para que la siguiente sesión de trabajo (con Claude o con quien sea) sepa exactamente
+dónde continuar.

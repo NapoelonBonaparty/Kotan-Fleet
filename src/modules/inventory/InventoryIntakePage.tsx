@@ -1,0 +1,947 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Car,
+  Check,
+  CheckCircle2,
+  Copy,
+  Edit3,
+  History,
+  Loader2,
+  PackageCheck,
+  PackagePlus,
+  Pencil,
+  Plus,
+  Radio,
+  Save,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  Wrench,
+  XCircle,
+} from "lucide-react";
+import { toast } from "sonner";
+
+import { PageContainer } from "@/components/layout/PageContainer";
+import { QuickScanBar } from "@/components/scanner/QuickScanBar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { GpsFormDialog } from "@/modules/inventory/GpsFormDialog";
+import { GpsHistoryDialog } from "@/modules/inventory/GpsHistoryDialog";
+import { GpsStatusDialog } from "@/modules/inventory/GpsStatusDialog";
+import { BatchRowEditDialog } from "@/modules/inventory/BatchRowEditDialog";
+import { eliminarDispositivoGps, imeiExists, registrarIngresoLote, subscribeDispositivosGps } from "@/services/gpsService";
+import { subscribeUsuarios } from "@/services/usuarioService";
+import { subscribeVehiculos } from "@/services/vehiculoService";
+import { playBeep } from "@/utils/beep";
+import { formatFecha } from "@/utils/format";
+import { isStandard15DigitImei, isValidImei } from "@/utils/validators";
+import {
+  ESTATUS_GPS_LABELS,
+  MARCAS_GPS,
+  type DispositivoGps,
+  type EstatusGPS,
+  type MarcaGPS,
+  type Usuario,
+  type Vehiculo,
+} from "@/types";
+
+type RowStatus = "verificando" | "nuevo" | "duplicado_lote" | "duplicado_bd" | "invalido";
+
+interface ScanRow {
+  id: number;
+  imei: string;
+  marca: string;
+  status: RowStatus;
+}
+
+const STATUS_CONFIG: Record<RowStatus, { label: string; variant: "success" | "destructive" | "warning" | "secondary" }> = {
+  verificando: { label: "Verificando…", variant: "secondary" },
+  nuevo: { label: "Listo para guardar", variant: "success" },
+  duplicado_lote: { label: "Duplicado en lote", variant: "destructive" },
+  duplicado_bd: { label: "Ya registrado en BD", variant: "destructive" },
+  invalido: { label: "Formato inválido", variant: "warning" },
+};
+
+const ESTATUS_BADGE_VARIANT: Record<EstatusGPS, "success" | "default" | "warning" | "destructive" | "secondary"> = {
+  EN_STOCK: "success",
+  INSTALADO: "default",
+  EN_REPARACION: "warning",
+  BAJA_DEFECTUOSO: "destructive",
+  EXTRAVIADO: "secondary",
+};
+
+export default function InventoryIntakePage() {
+  const [activeTab, setActiveTab] = useState<string>("inventario");
+
+  // Estado general de Inventario
+  const [dispositivos, setDispositivos] = useState<DispositivoGps[]>([]);
+  const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
+  const [usuarios, setUsuarios] = useState<Usuario[]>([]);
+  const [cargando, setCargando] = useState(true);
+
+  // Filtros de búsqueda
+  const [busqueda, setBusqueda] = useState("");
+  const [filtroEstatus, setFiltroEstatus] = useState<"Todos" | EstatusGPS>("Todos");
+  const [filtroMarca, setFiltroMarca] = useState<string>("Todas");
+
+  // Modales
+  const [formOpen, setFormOpen] = useState(false);
+  const [gpsEditando, setGpsEditando] = useState<DispositivoGps | null>(null);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [gpsParaEstatus, setGpsParaEstatus] = useState<DispositivoGps | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [gpsParaHistorial, setGpsParaHistorial] = useState<DispositivoGps | null>(null);
+  const [gpsParaEliminar, setGpsParaEliminar] = useState<DispositivoGps | null>(null);
+  const [eliminando, setEliminando] = useState(false);
+
+  // Estado del Escáner Masivo
+  const [marcaMasiva, setMarcaMasiva] = useState<MarcaGPS>("Coban");
+  const [modeloDetalleMasivo, setModeloDetalleMasivo] = useState("");
+  const [rows, setRows] = useState<ScanRow[]>([]);
+  const [guardandoLote, setGuardandoLote] = useState(false);
+  const [rowParaEditar, setRowParaEditar] = useState<{ id: number; imei: string; marca: string } | null>(null);
+  const [editRowOpen, setEditRowOpen] = useState(false);
+  const idCounter = useRef(0);
+
+  // Copiado al portapapeles
+  const [copiadoId, setCopiadoId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubGps = subscribeDispositivosGps(
+      (data) => {
+        setDispositivos(data);
+        setCargando(false);
+      },
+      (error) => {
+        console.error(error);
+        toast.error("No se pudo sincronizar el inventario de GPS.");
+        setCargando(false);
+      }
+    );
+    const unsubVehiculos = subscribeVehiculos(setVehiculos, console.error);
+    const unsubUsuarios = subscribeUsuarios(setUsuarios, console.error);
+
+    return () => {
+      unsubGps();
+      unsubVehiculos();
+      unsubUsuarios();
+    };
+  }, []);
+
+  const vehiculosPorId = useMemo(() => new Map(vehiculos.map((v) => [v.id, v])), [vehiculos]);
+  const usuariosPorId = useMemo(() => new Map(usuarios.map((u) => [u.uid, u])), [usuarios]);
+
+  // Contadores KPI
+  const metricas = useMemo(() => {
+    const total = dispositivos.length;
+    const enStock = dispositivos.filter((d) => d.estatus === "EN_STOCK").length;
+    const instalados = dispositivos.filter((d) => d.estatus === "INSTALADO").length;
+    const enReparacion = dispositivos.filter((d) => d.estatus === "EN_REPARACION").length;
+    const baja = dispositivos.filter((d) => d.estatus === "BAJA_DEFECTUOSO" || d.estatus === "EXTRAVIADO").length;
+    return { total, enStock, instalados, enReparacion, baja };
+  }, [dispositivos]);
+
+  // Filtrado de la tabla principal
+  const dispositivosFiltrados = useMemo(() => {
+    const queryText = busqueda.trim().toLowerCase();
+    return dispositivos.filter((d) => {
+      if (filtroEstatus !== "Todos" && d.estatus !== filtroEstatus) return false;
+      if (filtroMarca !== "Todas" && !d.marcaModelo.toLowerCase().includes(filtroMarca.toLowerCase())) return false;
+      if (!queryText) return true;
+
+      const vehiculo = d.vehiculoId ? vehiculosPorId.get(d.vehiculoId) : null;
+      const tecnico = d.tecnicoResponsableId ? usuariosPorId.get(d.tecnicoResponsableId) : null;
+
+      return (
+        d.imei.toLowerCase().includes(queryText) ||
+        d.marcaModelo.toLowerCase().includes(queryText) ||
+        (d.numeroSerie ?? "").toLowerCase().includes(queryText) ||
+        (d.simCardNumero ?? "").toLowerCase().includes(queryText) ||
+        (d.simCarrier ?? "").toLowerCase().includes(queryText) ||
+        (vehiculo?.placas.toLowerCase().includes(queryText) ?? false) ||
+        (tecnico?.nombre.toLowerCase().includes(queryText) ?? false)
+      );
+    });
+  }, [dispositivos, busqueda, filtroEstatus, filtroMarca, vehiculosPorId, usuariosPorId]);
+
+  // Marcas únicas presentes en el inventario para el filtro
+  const marcasDisponibles = useMemo(() => {
+    const set = new Set<string>();
+    dispositivos.forEach((d) => {
+      const match = MARCAS_GPS.find((m) => d.marcaModelo.toLowerCase().startsWith(m.toLowerCase()));
+      if (match) set.add(match);
+      else set.add(d.marcaModelo.split(" ")[0] || "Otro");
+    });
+    return Array.from(set);
+  }, [dispositivos]);
+
+  // Lógica del escáner masivo
+  const nuevosEnLote = useMemo(() => rows.filter((r) => r.status === "nuevo"), [rows]);
+  const erroresEnLote = useMemo(() => rows.filter((r) => r.status !== "nuevo" && r.status !== "verificando"), [rows]);
+
+  function getMarcaLoteActual() {
+    if (marcaMasiva === "Otro") {
+      return modeloDetalleMasivo.trim() || "Otro";
+    }
+    return modeloDetalleMasivo.trim() ? `${marcaMasiva} ${modeloDetalleMasivo.trim()}` : marcaMasiva;
+  }
+
+  async function handleScan(rawCode: string) {
+    const code = rawCode.trim();
+    if (!code) return;
+
+    const id = ++idCounter.current;
+    const marcaActual = getMarcaLoteActual();
+
+    // 1. Validar si ya está presente en el lote actual (evita duplicados inmediatos)
+    const yaEnLote = rows.some((r) => r.imei.toLowerCase() === code.toLowerCase());
+    if (yaEnLote) {
+      playBeep(false);
+      toast.warning(`El código "${code}" ya fue escaneado en este lote.`);
+      return;
+    }
+
+    // 2. Validar formato
+    if (!isValidImei(code)) {
+      playBeep(false);
+      setRows((prev) => [{ id, imei: code, marca: marcaActual, status: "invalido" }, ...prev]);
+      toast.error(`Formato inválido para "${code}" (debe tener entre 8 y 20 caracteres).`);
+      return;
+    }
+
+    // 3. Agregar temporalmente en "verificando"
+    setRows((prev) => [{ id, imei: code, marca: marcaActual, status: "verificando" }, ...prev]);
+
+    // 4. Validar contra Firestore
+    try {
+      const existeEnBD = await imeiExists(code);
+      if (existeEnBD) {
+        setRows((prev) => prev.map((r) => (r.id === id ? { ...r, status: "duplicado_bd" } : r)));
+        playBeep(false);
+        toast.error(`El IMEI "${code}" ya se encuentra registrado en el inventario.`);
+      } else {
+        setRows((prev) => prev.map((r) => (r.id === id ? { ...r, status: "nuevo" } : r)));
+        playBeep(true);
+      }
+    } catch (error) {
+      console.error(error);
+      setRows((prev) => prev.map((r) => (r.id === id ? { ...r, status: "duplicado_bd" } : r)));
+      toast.error("No se pudo validar el IMEI contra Firestore.");
+    }
+  }
+
+  async function handleGuardarLote() {
+    if (nuevosEnLote.length === 0) return;
+    setGuardandoLote(true);
+
+    try {
+      await registrarIngresoLote(
+        nuevosEnLote.map((r) => ({
+          imei: r.imei,
+          marcaModelo: r.marca,
+        }))
+      );
+      toast.success(`${nuevosEnLote.length} dispositivo(s) agregados correctamente al stock.`);
+      // Conservar únicamente filas que tenían error o limpiar si todas eran válidas
+      setRows((prev) => prev.filter((r) => r.status !== "nuevo"));
+    } catch (error) {
+      console.error(error);
+      toast.error("Error al guardar el lote. Revisa tu conexión a internet.");
+    } finally {
+      setGuardandoLote(false);
+    }
+  }
+
+  function handleEliminarFila(id: number) {
+    setRows((prev) => prev.filter((r) => r.id !== id));
+    toast.info("Elemento retirado de la lista.");
+  }
+
+  function handleLimpiarErrores() {
+    setRows((prev) => prev.filter((r) => r.status === "nuevo" || r.status === "verificando"));
+    toast.success("Se eliminaron las lecturas con error o duplicadas.");
+  }
+
+  async function handleGuardarEdicionFila(id: number, newImei: string, newMarca: string) {
+    if (!isValidImei(newImei)) {
+      setRows((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, imei: newImei, marca: newMarca, status: "invalido" } : r))
+      );
+      toast.error("El nuevo código tiene un formato inválido.");
+      return;
+    }
+
+    const duplicadoOtro = rows.some((r) => r.id !== id && r.imei.toLowerCase() === newImei.toLowerCase());
+    if (duplicadoOtro) {
+      setRows((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, imei: newImei, marca: newMarca, status: "duplicado_lote" } : r))
+      );
+      toast.error("El IMEI ya existe en otra fila de este lote.");
+      return;
+    }
+
+    try {
+      const existeEnBD = await imeiExists(newImei);
+      setRows((prev) =>
+        prev.map((r) =>
+          r.id === id
+            ? { ...r, imei: newImei, marca: newMarca, status: existeEnBD ? "duplicado_bd" : "nuevo" }
+            : r
+        )
+      );
+      toast.success("Fila actualizada correctamente.");
+    } catch {
+      setRows((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, imei: newImei, marca: newMarca, status: "nuevo" } : r))
+      );
+    }
+  }
+
+  async function handleConfirmarEliminar() {
+    if (!gpsParaEliminar) return;
+    setEliminando(true);
+    try {
+      await eliminarDispositivoGps(gpsParaEliminar);
+      toast.success(`GPS ${gpsParaEliminar.imei} eliminado del inventario.`);
+      setGpsParaEliminar(null);
+    } catch (error) {
+      console.error(error);
+      toast.error(error instanceof Error ? error.message : "No se pudo eliminar el GPS.");
+    } finally {
+      setEliminando(false);
+    }
+  }
+
+  function handleCopiarImei(imei: string) {
+    navigator.clipboard.writeText(imei);
+    setCopiadoId(imei);
+    toast.success(`IMEI ${imei} copiado al portapapeles.`);
+    setTimeout(() => setCopiadoId(null), 2000);
+  }
+
+  return (
+    <PageContainer
+      title="Inventario GPS"
+      description="Control del parque de dispositivos de telemetría, asignaciones y recepción por pistola escáner."
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          {activeTab === "inventario" && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setActiveTab("masivo")}
+                className="gap-1.5"
+              >
+                <PackagePlus className="h-4 w-4 text-primary" />
+                <span>Recepción Masiva</span>
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setGpsEditando(null);
+                  setFormOpen(true);
+                }}
+                className="gap-1.5"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Nuevo GPS</span>
+              </Button>
+            </>
+          )}
+
+          {activeTab === "masivo" && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setRows([])}
+                disabled={rows.length === 0 || guardandoLote}
+                className="gap-1.5"
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>Limpiar lista</span>
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleGuardarLote}
+                disabled={nuevosEnLote.length === 0 || guardandoLote}
+                className="gap-1.5"
+              >
+                {guardandoLote ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Save className="h-4 w-4" />
+                )}
+                <span>Guardar lote ({nuevosEnLote.length})</span>
+              </Button>
+            </>
+          )}
+        </div>
+      }
+    >
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+        <TabsList className="grid w-full grid-cols-2 max-w-md">
+          <TabsTrigger value="inventario" className="gap-2">
+            <Radio className="h-4 w-4" />
+            <span>Control de Inventario ({metricas.total})</span>
+          </TabsTrigger>
+          <TabsTrigger value="masivo" className="gap-2">
+            <PackagePlus className="h-4 w-4" />
+            <span>Recepción Masiva {rows.length > 0 && `(${rows.length})`}</span>
+          </TabsTrigger>
+        </TabsList>
+
+        {/* ======================================================== */}
+        {/* PESTAÑA 1: CONTROL GENERAL DE INVENTARIO */}
+        {/* ======================================================== */}
+        <TabsContent value="inventario" className="space-y-4">
+          {/* Tarjetas KPI */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <Card className="p-3 bg-card/60 backdrop-blur-sm border shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-muted-foreground">Total Equipos</span>
+                <Radio className="h-4 w-4 text-primary" />
+              </div>
+              <p className="mt-2 text-2xl font-bold tracking-tight">{metricas.total}</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">En base de datos</p>
+            </Card>
+
+            <Card className="p-3 bg-emerald-500/5 border-emerald-500/20 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">En Stock</span>
+                <PackageCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              </div>
+              <p className="mt-2 text-2xl font-bold tracking-tight text-emerald-700 dark:text-emerald-300">
+                {metricas.enStock}
+              </p>
+              <p className="text-[11px] text-emerald-600/80 dark:text-emerald-400/80 mt-0.5">Listos para instalar</p>
+            </Card>
+
+            <Card className="p-3 bg-blue-500/5 border-blue-500/20 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-blue-700 dark:text-blue-400">Instalados</span>
+                <Car className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+              </div>
+              <p className="mt-2 text-2xl font-bold tracking-tight text-blue-700 dark:text-blue-300">
+                {metricas.instalados}
+              </p>
+              <p className="text-[11px] text-blue-600/80 dark:text-blue-400/80 mt-0.5">En vehículos activos</p>
+            </Card>
+
+            <Card className="p-3 bg-amber-500/5 border-amber-500/20 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">En Reparación</span>
+                <Wrench className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              </div>
+              <p className="mt-2 text-2xl font-bold tracking-tight text-amber-700 dark:text-amber-300">
+                {metricas.enReparacion}
+              </p>
+              <p className="text-[11px] text-amber-600/80 dark:text-amber-400/80 mt-0.5">En revisión técnica</p>
+            </Card>
+
+            <Card className="p-3 bg-destructive/5 border-destructive/20 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-destructive">Bajas / Defectos</span>
+                <AlertTriangle className="h-4 w-4 text-destructive" />
+              </div>
+              <p className="mt-2 text-2xl font-bold tracking-tight text-destructive">
+                {metricas.baja}
+              </p>
+              <p className="text-[11px] text-destructive/80 mt-0.5">Descartados o perdidos</p>
+            </Card>
+          </div>
+
+          {/* Barra de Filtros y Búsqueda */}
+          <Card>
+            <CardContent className="p-4 space-y-4">
+              <div className="grid gap-3 sm:grid-cols-[1fr_200px_180px]">
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Buscar por IMEI, modelo, SIM, placas de vehículo o técnico..."
+                    value={busqueda}
+                    onChange={(e) => setBusqueda(e.target.value)}
+                    className="pl-9"
+                  />
+                  {busqueda && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setBusqueda("")}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 h-7 px-2 text-xs"
+                    >
+                      Limpiar
+                    </Button>
+                  )}
+                </div>
+
+                <Select value={filtroEstatus} onValueChange={(v) => setFiltroEstatus(v as "Todos" | EstatusGPS)}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Estatus" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Todos">Todos los estatus</SelectItem>
+                    {Object.entries(ESTATUS_GPS_LABELS).map(([key, label]) => (
+                      <SelectItem key={key} value={key}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Select value={filtroMarca} onValueChange={setFiltroMarca}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Marca" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Todas">Todas las marcas</SelectItem>
+                    {marcasDisponibles.map((m) => (
+                      <SelectItem key={m} value={m}>
+                        {m}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Tabla de Dispositivos */}
+              <div className="rounded-md border overflow-hidden">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/40">
+                      <TableHead>IMEI / Identificador</TableHead>
+                      <TableHead>Marca / Modelo</TableHead>
+                      <TableHead>Estatus</TableHead>
+                      <TableHead>Vehículo Asignado</TableHead>
+                      <TableHead>SIM / Conectividad</TableHead>
+                      <TableHead>Fecha Ingreso</TableHead>
+                      <TableHead className="text-right">Acciones</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {cargando ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="py-12 text-center text-sm text-muted-foreground">
+                          <div className="flex flex-col items-center justify-center gap-2">
+                            <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                            <span>Cargando inventario de GPS...</span>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ) : dispositivosFiltrados.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="py-12 text-center text-sm text-muted-foreground">
+                          {dispositivos.length === 0 ? (
+                            <div className="space-y-3">
+                              <p>Aún no hay dispositivos GPS registrados en el inventario.</p>
+                              <div className="flex justify-center gap-2">
+                                <Button size="sm" onClick={() => setFormOpen(true)}>
+                                  <Plus className="mr-1 h-4 w-4" />
+                                  Registrar primer GPS
+                                </Button>
+                                <Button size="sm" variant="outline" onClick={() => setActiveTab("masivo")}>
+                                  <PackagePlus className="mr-1 h-4 w-4" />
+                                  Recepción masiva
+                                </Button>
+                              </div>
+                            </div>
+                          ) : (
+                            "No se encontraron GPS con los filtros seleccionados."
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      dispositivosFiltrados.map((gps) => {
+                        const vehiculo = gps.vehiculoId ? vehiculosPorId.get(gps.vehiculoId) : null;
+                        const esStandard = isStandard15DigitImei(gps.imei);
+
+                        return (
+                          <TableRow key={gps.id} className="hover:bg-muted/30">
+                            <TableCell>
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono text-sm font-semibold tracking-tight">{gps.imei}</span>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                                  onClick={() => handleCopiarImei(gps.imei)}
+                                  title="Copiar IMEI"
+                                >
+                                  {copiadoId === gps.imei ? (
+                                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="h-3.5 w-3.5" />
+                                  )}
+                                </Button>
+                                {!esStandard && (
+                                  <Badge variant="outline" className="text-[10px] px-1 py-0 h-4 text-muted-foreground">
+                                    Serie/ID
+                                  </Badge>
+                                )}
+                              </div>
+                              {gps.numeroSerie && (
+                                <p className="text-[11px] text-muted-foreground">S/N: {gps.numeroSerie}</p>
+                              )}
+                            </TableCell>
+
+                            <TableCell>
+                              <span className="font-medium text-sm text-foreground">{gps.marcaModelo}</span>
+                            </TableCell>
+
+                            <TableCell>
+                              <Badge variant={ESTATUS_BADGE_VARIANT[gps.estatus]}>
+                                {ESTATUS_GPS_LABELS[gps.estatus]}
+                              </Badge>
+                            </TableCell>
+
+                            <TableCell>
+                              {vehiculo ? (
+                                <div className="space-y-0.5">
+                                  <div className="flex items-center gap-1.5">
+                                    <Car className="h-3.5 w-3.5 text-primary shrink-0" />
+                                    <span className="font-mono font-bold text-xs bg-muted px-1.5 py-0.5 rounded">
+                                      {vehiculo.placas}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-muted-foreground">
+                                    {vehiculo.marca} {vehiculo.modelo} {vehiculo.numeroEconomico ? `(#${vehiculo.numeroEconomico})` : ""}
+                                  </p>
+                                </div>
+                              ) : (
+                                <span className="text-xs text-muted-foreground italic">Sin vehículo</span>
+                              )}
+                            </TableCell>
+
+                            <TableCell>
+                              {gps.simCardNumero || gps.simCarrier ? (
+                                <div className="space-y-0.5 text-xs">
+                                  {gps.simCarrier && (
+                                    <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-normal">
+                                      {gps.simCarrier}
+                                    </Badge>
+                                  )}
+                                  {gps.simCardNumero && (
+                                    <p className="font-mono text-muted-foreground">{gps.simCardNumero}</p>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-xs text-muted-foreground/60">—</span>
+                              )}
+                            </TableCell>
+
+                            <TableCell className="text-xs text-muted-foreground">
+                              {formatFecha(gps.fechaIngreso)}
+                            </TableCell>
+
+                            <TableCell className="text-right">
+                              <div className="flex items-center justify-end gap-1">
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8"
+                                  onClick={() => {
+                                    setGpsEditando(gps);
+                                    setFormOpen(true);
+                                  }}
+                                  title="Editar GPS"
+                                >
+                                  <Pencil className="h-4 w-4" />
+                                </Button>
+
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button variant="ghost" size="icon" className="h-8 w-8">
+                                      <SlidersHorizontal className="h-4 w-4" />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end">
+                                    <DropdownMenuLabel>Opciones de GPS</DropdownMenuLabel>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                      onClick={() => {
+                                        setGpsParaEstatus(gps);
+                                        setStatusOpen(true);
+                                      }}
+                                    >
+                                      <Wrench className="mr-2 h-4 w-4" />
+                                      Cambiar estatus
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      onClick={() => {
+                                        setGpsParaHistorial(gps);
+                                        setHistoryOpen(true);
+                                      }}
+                                    >
+                                      <History className="mr-2 h-4 w-4" />
+                                      Ver historial
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                      disabled={!!gps.vehiculoId}
+                                      onClick={() => setGpsParaEliminar(gps)}
+                                      className="text-destructive focus:text-destructive"
+                                    >
+                                      <Trash2 className="mr-2 h-4 w-4" />
+                                      Eliminar del inventario
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* ======================================================== */}
+        {/* PESTAÑA 2: RECEPCIÓN MASIVA POR PISTOLA ESCÁNER */}
+        {/* ======================================================== */}
+        <TabsContent value="masivo" className="space-y-4">
+          <Card>
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-base font-semibold">Modo Entrada Masiva con Escáner</CardTitle>
+                  <CardDescription>
+                    Dispara la pistola lectora (USB/Bluetooth) a las etiquetas o cajas de GPS para darlos de alta en stock.
+                  </CardDescription>
+                </div>
+                <div className="flex items-center gap-2 rounded-full border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
+                  <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-ping" />
+                  <span className="font-medium text-foreground">Escáner activo</span>
+                </div>
+              </div>
+            </CardHeader>
+
+            <CardContent className="space-y-4">
+              {/* Controles de marca y barra de captura */}
+              <div className="grid gap-3 sm:grid-cols-[220px_1fr_1fr] sm:items-end bg-muted/20 p-3 rounded-lg border">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Marca predeterminada
+                  </Label>
+                  <Select value={marcaMasiva} onValueChange={(v) => setMarcaMasiva(v as MarcaGPS)}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {MARCAS_GPS.map((m) => (
+                        <SelectItem key={m} value={m}>
+                          {m}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Modelo / Detalle para el lote
+                  </Label>
+                  <Input
+                    placeholder="Ej. TK-303G / FMB920 (opcional)"
+                    value={modeloDetalleMasivo}
+                    onChange={(e) => setModeloDetalleMasivo(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Lector de Código de Barras / IMEI
+                  </Label>
+                  <QuickScanBar onScan={handleScan} />
+                </div>
+              </div>
+
+              {/* Barra de Resumen de Lecturas */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-card border p-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-foreground">Lote actual:</span>
+                    <Badge variant="secondary" className="font-mono text-xs">
+                      {rows.length} total
+                    </Badge>
+                  </div>
+                  <Badge variant="success" className="gap-1 text-xs">
+                    <CheckCircle2 className="h-3 w-3" />
+                    <span>{nuevosEnLote.length} listos para guardar</span>
+                  </Badge>
+                  {erroresEnLote.length > 0 && (
+                    <Badge variant="destructive" className="gap-1 text-xs">
+                      <XCircle className="h-3 w-3" />
+                      <span>{erroresEnLote.length} duplicados o con error</span>
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {erroresEnLote.length > 0 && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleLimpiarErrores}
+                      className="text-xs text-destructive hover:bg-destructive/10"
+                    >
+                      <Trash2 className="mr-1 h-3.5 w-3.5" />
+                      Quitar duplicados / errores
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {/* Tabla de Lecturas Masivas */}
+              <div className="rounded-md border overflow-hidden">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/40">
+                      <TableHead className="w-12 text-center">#</TableHead>
+                      <TableHead>IMEI / Código Leído</TableHead>
+                      <TableHead>Marca / Modelo Asignado</TableHead>
+                      <TableHead>Estatus de Verificación</TableHead>
+                      <TableHead className="text-right">Acciones</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {rows.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={5} className="py-12 text-center text-sm text-muted-foreground">
+                          <div className="flex flex-col items-center justify-center gap-2">
+                            <Radio className="h-8 w-8 text-primary/40" />
+                            <p className="font-medium text-foreground">Aún no hay lecturas en este lote</p>
+                            <p className="text-xs text-muted-foreground max-w-sm">
+                              Apunta la pistola escáner al código de barras del dispositivo o escribe el IMEI en la caja superior.
+                            </p>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      rows.map((row, index) => (
+                        <TableRow
+                          key={row.id}
+                          className={
+                            row.status === "duplicado_bd" || row.status === "duplicado_lote"
+                              ? "bg-destructive/5"
+                              : row.status === "invalido"
+                              ? "bg-amber-500/5"
+                              : "hover:bg-muted/30"
+                          }
+                        >
+                          <TableCell className="text-center font-mono text-xs text-muted-foreground">
+                            {rows.length - index}
+                          </TableCell>
+                          <TableCell className="font-mono font-semibold text-sm">
+                            {row.imei}
+                          </TableCell>
+                          <TableCell className="text-sm text-muted-foreground">
+                            {row.marca}
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant={STATUS_CONFIG[row.status].variant}>
+                              {STATUS_CONFIG[row.status].label}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex items-center justify-end gap-1">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                onClick={() => {
+                                  setRowParaEditar(row);
+                                  setEditRowOpen(true);
+                                }}
+                                title="Editar fila (corregir IMEI o marca)"
+                              >
+                                <Edit3 className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 text-destructive hover:bg-destructive/10"
+                                onClick={() => handleEliminarFila(row.id)}
+                                title="Quitar del lote"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {/* MODAL: CREAR O EDITAR GPS */}
+      <GpsFormDialog
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        gps={gpsEditando}
+      />
+
+      {/* MODAL: CAMBIAR ESTATUS */}
+      <GpsStatusDialog
+        open={statusOpen}
+        onOpenChange={setStatusOpen}
+        gps={gpsParaEstatus}
+      />
+
+      {/* MODAL: HISTORIAL DE MOVIMIENTOS */}
+      <GpsHistoryDialog
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        gps={gpsParaHistorial}
+      />
+
+      {/* MODAL: EDITAR FILA EN LOTE MASIVO */}
+      <BatchRowEditDialog
+        open={editRowOpen}
+        onOpenChange={setEditRowOpen}
+        row={rowParaEditar}
+        onSave={handleGuardarEdicionFila}
+      />
+
+      {/* DIÁLOGO: CONFIRMAR ELIMINACIÓN DE GPS */}
+      <Dialog open={!!gpsParaEliminar} onOpenChange={(open) => !open && setGpsParaEliminar(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Eliminar Dispositivo GPS</DialogTitle>
+            <DialogDescription>
+              ¿Estás seguro de que deseas eliminar permanentemente el GPS con IMEI{" "}
+              <span className="font-mono font-semibold text-foreground">{gpsParaEliminar?.imei}</span>? Esta acción no se puede deshacer.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" onClick={() => setGpsParaEliminar(null)} disabled={eliminando}>
+              Cancelar
+            </Button>
+            <Button variant="destructive" onClick={handleConfirmarEliminar} disabled={eliminando}>
+              {eliminando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              Eliminar definitivamente
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </PageContainer>
+  );
+}

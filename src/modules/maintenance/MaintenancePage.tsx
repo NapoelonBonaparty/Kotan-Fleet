@@ -1,0 +1,281 @@
+import { useEffect, useMemo, useState } from "react";
+import { History, Loader2, Pencil, Plus, Search, Wrench } from "lucide-react";
+import { toast } from "sonner";
+
+import { PageContainer } from "@/components/layout/PageContainer";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { MaintenanceFormDialog } from "@/modules/maintenance/MaintenanceFormDialog";
+import { subscribeDispositivosGps } from "@/services/gpsService";
+import { subscribeHistorialTraspasos } from "@/services/historialGpsService";
+import { subscribeMantenimientos } from "@/services/mantenimientoService";
+import { listarStaffActivo } from "@/services/usuarioService";
+import { subscribeVehiculos } from "@/services/vehiculoService";
+import {
+  ESTATUS_MANTENIMIENTO_LABELS,
+  TIPO_EVENTO_GPS_LABELS,
+  TIPO_SERVICIO_MANTENIMIENTO_LABELS,
+  type DispositivoGps,
+  type EstatusMantenimiento,
+  type HistorialGpsTraspaso,
+  type Mantenimiento,
+  type Usuario,
+  type Vehiculo,
+} from "@/types";
+import { formatFecha } from "@/utils/format";
+
+type FiltroEstatus = "Todos" | EstatusMantenimiento;
+
+const ESTATUS_BADGE: Record<EstatusMantenimiento, "success" | "secondary" | "warning"> = {
+  PENDIENTE: "warning",
+  EN_PROCESO: "secondary",
+  COMPLETADO: "success",
+};
+
+export default function MaintenancePage() {
+  const [mantenimientos, setMantenimientos] = useState<Mantenimiento[]>([]);
+  const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
+  const [dispositivos, setDispositivos] = useState<DispositivoGps[]>([]);
+  const [historial, setHistorial] = useState<HistorialGpsTraspaso[]>([]);
+  const [tecnicos, setTecnicos] = useState<Usuario[]>([]);
+  const [cargando, setCargando] = useState(true);
+  const [busqueda, setBusqueda] = useState("");
+  const [filtroEstatus, setFiltroEstatus] = useState<FiltroEstatus>("Todos");
+
+  const [dialogAbierto, setDialogAbierto] = useState(false);
+  const [mantenimientoEditando, setMantenimientoEditando] = useState<Mantenimiento | null>(null);
+
+  useEffect(() => {
+    const unsubMant = subscribeMantenimientos(
+      (data) => {
+        setMantenimientos(data);
+        setCargando(false);
+      },
+      (error) => {
+        console.error(error);
+        toast.error("No se pudo cargar la lista de mantenimientos.");
+        setCargando(false);
+      },
+    );
+    const unsubVeh = subscribeVehiculos(setVehiculos, (error) => console.error(error));
+    const unsubGps = subscribeDispositivosGps(setDispositivos, (error) => console.error(error));
+    const unsubHist = subscribeHistorialTraspasos(setHistorial, (error) => console.error(error));
+    listarStaffActivo()
+      .then(setTecnicos)
+      .catch((error) => console.error(error));
+    return () => {
+      unsubMant();
+      unsubVeh();
+      unsubGps();
+      unsubHist();
+    };
+  }, []);
+
+  const vehiculosPorId = useMemo(() => new Map(vehiculos.map((v) => [v.id, v])), [vehiculos]);
+  const tecnicosPorId = useMemo(() => new Map(tecnicos.map((t) => [t.uid, t])), [tecnicos]);
+  const vehiculosDisponibles = useMemo(() => vehiculos.filter((v) => v.estatus !== "Inactivo"), [vehiculos]);
+
+  const mantenimientosFiltrados = useMemo(() => {
+    const texto = busqueda.trim().toLowerCase();
+    return mantenimientos.filter((m) => {
+      if (filtroEstatus !== "Todos" && m.estatus !== filtroEstatus) return false;
+      if (!texto) return true;
+      const vehiculo = vehiculosPorId.get(m.vehiculoId);
+      const tecnico = m.tecnicoId ? tecnicosPorId.get(m.tecnicoId) : null;
+      return (
+        (vehiculo?.placas ?? "").toLowerCase().includes(texto) ||
+        TIPO_SERVICIO_MANTENIMIENTO_LABELS[m.tipoServicio].toLowerCase().includes(texto) ||
+        (tecnico?.nombre ?? "").toLowerCase().includes(texto) ||
+        (m.observaciones ?? "").toLowerCase().includes(texto)
+      );
+    });
+  }, [mantenimientos, busqueda, filtroEstatus, vehiculosPorId, tecnicosPorId]);
+
+  function abrirNuevo() {
+    setMantenimientoEditando(null);
+    setDialogAbierto(true);
+  }
+
+  function abrirEditar(mantenimiento: Mantenimiento) {
+    setMantenimientoEditando(mantenimiento);
+    setDialogAbierto(true);
+  }
+
+  return (
+    <PageContainer
+      title="Mantenimientos"
+      description="Órdenes de servicio y traspasos de GPS."
+      actions={
+        <Button size="sm" onClick={abrirNuevo}>
+          <Plus className="h-4 w-4" />
+          Nuevo mantenimiento
+        </Button>
+      }
+    >
+      <Tabs defaultValue="mantenimientos">
+        <TabsList>
+          <TabsTrigger value="mantenimientos">
+            <Wrench className="h-3.5 w-3.5" />
+            Mantenimientos
+          </TabsTrigger>
+          <TabsTrigger value="historial">
+            <History className="h-3.5 w-3.5" />
+            Historial de traspasos GPS
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="mantenimientos">
+          <Card>
+            <CardContent className="space-y-4 pt-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="relative sm:max-w-sm sm:flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={busqueda}
+                    onChange={(e) => setBusqueda(e.target.value)}
+                    placeholder="Buscar por placa, servicio o técnico…"
+                    className="pl-9"
+                  />
+                </div>
+                <Select value={filtroEstatus} onValueChange={(v) => setFiltroEstatus(v as FiltroEstatus)}>
+                  <SelectTrigger className="sm:w-44">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Todos">Todos</SelectItem>
+                    <SelectItem value="PENDIENTE">Pendientes</SelectItem>
+                    <SelectItem value="EN_PROCESO">En proceso</SelectItem>
+                    <SelectItem value="COMPLETADO">Completados</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="rounded-md border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Vehículo</TableHead>
+                      <TableHead>Servicio</TableHead>
+                      <TableHead>Técnico</TableHead>
+                      <TableHead>Programado</TableHead>
+                      <TableHead>Estatus</TableHead>
+                      <TableHead className="text-right">Acciones</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {cargando && (
+                      <TableRow>
+                        <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
+                          <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    {!cargando && mantenimientosFiltrados.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
+                          {busqueda ? "No hay mantenimientos que coincidan con la búsqueda." : "Aún no hay mantenimientos registrados."}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    {!cargando &&
+                      mantenimientosFiltrados.map((m) => {
+                        const vehiculo = vehiculosPorId.get(m.vehiculoId);
+                        const tecnico = m.tecnicoId ? tecnicosPorId.get(m.tecnicoId) : null;
+                        return (
+                          <TableRow key={m.id}>
+                            <TableCell className="text-sm">
+                              <div className="font-mono font-medium">{vehiculo?.placas ?? "—"}</div>
+                              {vehiculo && (
+                                <div className="text-xs text-muted-foreground">
+                                  {vehiculo.marca} {vehiculo.modelo}
+                                </div>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-sm">{TIPO_SERVICIO_MANTENIMIENTO_LABELS[m.tipoServicio]}</TableCell>
+                            <TableCell className="text-sm text-muted-foreground">{tecnico?.nombre ?? "Sin asignar"}</TableCell>
+                            <TableCell className="text-sm text-muted-foreground">{formatFecha(m.fechaProgramada)}</TableCell>
+                            <TableCell>
+                              <Badge variant={ESTATUS_BADGE[m.estatus]}>{ESTATUS_MANTENIMIENTO_LABELS[m.estatus]}</Badge>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <Button variant="ghost" size="icon" onClick={() => abrirEditar(m)}>
+                                <Pencil className="h-4 w-4" />
+                                <span className="sr-only">Editar</span>
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="historial">
+          <Card>
+            <CardContent className="space-y-4 pt-6">
+              <p className="text-xs text-muted-foreground">
+                Bitácora de instalaciones, desmontes y traspasos de GPS entre vehículos — se registra automáticamente, incluyendo lo que
+                pase desde este módulo o desde Vehículos. Muestra los últimos {historial.length} eventos.
+              </p>
+              <div className="rounded-md border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Fecha</TableHead>
+                      <TableHead>Evento</TableHead>
+                      <TableHead>IMEI</TableHead>
+                      <TableHead>Vehículo anterior</TableHead>
+                      <TableHead>Vehículo nuevo</TableHead>
+                      <TableHead>Técnico</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {historial.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
+                          Aún no hay eventos registrados.
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    {historial.map((h) => (
+                      <TableRow key={h.id}>
+                        <TableCell className="text-sm text-muted-foreground">{formatFecha(h.fechaEvento)}</TableCell>
+                        <TableCell className="text-sm">{TIPO_EVENTO_GPS_LABELS[h.tipoEvento]}</TableCell>
+                        <TableCell className="font-mono text-sm">{h.imei}</TableCell>
+                        <TableCell className="text-sm text-muted-foreground">
+                          {h.vehiculoAnteriorId ? (vehiculosPorId.get(h.vehiculoAnteriorId)?.placas ?? "—") : "—"}
+                        </TableCell>
+                        <TableCell className="text-sm text-muted-foreground">
+                          {h.vehiculoNuevoId ? (vehiculosPorId.get(h.vehiculoNuevoId)?.placas ?? "—") : "—"}
+                        </TableCell>
+                        <TableCell className="text-sm text-muted-foreground">
+                          {h.tecnicoId ? (tecnicosPorId.get(h.tecnicoId)?.nombre ?? "—") : "—"}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      <MaintenanceFormDialog
+        open={dialogAbierto}
+        onOpenChange={setDialogAbierto}
+        mantenimiento={mantenimientoEditando}
+        vehiculos={vehiculosDisponibles}
+        dispositivosGps={dispositivos}
+      />
+    </PageContainer>
+  );
+}
