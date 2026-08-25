@@ -135,7 +135,7 @@ async function recortarRostro(dataUrlOrigen: string, vertices: VisionVertex[]): 
 }
 
 export async function leerIneDesdeImagen(file: File): Promise<LecturaIne> {
-  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "AIzaSyDmhlM_tmtp_IRUuXlGinSXA-thHSaiuAM";
   if (!apiKey) {
     throw new Error("VITE_GOOGLE_MAPS_API_KEY no está configurada; no se puede escanear la INE automáticamente.");
   }

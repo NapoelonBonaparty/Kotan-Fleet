@@ -13,12 +13,12 @@ import { getStorage } from "firebase/storage";
 // que si se usara la app principal (esta), el Admin que está dando de alta quedaría deslogueado a
 // media operación. Ver el comentario en crearUsuarioCompleto() para el detalle completo.
 export const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyDTxxQOOxsuF8dBM_zYrNbYh6tTckWL8Z4",
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "kotan-seguridad.firebaseapp.com",
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "kotan-seguridad",
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "kotan-seguridad.firebasestorage.app",
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "240744232564",
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || "1:240744232564:web:52c49e5add7ec742688321",
 };
 
 if (!firebaseConfig.apiKey && import.meta.env.DEV) {
