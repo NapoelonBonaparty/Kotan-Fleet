@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Loader2, Mail, MapPin, Pencil, Phone, Plus, Search, UserRound } from "lucide-react";
+import { FolderOpen, Loader2, Mail, MapPin, Pencil, Phone, Plus, Search, UserRound } from "lucide-react";
 import { toast } from "sonner";
 
 import { PageContainer } from "@/components/layout/PageContainer";
@@ -208,10 +208,22 @@ export default function ClientsPage() {
                         </button>
                       </TableCell>
                       <TableCell className="text-right">
-                        <Button variant="ghost" size="icon" onClick={() => abrirEditar(cliente)}>
-                          <Pencil className="h-4 w-4" />
-                          <span className="sr-only">Editar</span>
-                        </Button>
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-8 px-2 text-xs gap-1.5 text-primary hover:bg-primary/10"
+                            onClick={() => abrirDetalle(cliente)}
+                            title="Ver expediente del cliente"
+                          >
+                            <FolderOpen className="h-4 w-4" />
+                            <span className="hidden sm:inline">Expediente</span>
+                          </Button>
+                          <Button variant="ghost" size="icon" onClick={() => abrirEditar(cliente)} title="Editar">
+                            <Pencil className="h-4 w-4" />
+                            <span className="sr-only">Editar</span>
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))}

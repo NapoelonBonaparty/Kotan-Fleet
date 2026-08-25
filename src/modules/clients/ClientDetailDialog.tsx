@@ -1,17 +1,43 @@
-import type { ComponentType } from "react";
-import { Calendar, IdCard, ImagePlus, Mail, MapPin, Pencil, Phone, UserRound } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Calendar,
+  Car,
+  Check,
+  CheckCircle2,
+  Copy,
+  FolderOpen,
+  IdCard,
+  ImagePlus,
+  Mail,
+  MapPin,
+  MessageCircle,
+  Navigation,
+  Pencil,
+  Phone,
+  Radio,
+  UserRound,
+  Wallet,
+} from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Card, CardContent } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { COLLECTIONS } from "@/lib/collections";
 import { EvidenciasSection, type GrupoEvidencia } from "@/modules/clients/EvidenciasSection";
-import { formatFecha } from "@/utils/format";
-import type { Cliente, TipoCliente } from "@/types";
+import { subscribeDispositivosGps } from "@/services/gpsService";
+import { subscribePagos } from "@/services/pagoService";
+import { subscribeVehiculos } from "@/services/vehiculoService";
+import { formatFecha, formatMoneda } from "@/utils/format";
+import type { Cliente, DispositivoGps, Pago, TipoCliente, Vehiculo } from "@/types";
 
 const GRUPOS_EVIDENCIAS_CLIENTE: GrupoEvidencia[] = [
-  { tipo: "INE", etiqueta: "INE", icono: IdCard },
-  { tipo: "Vehiculo", etiqueta: "Vehículo / otras fotos", icono: ImagePlus },
+  { tipo: "INE", etiqueta: "Credencial INE / Identificación", icono: IdCard },
+  { tipo: "Vehiculo", etiqueta: "Vehículos / Documentación adicional", icono: ImagePlus },
 ];
 
 const TIPO_LABEL: Record<TipoCliente, string> = {
@@ -27,92 +53,605 @@ interface ClientDetailDialogProps {
   onEditar: (cliente: Cliente) => void;
 }
 
-/**
- * "Expediente" del cliente — vista de solo lectura con toda la información capturada (contacto,
- * CURP/fecha de nacimiento si se conocen, dirección) más sus evidencias (incluida la foto de la
- * INE completa, no solo el recorte de rostro que se usa como avatar). Se abre desde el
- * ícono/avatar de la columna Nombre en ClientsPage.
- *
- * No duplica el formulario de edición: reusa EvidenciasSection tal cual (con su nuevo lightbox de
- * click-para-ampliar), así que dar click en la miniatura de INE aquí mismo muestra la foto
- * completa, y subir/eliminar evidencias también sigue funcionando desde este diálogo.
- */
-export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar }: ClientDetailDialogProps) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
-        {cliente && (
-          <>
-            <DialogHeader>
-              <div className="flex items-center gap-3">
-                <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full border bg-muted">
-                  {cliente.fotoPerfilDataUrl ? (
-                    <img src={cliente.fotoPerfilDataUrl} alt={cliente.nombreCompleto} className="h-full w-full object-cover" />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-                      <UserRound className="h-6 w-6" />
-                    </div>
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <DialogTitle className="truncate">{cliente.nombreCompleto}</DialogTitle>
-                  <DialogDescription className="truncate">
-                    {cliente.empresaRazonSocial ? `${cliente.empresaRazonSocial} — ` : ""}Expediente del cliente
-                  </DialogDescription>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    <Badge variant="secondary">{TIPO_LABEL[cliente.tipoCliente]}</Badge>
-                    <Badge variant={cliente.estatus === "Activo" ? "success" : "secondary"}>{cliente.estatus}</Badge>
-                  </div>
-                </div>
-              </div>
-            </DialogHeader>
-
-            <dl className="grid grid-cols-1 gap-x-4 gap-y-3 rounded-lg border bg-muted/20 p-4 sm:grid-cols-2">
-              <Campo etiqueta="Teléfono" valor={cliente.telefono} icono={Phone} />
-              <Campo etiqueta="Correo" valor={cliente.correo} icono={Mail} />
-              <Campo etiqueta="RFC" valor={cliente.rfc} icono={IdCard} />
-              <Campo etiqueta="CURP" valor={cliente.curp} icono={IdCard} />
-              <Campo etiqueta="Fecha de nacimiento" valor={formatFecha(cliente.fechaNacimiento)} icono={Calendar} />
-              <Campo etiqueta="Cliente desde" valor={formatFecha(cliente.fechaCreacion)} icono={Calendar} />
-              <Campo etiqueta="Dirección" valor={cliente.direccion} icono={MapPin} className="sm:col-span-2" />
-            </dl>
-
-            <EvidenciasSection parentCollection={COLLECTIONS.CLIENTES} parentId={cliente.id} grupos={GRUPOS_EVIDENCIAS_CLIENTE} />
-
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-                Cerrar
-              </Button>
-              <Button type="button" onClick={() => onEditar(cliente)}>
-                <Pencil className="h-4 w-4" />
-                Editar cliente
-              </Button>
-            </DialogFooter>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
+function calcularEdad(fechaNacimiento?: { toDate?: () => Date } | null): string | null {
+  if (!fechaNacimiento?.toDate) return null;
+  const hoy = new Date();
+  const nac = fechaNacimiento.toDate();
+  let edad = hoy.getFullYear() - nac.getFullYear();
+  const m = hoy.getMonth() - nac.getMonth();
+  if (m < 0 || (m === 0 && hoy.getDate() < nac.getDate())) {
+    edad--;
+  }
+  return edad > 0 ? `${edad} años` : null;
 }
 
-function Campo({
-  etiqueta,
-  valor,
-  icono: Icono,
-  className,
-}: {
-  etiqueta: string;
-  valor?: string;
-  icono: ComponentType<{ className?: string }>;
-  className?: string;
-}) {
+function formatearTelefono(tel?: string): string {
+  if (!tel) return "—";
+  const clean = tel.replace(/\D/g, "");
+  if (clean.length === 10) {
+    return `${clean.slice(0, 3)} ${clean.slice(3, 6)} ${clean.slice(6)}`;
+  }
+  return tel;
+}
+
+export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar }: ClientDetailDialogProps) {
+  const navigate = useNavigate();
+  const [copiadoCampo, setCopiadoCampo] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<string>("vehiculos");
+
+  // Datos relacionados en tiempo real
+  const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
+  const [pagos, setPagos] = useState<Pago[]>([]);
+  const [dispositivos, setDispositivos] = useState<DispositivoGps[]>([]);
+
+  useEffect(() => {
+    if (!open || !cliente) return;
+
+    const unsubVehiculos = subscribeVehiculos(setVehiculos, console.error);
+    const unsubPagos = subscribePagos(setPagos, console.error);
+    const unsubGps = subscribeDispositivosGps(setDispositivos, console.error);
+
+    return () => {
+      unsubVehiculos();
+      unsubPagos();
+      unsubGps();
+    };
+  }, [open, cliente]);
+
+  const vehiculosCliente = useMemo(
+    () => (cliente ? vehiculos.filter((v) => v.clienteId === cliente.id) : []),
+    [vehiculos, cliente]
+  );
+
+  const pagosCliente = useMemo(
+    () => (cliente ? pagos.filter((p) => p.clienteId === cliente.id) : []),
+    [pagos, cliente]
+  );
+
+  const gpsPorId = useMemo(() => new Map(dispositivos.map((d) => [d.id, d])), [dispositivos]);
+
+  // Cuota mensual acumulada
+  const cuotaMensualTotal = useMemo(
+    () => vehiculosCliente.reduce((acc, v) => acc + (v.cuotaMensual ?? 0), 0),
+    [vehiculosCliente]
+  );
+
+  function copiarTexto(texto: string, campo: string) {
+    navigator.clipboard.writeText(texto);
+    setCopiadoCampo(campo);
+    toast.success(`${campo} copiado al portapapeles.`);
+    setTimeout(() => setCopiadoCampo(null), 2000);
+  }
+
+  if (!cliente) return null;
+
+  const edadStr = calcularEdad(cliente.fechaNacimiento);
+  const cleanTel = cliente.telefono.replace(/\D/g, "");
+
   return (
-    <div className={className}>
-      <dt className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-        <Icono className="h-3.5 w-3.5" />
-        {etiqueta}
-      </dt>
-      <dd className="mt-0.5 text-sm">{valor || "—"}</dd>
-    </div>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-5xl max-h-[90vh] overflow-hidden flex flex-col p-0 gap-0 border shadow-2xl">
+        {/* Cabecera Principal del Modal */}
+        <DialogHeader className="p-4 sm:p-5 border-b bg-card/80 backdrop-blur-md flex flex-row items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary border border-primary/20 shadow-sm">
+              <FolderOpen className="h-5 w-5" />
+            </div>
+            <div>
+              <DialogTitle className="text-lg font-bold tracking-tight text-foreground flex items-center gap-2">
+                <span>Expediente Oficial de Cliente</span>
+                <span className="text-xs px-2 py-0.5 rounded-full font-mono bg-muted font-normal text-muted-foreground">
+                  ID: {cliente.id.slice(0, 8)}…
+                </span>
+              </DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground">
+                KOTAN Fleet · Seguridad Digital & Monitoreo Vehicular
+              </DialogDescription>
+            </div>
+          </div>
+        </DialogHeader>
+
+        {/* Cuerpo con Scroll y Layout de 2 Columnas */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-muted/10 space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-[260px_1fr] gap-5 items-start">
+            {/* ======================================================== */}
+            {/* COLUMNA IZQUIERDA: PERFIL Y ESTADO OPERATIVO */}
+            {/* ======================================================== */}
+            <div className="space-y-4">
+              {/* Tarjeta de Avatar y Badges */}
+              <Card className="border bg-card shadow-sm text-center p-5 space-y-3 relative overflow-hidden">
+                <div className="mx-auto h-28 w-28 rounded-full border-4 border-background shadow-md overflow-hidden bg-muted flex items-center justify-center">
+                  {cliente.fotoPerfilDataUrl ? (
+                    <img
+                      src={cliente.fotoPerfilDataUrl}
+                      alt={cliente.nombreCompleto}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <UserRound className="h-14 w-14 text-muted-foreground/60" />
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex flex-wrap justify-center gap-1.5">
+                    <Badge variant="secondary" className="px-2.5 py-0.5 text-xs font-semibold">
+                      {TIPO_LABEL[cliente.tipoCliente]}
+                    </Badge>
+                    <Badge
+                      variant={cliente.estatus === "Activo" ? "success" : "secondary"}
+                      className="px-2.5 py-0.5 text-xs gap-1"
+                    >
+                      <span className={`h-1.5 w-1.5 rounded-full ${cliente.estatus === "Activo" ? "bg-emerald-500 animate-pulse" : "bg-muted-foreground"}`} />
+                      <span>{cliente.estatus}</span>
+                    </Badge>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t text-center">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    EXPEDIENTE ID
+                  </p>
+                  <div className="flex items-center justify-center gap-1 mt-0.5">
+                    <span className="font-mono text-xs text-muted-foreground">{cliente.id}</span>
+                    <button
+                      type="button"
+                      onClick={() => copiarTexto(cliente.id, "ID de cliente")}
+                      className="text-muted-foreground hover:text-foreground p-0.5"
+                      title="Copiar ID"
+                    >
+                      {copiadoCampo === "ID de cliente" ? (
+                        <Check className="h-3 w-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </Card>
+
+              {/* Tarjetas de Relación Operativa */}
+              <div className="space-y-2.5">
+                {/* 1. Parque Vehicular */}
+                <div className="rounded-xl border bg-card p-3.5 shadow-sm space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    <span className="flex items-center gap-1.5">
+                      <Car className="h-3.5 w-3.5 text-primary" />
+                      Vehículos Activos
+                    </span>
+                    <Badge variant="outline" className="font-mono text-[11px] h-5 px-1.5">
+                      {vehiculosCliente.length}
+                    </Badge>
+                  </div>
+                  {vehiculosCliente.length > 0 ? (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {vehiculosCliente.map((v) => (
+                        <span
+                          key={v.id}
+                          className="font-mono text-[11px] font-bold bg-muted px-1.5 py-0.5 rounded border"
+                        >
+                          {v.placas}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground italic pt-1">Sin vehículos registrados</p>
+                  )}
+                </div>
+
+                {/* 2. Estado Financiero */}
+                <div className="rounded-xl border bg-card p-3.5 shadow-sm space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    <span className="flex items-center gap-1.5">
+                      <Wallet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      Facturación Mensual
+                    </span>
+                  </div>
+                  <div className="pt-0.5">
+                    <p className="text-lg font-bold text-foreground">
+                      {cuotaMensualTotal > 0 ? formatMoneda(cuotaMensualTotal) : "—"}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {vehiculosCliente.length > 0
+                        ? `Total acumulado de ${vehiculosCliente.length} unidad(es)`
+                        : "Sin cuota mensual fija"}
+                    </p>
+                  </div>
+                </div>
+
+                {/* 3. Geolocalización / Ficha Territorial */}
+                <div className="rounded-xl border bg-card p-3.5 shadow-sm space-y-2">
+                  <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    <span className="flex items-center gap-1.5">
+                      <MapPin className="h-3.5 w-3.5 text-primary" />
+                      Ficha Territorial
+                    </span>
+                    {cliente.lat && cliente.lng ? (
+                      <span className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Ubicado
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
+                        Pendiente
+                      </span>
+                    )}
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full text-xs h-8 gap-1.5 font-medium"
+                    onClick={() => {
+                      onOpenChange(false);
+                      navigate("/mapa");
+                    }}
+                  >
+                    <Navigation className="h-3.5 w-3.5 text-primary" />
+                    <span>Ver en mapa de flota</span>
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            {/* ======================================================== */}
+            {/* COLUMNA DERECHA: DATOS DEL PADRÓN Y PESTAÑAS */}
+            {/* ======================================================== */}
+            <div className="space-y-4">
+              {/* Card Superior: Barra de Acciones y Datos del Padrón */}
+              <Card className="border bg-card shadow-sm">
+                <div className="p-4 sm:p-5 border-b flex flex-wrap items-center justify-between gap-3 bg-muted/20">
+                  <div className="flex items-center gap-2">
+                    <FolderOpen className="h-4 w-4 text-primary" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-foreground">
+                      Detalles del Cliente
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 text-xs gap-1.5 font-medium border-primary/30 hover:bg-primary/5"
+                      onClick={() => onEditar(cliente)}
+                    >
+                      <Pencil className="h-3.5 w-3.5 text-primary" />
+                      <span>Editar Datos</span>
+                    </Button>
+                  </div>
+                </div>
+
+                <CardContent className="p-5 space-y-5">
+                  {/* Nombre Completo Grande */}
+                  <div className="space-y-1">
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                      NOMBRE COMPLETO
+                    </p>
+                    <h2 className="text-xl sm:text-2xl font-black text-foreground tracking-tight">
+                      {cliente.nombreCompleto}
+                    </h2>
+                    {cliente.empresaRazonSocial && (
+                      <p className="text-sm font-semibold text-primary">
+                        {cliente.empresaRazonSocial}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Grid de Campos Principales */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-3.5 pt-2 border-t">
+                    {/* Teléfono */}
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                        <Phone className="h-3 w-3" />
+                        Teléfono / WhatsApp
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <a
+                          href={`tel:${cleanTel}`}
+                          className="text-sm font-semibold text-foreground hover:underline font-mono"
+                        >
+                          {formatearTelefono(cliente.telefono)}
+                        </a>
+                        {cleanTel && (
+                          <a
+                            href={`https://wa.me/52${cleanTel}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 p-0.5"
+                            title="Enviar WhatsApp"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Correo */}
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                        <Mail className="h-3 w-3" />
+                        Correo Electrónico
+                      </p>
+                      <p className="text-sm font-medium text-foreground truncate">
+                        {cliente.correo ? (
+                          <a href={`mailto:${cliente.correo}`} className="hover:underline">
+                            {cliente.correo}
+                          </a>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </p>
+                    </div>
+
+                    {/* RFC */}
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                        <IdCard className="h-3 w-3" />
+                        RFC
+                      </p>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-sm font-semibold text-foreground">
+                          {cliente.rfc || "—"}
+                        </span>
+                        {cliente.rfc && (
+                          <button
+                            type="button"
+                            onClick={() => copiarTexto(cliente.rfc!, "RFC")}
+                            className="text-muted-foreground hover:text-foreground"
+                          >
+                            {copiadoCampo === "RFC" ? (
+                              <Check className="h-3 w-3 text-emerald-600" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* CURP */}
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                        <IdCard className="h-3 w-3" />
+                        CURP
+                      </p>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-sm font-semibold text-foreground">
+                          {cliente.curp || "—"}
+                        </span>
+                        {cliente.curp && (
+                          <button
+                            type="button"
+                            onClick={() => copiarTexto(cliente.curp!, "CURP")}
+                            className="text-muted-foreground hover:text-foreground"
+                          >
+                            {copiadoCampo === "CURP" ? (
+                              <Check className="h-3 w-3 text-emerald-600" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Fecha de Nacimiento */}
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                        <Calendar className="h-3 w-3" />
+                        Fecha de Nacimiento
+                      </p>
+                      <p className="text-sm font-medium text-foreground">
+                        {cliente.fechaNacimiento ? (
+                          <>
+                            {formatFecha(cliente.fechaNacimiento)}
+                            {edadStr && (
+                              <span className="ml-1 text-xs text-muted-foreground font-normal">
+                                ({edadStr})
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </p>
+                    </div>
+
+                    {/* Cliente Desde */}
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                        <Calendar className="h-3 w-3" />
+                        Cliente Desde
+                      </p>
+                      <p className="text-sm font-medium text-foreground">
+                        {formatFecha(cliente.fechaCreacion)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Dirección Completa Destacada */}
+                  <div className="rounded-lg border bg-muted/30 p-3 space-y-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                      <MapPin className="h-3 w-3 text-primary" />
+                      Dirección Registrada
+                    </p>
+                    <p className="text-sm font-medium text-foreground leading-relaxed">
+                      {cliente.direccion || <span className="text-muted-foreground italic">Sin dirección registrada</span>}
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Pestañas Inferiores: Vehículos, Evidencias, Pagos */}
+              <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-3">
+                <TabsList className="grid grid-cols-3 w-full">
+                  <TabsTrigger value="vehiculos" className="text-xs gap-1.5">
+                    <Car className="h-3.5 w-3.5" />
+                    <span>Vehículos ({vehiculosCliente.length})</span>
+                  </TabsTrigger>
+                  <TabsTrigger value="evidencias" className="text-xs gap-1.5">
+                    <IdCard className="h-3.5 w-3.5" />
+                    <span>Evidencias e INE</span>
+                  </TabsTrigger>
+                  <TabsTrigger value="pagos" className="text-xs gap-1.5">
+                    <Wallet className="h-3.5 w-3.5" />
+                    <span>Pagos ({pagosCliente.length})</span>
+                  </TabsTrigger>
+                </TabsList>
+
+                {/* TAB 1: VEHÍCULOS */}
+                <TabsContent value="vehiculos">
+                  <Card className="border bg-card shadow-sm">
+                    <div className="p-0 overflow-hidden">
+                      <Table>
+                        <TableHeader>
+                          <TableRow className="bg-muted/40">
+                            <TableHead>Placas</TableHead>
+                            <TableHead>Marca y Modelo</TableHead>
+                            <TableHead>Año</TableHead>
+                            <TableHead>GPS Instalado</TableHead>
+                            <TableHead>Cuota Mensual</TableHead>
+                            <TableHead className="text-right">Estatus</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {vehiculosCliente.length === 0 ? (
+                            <TableRow>
+                              <TableCell colSpan={6} className="py-8 text-center text-xs text-muted-foreground">
+                                Este cliente aún no tiene vehículos registrados.
+                              </TableCell>
+                            </TableRow>
+                          ) : (
+                            vehiculosCliente.map((v) => {
+                              const gps = v.gpsId ? gpsPorId.get(v.gpsId) : null;
+                              return (
+                                <TableRow key={v.id} className="hover:bg-muted/30">
+                                  <TableCell className="font-mono font-bold text-xs">
+                                    <span className="bg-muted px-1.5 py-0.5 rounded border">
+                                      {v.placas}
+                                    </span>
+                                  </TableCell>
+                                  <TableCell className="text-xs font-medium">
+                                    {v.marca} {v.modelo}
+                                    {v.numeroEconomico && (
+                                      <span className="ml-1 text-muted-foreground">
+                                        (#{v.numeroEconomico})
+                                      </span>
+                                    )}
+                                  </TableCell>
+                                  <TableCell className="text-xs text-muted-foreground font-mono">
+                                    {v.anio}
+                                  </TableCell>
+                                  <TableCell className="text-xs">
+                                    {gps ? (
+                                      <div className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                                        <Radio className="h-3 w-3 shrink-0" />
+                                        <span className="font-mono font-semibold">{gps.imei}</span>
+                                      </div>
+                                    ) : (
+                                      <span className="text-muted-foreground italic">Sin GPS</span>
+                                    )}
+                                  </TableCell>
+                                  <TableCell className="text-xs font-mono font-medium">
+                                    {v.cuotaMensual ? formatMoneda(v.cuotaMensual) : "—"}
+                                  </TableCell>
+                                  <TableCell className="text-right">
+                                    <Badge
+                                      variant={
+                                        v.estatus === "Activo"
+                                          ? "success"
+                                          : v.estatus === "En Taller"
+                                          ? "warning"
+                                          : "secondary"
+                                      }
+                                      className="text-[10px]"
+                                    >
+                                      {v.estatus}
+                                    </Badge>
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })
+                          )}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </Card>
+                </TabsContent>
+
+                {/* TAB 2: EVIDENCIAS */}
+                <TabsContent value="evidencias">
+                  <EvidenciasSection
+                    parentCollection={COLLECTIONS.CLIENTES}
+                    parentId={cliente.id}
+                    grupos={GRUPOS_EVIDENCIAS_CLIENTE}
+                  />
+                </TabsContent>
+
+                {/* TAB 3: PAGOS */}
+                <TabsContent value="pagos">
+                  <Card className="border bg-card shadow-sm">
+                    <div className="p-0 overflow-hidden">
+                      <Table>
+                        <TableHeader>
+                          <TableRow className="bg-muted/40">
+                            <TableHead>Fecha</TableHead>
+                            <TableHead>Concepto</TableHead>
+                            <TableHead>Período(s)</TableHead>
+                            <TableHead>Método</TableHead>
+                            <TableHead className="text-right">Monto</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {pagosCliente.length === 0 ? (
+                            <TableRow>
+                              <TableCell colSpan={5} className="py-8 text-center text-xs text-muted-foreground">
+                                No hay pagos registrados para este cliente.
+                              </TableCell>
+                            </TableRow>
+                          ) : (
+                            pagosCliente.map((p) => (
+                              <TableRow key={p.id} className="hover:bg-muted/30">
+                                <TableCell className="text-xs text-muted-foreground">
+                                  {formatFecha(p.fechaPago)}
+                                </TableCell>
+                                <TableCell className="text-xs font-semibold">
+                                  {p.concepto}
+                                </TableCell>
+                                <TableCell className="text-xs font-mono text-muted-foreground">
+                                  {p.periodos && p.periodos.length > 0 ? p.periodos.join(", ") : "—"}
+                                </TableCell>
+                                <TableCell className="text-xs">
+                                  <Badge variant="outline" className="text-[10px]">
+                                    {p.metodoPago}
+                                  </Badge>
+                                </TableCell>
+                                <TableCell className="text-right text-xs font-bold font-mono text-emerald-700 dark:text-emerald-400">
+                                  {formatMoneda(p.monto)}
+                                </TableCell>
+                              </TableRow>
+                            ))
+                          )}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </Card>
+                </TabsContent>
+              </Tabs>
+            </div>
+          </div>
+        </div>
+
+        {/* Pie del Diálogo */}
+        <div className="p-3 sm:p-4 border-t bg-card/80 backdrop-blur-md flex items-center justify-between">
+          <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+            Cerrar Expediente
+          </Button>
+
+          <Button type="button" size="sm" onClick={() => onEditar(cliente)} className="gap-1.5">
+            <Pencil className="h-4 w-4" />
+            <span>Editar cliente</span>
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
