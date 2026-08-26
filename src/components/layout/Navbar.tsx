@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { SidebarBrand, SidebarNav, SidebarUserFooter } from "@/components/layout/Sidebar";
+import { LiveClock } from "@/components/layout/LiveClock";
 
 export function Navbar() {
   const { usuario, logout } = useAuth();
@@ -64,6 +65,11 @@ export function Navbar() {
       </Sheet>
 
       <div className="flex-1" />
+
+      {/* Reloj en Vivo Verde KOTAN */}
+      <div className="flex items-center">
+        <LiveClock />
+      </div>
 
       {/* Menú de Usuario / Perfil */}
       <DropdownMenu>

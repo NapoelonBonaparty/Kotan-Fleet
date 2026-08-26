@@ -79,7 +79,11 @@ export default function Login() {
       <Card className="w-full max-w-sm">
         <CardHeader className="items-center text-center">
           <div className="mb-2 flex h-14 w-14 items-center justify-center">
-            <img src={kotanLogo} alt="KOTAN Seguridad Digital" className="h-14 w-14 object-contain rounded-full shadow-md" />
+            <img
+              src={kotanLogo}
+              alt="KOTAN Seguridad Digital"
+              className="h-14 w-14 object-contain rounded-full shadow-md ring-2 ring-[#00C04B]/50"
+            />
           </div>
           <CardTitle className="text-xl font-bold">KOTAN Fleet</CardTitle>
           <CardDescription>KOTAN Seguridad Digital</CardDescription>
