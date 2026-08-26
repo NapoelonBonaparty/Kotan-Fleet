@@ -1,11 +1,13 @@
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   getDocs,
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   Timestamp,
   updateDoc,
@@ -16,7 +18,7 @@ import {
 import { db } from "@/lib/firebase";
 import { COLLECTIONS } from "@/lib/collections";
 import { normalizePlaca } from "@/utils/validators";
-import type { EstatusVehiculo, TipoVehiculo, Vehiculo } from "@/types";
+import type { DispositivoGps, EstatusVehiculo, TipoEventoGPS, TipoVehiculo, Vehiculo } from "@/types";
 
 export interface VehiculoFormData {
   placas: string;
@@ -86,4 +88,42 @@ export async function actualizarVehiculo(id: string, data: VehiculoFormData): Pr
 
 export async function setEstatusVehiculo(id: string, estatus: EstatusVehiculo): Promise<void> {
   await updateDoc(doc(db, COLLECTIONS.VEHICULOS, id), { estatus });
+}
+
+/**
+ * Elimina un vehículo del sistema.
+ * Si tenía un GPS asignado, libera el dispositivo de vuelta a 'EN_STOCK' y registra el evento en la bitácora.
+ */
+export async function eliminarVehiculo(vehiculo: Vehiculo): Promise<void> {
+  const vehiculoRef = doc(db, COLLECTIONS.VEHICULOS, vehiculo.id);
+
+  if (vehiculo.gpsId) {
+    const gpsRef = doc(db, COLLECTIONS.DISPOSITIVOS_GPS, vehiculo.gpsId);
+    const historialRef = doc(collection(db, COLLECTIONS.HISTORIAL_GPS_TRASPASOS));
+
+    await runTransaction(db, async (tx) => {
+      const gpsSnap = await tx.get(gpsRef);
+      if (gpsSnap.exists()) {
+        const gps = gpsSnap.data() as DispositivoGps;
+        tx.update(gpsRef, {
+          estatus: "EN_STOCK",
+          vehiculoId: null,
+          fechaInstalacion: null,
+        });
+        tx.set(historialRef, {
+          gpsId: vehiculo.gpsId,
+          imei: gps.imei,
+          tipoEvento: "CAMBIO_GPS_DESMONTE" satisfies TipoEventoGPS,
+          vehiculoAnteriorId: vehiculo.id,
+          vehiculoNuevoId: null,
+          tecnicoId: null,
+          motivo: `Vehículo con placas ${vehiculo.placas} eliminado del sistema`,
+          fechaEvento: serverTimestamp(),
+        });
+      }
+      tx.delete(vehiculoRef);
+    });
+  } else {
+    await deleteDoc(vehiculoRef);
+  }
 }

@@ -1,11 +1,30 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, CreditCard, Loader2, Pencil, Plus, Search, Wallet } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  CreditCard,
+  Loader2,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  Wallet,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { PageContainer } from "@/components/layout/PageContainer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -13,7 +32,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { PaymentFormDialog } from "@/modules/finance/PaymentFormDialog";
 import { subscribeClientes } from "@/services/clienteService";
-import { subscribePagos } from "@/services/pagoService";
+import { eliminarPago, subscribePagos } from "@/services/pagoService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
 import { CONCEPTO_PAGO_LABELS, CONCEPTOS_PAGO, METODO_PAGO_LABELS, type Cliente, type ConceptoPago, type Pago, type Vehiculo } from "@/types";
 import { calcularResumenFinanzas, etiquetaPeriodo, periodoDeFecha } from "@/utils/facturacion";
@@ -45,6 +64,8 @@ export default function FinancePage() {
   const [dialogAbierto, setDialogAbierto] = useState(false);
   const [pagoEditando, setPagoEditando] = useState<Pago | null>(null);
   const [clienteParaNuevoPago, setClienteParaNuevoPago] = useState<string | undefined>(undefined);
+  const [pagoParaEliminar, setPagoParaEliminar] = useState<Pago | null>(null);
+  const [eliminando, setEliminando] = useState(false);
 
   useEffect(() => {
     let fuentesListas = 0;
@@ -140,6 +161,21 @@ export default function FinancePage() {
     setPagoEditando(pago);
     setClienteParaNuevoPago(undefined);
     setDialogAbierto(true);
+  }
+
+  async function handleConfirmarEliminar() {
+    if (!pagoParaEliminar) return;
+    setEliminando(true);
+    try {
+      await eliminarPago(pagoParaEliminar.id);
+      toast.success("Pago eliminado del historial correctamente.");
+      setPagoParaEliminar(null);
+    } catch (error) {
+      console.error("Error al eliminar pago:", error);
+      toast.error("No se pudo eliminar el pago.");
+    } finally {
+      setEliminando(false);
+    }
   }
 
   return (
@@ -395,10 +431,22 @@ export default function FinancePage() {
                             <TableCell className="text-sm font-medium">{formatMoneda(p.monto)}</TableCell>
                             <TableCell className="text-sm text-muted-foreground">{METODO_PAGO_LABELS[p.metodoPago]}</TableCell>
                             <TableCell className="text-right">
-                              <Button variant="ghost" size="icon" onClick={() => abrirEditarPago(p)}>
-                                <Pencil className="h-4 w-4" />
-                                <span className="sr-only">Editar</span>
-                              </Button>
+                              <div className="flex items-center justify-end gap-1">
+                                <Button variant="ghost" size="icon" onClick={() => abrirEditarPago(p)} title="Editar pago" className="h-8 w-8">
+                                  <Pencil className="h-4 w-4" />
+                                  <span className="sr-only">Editar</span>
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => setPagoParaEliminar(p)}
+                                  title="Eliminar pago"
+                                  className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                  <span className="sr-only">Eliminar</span>
+                                </Button>
+                              </div>
                             </TableCell>
                           </TableRow>
                         );
@@ -421,6 +469,64 @@ export default function FinancePage() {
         periodoHoy={periodoHoy}
         clienteIdInicial={clienteParaNuevoPago}
       />
+
+      {/* Diálogo de confirmación para eliminar pago */}
+      <Dialog
+        open={!!pagoParaEliminar}
+        onOpenChange={(open) => {
+          if (!open && !eliminando) setPagoParaEliminar(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          {pagoParaEliminar && (() => {
+            const cliente = clientesPorId.get(pagoParaEliminar.clienteId);
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2 text-destructive">
+                    <Trash2 className="h-5 w-5" />
+                    <span>Eliminar Registro de Pago</span>
+                  </DialogTitle>
+                  <DialogDescription className="text-left pt-2 space-y-3">
+                    <span className="block text-sm text-foreground">
+                      ¿Estás seguro de que deseas eliminar este pago de{" "}
+                      <span className="font-semibold text-foreground">{formatMoneda(pagoParaEliminar.monto)}</span>{" "}
+                      ({CONCEPTO_PAGO_LABELS[pagoParaEliminar.concepto]}) del cliente{" "}
+                      <span className="font-semibold text-foreground">{cliente?.nombreCompleto ?? "—"}</span>?
+                    </span>
+                    <span className="block rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-xs text-muted-foreground">
+                      Esta acción eliminará el comprobante del historial y recalculará el estado de cuenta del cliente en tiempo real.
+                    </span>
+                  </DialogDescription>
+                </DialogHeader>
+
+                <DialogFooter className="gap-2 sm:gap-0 pt-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => setPagoParaEliminar(null)}
+                    disabled={eliminando}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    onClick={handleConfirmarEliminar}
+                    disabled={eliminando}
+                    className="gap-1.5"
+                  >
+                    {eliminando ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-4 w-4" />
+                    )}
+                    <span>Eliminar pago</span>
+                  </Button>
+                </DialogFooter>
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
     </PageContainer>
   );
 }

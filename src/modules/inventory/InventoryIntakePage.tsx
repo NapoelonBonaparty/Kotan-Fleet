@@ -656,12 +656,14 @@ export default function InventoryIntakePage() {
                                   title="Editar GPS"
                                 >
                                   <Pencil className="h-4 w-4" />
+                                  <span className="sr-only">Editar</span>
                                 </Button>
 
                                 <DropdownMenu>
                                   <DropdownMenuTrigger asChild>
-                                    <Button variant="ghost" size="icon" className="h-8 w-8">
+                                    <Button variant="ghost" size="icon" className="h-8 w-8" title="Opciones avanzadas">
                                       <SlidersHorizontal className="h-4 w-4" />
+                                      <span className="sr-only">Opciones</span>
                                     </Button>
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent align="end">
@@ -685,17 +687,19 @@ export default function InventoryIntakePage() {
                                       <History className="mr-2 h-4 w-4" />
                                       Ver historial
                                     </DropdownMenuItem>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem
-                                      disabled={!!gps.vehiculoId}
-                                      onClick={() => setGpsParaEliminar(gps)}
-                                      className="text-destructive focus:text-destructive"
-                                    >
-                                      <Trash2 className="mr-2 h-4 w-4" />
-                                      Eliminar del inventario
-                                    </DropdownMenuItem>
                                   </DropdownMenuContent>
                                 </DropdownMenu>
+
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                                  onClick={() => setGpsParaEliminar(gps)}
+                                  title="Eliminar GPS"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                  <span className="sr-only">Eliminar</span>
+                                </Button>
                               </div>
                             </TableCell>
                           </TableRow>
@@ -922,24 +926,80 @@ export default function InventoryIntakePage() {
       />
 
       {/* DIÁLOGO: CONFIRMAR ELIMINACIÓN DE GPS */}
-      <Dialog open={!!gpsParaEliminar} onOpenChange={(open) => !open && setGpsParaEliminar(null)}>
+      <Dialog
+        open={!!gpsParaEliminar}
+        onOpenChange={(open) => {
+          if (!open && !eliminando) setGpsParaEliminar(null);
+        }}
+      >
         <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Eliminar Dispositivo GPS</DialogTitle>
-            <DialogDescription>
-              ¿Estás seguro de que deseas eliminar permanentemente el GPS con IMEI{" "}
-              <span className="font-mono font-semibold text-foreground">{gpsParaEliminar?.imei}</span>? Esta acción no se puede deshacer.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="outline" onClick={() => setGpsParaEliminar(null)} disabled={eliminando}>
-              Cancelar
-            </Button>
-            <Button variant="destructive" onClick={handleConfirmarEliminar} disabled={eliminando}>
-              {eliminando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-              Eliminar definitivamente
-            </Button>
-          </DialogFooter>
+          {gpsParaEliminar && (() => {
+            const estaInstalado = Boolean(gpsParaEliminar.vehiculoId);
+            const vehiculoAsociado = gpsParaEliminar.vehiculoId
+              ? vehiculos.find((v) => v.id === gpsParaEliminar.vehiculoId)
+              : null;
+
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2 text-destructive">
+                    <Trash2 className="h-5 w-5" />
+                    <span>Eliminar Dispositivo GPS</span>
+                  </DialogTitle>
+                  <DialogDescription className="text-left pt-2 space-y-3">
+                    <span className="block text-sm text-foreground">
+                      ¿Estás seguro de que deseas eliminar el GPS{" "}
+                      <span className="font-semibold text-foreground">{gpsParaEliminar.marcaModelo}</span> con IMEI{" "}
+                      <span className="font-mono font-semibold text-foreground">{gpsParaEliminar.imei}</span>?
+                    </span>
+
+                    {estaInstalado ? (
+                      <span className="block rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs space-y-1.5 text-amber-900 dark:text-amber-200">
+                        <span className="flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-400">
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                          <span>No es posible eliminar: Dispositivo actualmente instalado</span>
+                        </span>
+                        <span className="block text-muted-foreground">
+                          Asignado al vehículo con placas:{" "}
+                          <span className="font-mono font-medium text-foreground">
+                            {vehiculoAsociado?.placas ?? gpsParaEliminar.vehiculoId}
+                          </span>
+                        </span>
+                        <span className="block text-[11px] text-muted-foreground">
+                          Para eliminar este rastreador, primero debes desmontarlo o desvincularlo del vehículo.
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="block rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-xs text-muted-foreground">
+                        Esta acción eliminará de forma definitiva el registro de este GPS del inventario. Esta acción no se puede deshacer.
+                      </span>
+                    )}
+                  </DialogDescription>
+                </DialogHeader>
+
+                <DialogFooter className="gap-2 sm:gap-0 pt-2">
+                  <Button variant="outline" onClick={() => setGpsParaEliminar(null)} disabled={eliminando}>
+                    {estaInstalado ? "Entendido" : "Cancelar"}
+                  </Button>
+                  {!estaInstalado && (
+                    <Button
+                      variant="destructive"
+                      onClick={handleConfirmarEliminar}
+                      disabled={eliminando}
+                      className="gap-1.5"
+                    >
+                      {eliminando ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-4 w-4" />
+                      )}
+                      <span>Eliminar definitivamente</span>
+                    </Button>
+                  )}
+                </DialogFooter>
+              </>
+            );
+          })()}
         </DialogContent>
       </Dialog>
     </PageContainer>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Car,
   FilterX,
   FolderOpen,
@@ -9,6 +10,7 @@ import {
   Plus,
   Radio,
   Search,
+  Trash2,
   UserRound,
   Wrench,
   X,
@@ -19,6 +21,14 @@ import { PageContainer } from "@/components/layout/PageContainer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -28,7 +38,7 @@ import { VehicleDetailDialog } from "@/modules/vehicles/VehicleDetailDialog";
 import { VehicleFormDialog } from "@/modules/vehicles/VehicleFormDialog";
 import { subscribeClientes } from "@/services/clienteService";
 import { subscribeDispositivosGps } from "@/services/gpsService";
-import { setEstatusVehiculo, subscribeVehiculos } from "@/services/vehiculoService";
+import { eliminarVehiculo, setEstatusVehiculo, subscribeVehiculos } from "@/services/vehiculoService";
 import { formatMoneda } from "@/utils/format";
 import type { Cliente, DispositivoGps, EstatusVehiculo, TipoVehiculo, Vehiculo } from "@/types";
 
@@ -61,6 +71,8 @@ export default function VehiclesPage() {
   const [clienteViendoDetalle, setClienteViendoDetalle] = useState<Cliente | null>(null);
   const [gpsDialogAbierto, setGpsDialogAbierto] = useState(false);
   const [vehiculoParaGps, setVehiculoParaGps] = useState<Vehiculo | null>(null);
+  const [vehiculoParaEliminar, setVehiculoParaEliminar] = useState<Vehiculo | null>(null);
+  const [eliminando, setEliminando] = useState(false);
 
   useEffect(() => {
     const unsubVehiculos = subscribeVehiculos(
@@ -171,6 +183,21 @@ export default function VehiclesPage() {
     } catch (error) {
       console.error(error);
       toast.error("No se pudo actualizar el estatus del vehículo.");
+    }
+  }
+
+  async function handleConfirmarEliminar() {
+    if (!vehiculoParaEliminar) return;
+    setEliminando(true);
+    try {
+      await eliminarVehiculo(vehiculoParaEliminar);
+      toast.success(`Vehículo con placas ${vehiculoParaEliminar.placas} eliminado.`);
+      setVehiculoParaEliminar(null);
+    } catch (error) {
+      console.error("Error al eliminar vehículo:", error);
+      toast.error("No se pudo eliminar el vehículo.");
+    } finally {
+      setEliminando(false);
     }
   }
 
@@ -574,6 +601,16 @@ export default function VehiclesPage() {
                               <Pencil className="h-4 w-4" />
                               <span className="sr-only">Editar</span>
                             </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setVehiculoParaEliminar(vehiculo)}
+                              title="Eliminar vehículo"
+                              className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                              <span className="sr-only">Eliminar</span>
+                            </Button>
                           </div>
                         </TableCell>
                       </TableRow>
@@ -614,6 +651,10 @@ export default function VehiclesPage() {
           setVehiculoViendoDetalle(null);
           setClienteViendoDetalle(c);
         }}
+        onEliminar={(v) => {
+          setVehiculoViendoDetalle(null);
+          setVehiculoParaEliminar(v);
+        }}
       />
 
       <ClientDetailDialog
@@ -631,6 +672,73 @@ export default function VehiclesPage() {
         vehiculo={vehiculoParaGps}
         gpsInstalado={vehiculoParaGps?.gpsId ? (dispositivosPorId.get(vehiculoParaGps.gpsId) ?? null) : null}
       />
+
+      {/* Diálogo de confirmación para eliminar vehículo */}
+      <Dialog
+        open={!!vehiculoParaEliminar}
+        onOpenChange={(open) => {
+          if (!open && !eliminando) setVehiculoParaEliminar(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          {vehiculoParaEliminar && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2 text-destructive">
+                  <Trash2 className="h-5 w-5" />
+                  <span>Eliminar Vehículo</span>
+                </DialogTitle>
+                <DialogDescription className="text-left pt-2 space-y-3">
+                  <span className="block text-sm text-foreground">
+                    ¿Estás seguro de que deseas eliminar el vehículo con placas{" "}
+                    <span className="font-semibold font-mono text-foreground">{vehiculoParaEliminar.placas}</span>{" "}
+                    ({vehiculoParaEliminar.marca} {vehiculoParaEliminar.modelo} {vehiculoParaEliminar.anio})?
+                  </span>
+
+                  {vehiculoParaEliminar.gpsId ? (
+                    <span className="block rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs space-y-1 text-amber-900 dark:text-amber-200">
+                      <span className="flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-400">
+                        <AlertTriangle className="h-4 w-4 shrink-0" />
+                        <span>Rastreador GPS instalado detectado</span>
+                      </span>
+                      <span className="block text-muted-foreground">
+                        Al eliminar el vehículo, el rastreador GPS se desvinculará de forma segura y volverá a estar disponible en el inventario (<span className="font-semibold">EN_STOCK</span>).
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="block rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-xs text-muted-foreground">
+                      Esta acción eliminará de forma irreversible este vehículo y su historial de la plataforma.
+                    </span>
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+
+              <DialogFooter className="gap-2 sm:gap-0 pt-2">
+                <Button
+                  variant="outline"
+                  onClick={() => setVehiculoParaEliminar(null)}
+                  disabled={eliminando}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={handleConfirmarEliminar}
+                  disabled={eliminando}
+                  className="gap-1.5"
+                >
+                  {eliminando ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-4 w-4" />
+                  )}
+                  <span>Eliminar definitivamente</span>
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </PageContainer>
   );
 }

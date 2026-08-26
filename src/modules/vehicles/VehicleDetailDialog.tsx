@@ -14,6 +14,7 @@ import {
   Pencil,
   Radio,
   Satellite,
+  Trash2,
   UserRound,
   Wallet,
   Wrench,
@@ -55,6 +56,7 @@ interface VehicleDetailDialogProps {
   onEditar: (vehiculo: Vehiculo) => void;
   onAsignarGps: (vehiculo: Vehiculo) => void;
   onVerCliente?: (cliente: Cliente) => void;
+  onEliminar?: (vehiculo: Vehiculo) => void;
 }
 
 export function VehicleDetailDialog({
@@ -66,6 +68,7 @@ export function VehicleDetailDialog({
   onEditar,
   onAsignarGps,
   onVerCliente,
+  onEliminar,
 }: VehicleDetailDialogProps) {
   const navigate = useNavigate();
   const [copiadoCampo, setCopiadoCampo] = useState<string | null>(null);
@@ -599,10 +602,24 @@ export function VehicleDetailDialog({
             Cerrar Expediente
           </Button>
 
-          <Button type="button" size="sm" onClick={() => onEditar(vehiculo)} className="gap-1.5">
-            <Pencil className="h-4 w-4" />
-            <span>Editar vehículo</span>
-          </Button>
+          <div className="flex items-center gap-2">
+            {onEliminar && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => onEliminar(vehiculo)}
+                className="gap-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>Eliminar</span>
+              </Button>
+            )}
+            <Button type="button" size="sm" onClick={() => onEditar(vehiculo)} className="gap-1.5">
+              <Pencil className="h-4 w-4" />
+              <span>Editar vehículo</span>
+            </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>

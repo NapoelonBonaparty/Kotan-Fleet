@@ -1,6 +1,7 @@
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   onSnapshot,
   orderBy,
@@ -77,4 +78,9 @@ export async function actualizarMantenimiento(id: string, data: MantenimientoFor
     gpsNuevoId: data.gpsNuevoId ?? null,
     ...(marcandoCompletado ? { fechaRealizada: serverTimestamp() } : {}),
   });
+}
+
+/** Elimina un registro de mantenimiento. */
+export async function eliminarMantenimiento(id: string): Promise<void> {
+  await deleteDoc(doc(db, COLLECTIONS.MANTENIMIENTOS, id));
 }

@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
-import { History, Loader2, Pencil, Plus, Search, Wrench } from "lucide-react";
+import { History, Loader2, Pencil, Plus, Search, Trash2, Wrench } from "lucide-react";
 import { toast } from "sonner";
 
 import { PageContainer } from "@/components/layout/PageContainer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -13,7 +21,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { MaintenanceFormDialog } from "@/modules/maintenance/MaintenanceFormDialog";
 import { subscribeDispositivosGps } from "@/services/gpsService";
 import { subscribeHistorialTraspasos } from "@/services/historialGpsService";
-import { subscribeMantenimientos } from "@/services/mantenimientoService";
+import { eliminarMantenimiento, subscribeMantenimientos } from "@/services/mantenimientoService";
 import { listarStaffActivo } from "@/services/usuarioService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
 import {
@@ -49,6 +57,8 @@ export default function MaintenancePage() {
 
   const [dialogAbierto, setDialogAbierto] = useState(false);
   const [mantenimientoEditando, setMantenimientoEditando] = useState<Mantenimiento | null>(null);
+  const [mantenimientoParaEliminar, setMantenimientoParaEliminar] = useState<Mantenimiento | null>(null);
+  const [eliminando, setEliminando] = useState(false);
 
   useEffect(() => {
     const unsubMant = subscribeMantenimientos(
@@ -104,6 +114,21 @@ export default function MaintenancePage() {
   function abrirEditar(mantenimiento: Mantenimiento) {
     setMantenimientoEditando(mantenimiento);
     setDialogAbierto(true);
+  }
+
+  async function handleConfirmarEliminar() {
+    if (!mantenimientoParaEliminar) return;
+    setEliminando(true);
+    try {
+      await eliminarMantenimiento(mantenimientoParaEliminar.id);
+      toast.success("Mantenimiento eliminado de la programación.");
+      setMantenimientoParaEliminar(null);
+    } catch (error) {
+      console.error("Error al eliminar mantenimiento:", error);
+      toast.error("No se pudo eliminar el mantenimiento.");
+    } finally {
+      setEliminando(false);
+    }
   }
 
   return (
@@ -203,10 +228,22 @@ export default function MaintenancePage() {
                               <Badge variant={ESTATUS_BADGE[m.estatus]}>{ESTATUS_MANTENIMIENTO_LABELS[m.estatus]}</Badge>
                             </TableCell>
                             <TableCell className="text-right">
-                              <Button variant="ghost" size="icon" onClick={() => abrirEditar(m)}>
-                                <Pencil className="h-4 w-4" />
-                                <span className="sr-only">Editar</span>
-                              </Button>
+                              <div className="flex items-center justify-end gap-1">
+                                <Button variant="ghost" size="icon" onClick={() => abrirEditar(m)} title="Editar mantenimiento" className="h-8 w-8">
+                                  <Pencil className="h-4 w-4" />
+                                  <span className="sr-only">Editar</span>
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => setMantenimientoParaEliminar(m)}
+                                  title="Eliminar mantenimiento"
+                                  className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                  <span className="sr-only">Eliminar</span>
+                                </Button>
+                              </div>
                             </TableCell>
                           </TableRow>
                         );
@@ -276,6 +313,68 @@ export default function MaintenancePage() {
         vehiculos={vehiculosDisponibles}
         dispositivosGps={dispositivos}
       />
+
+      {/* Diálogo de confirmación para eliminar mantenimiento */}
+      <Dialog
+        open={!!mantenimientoParaEliminar}
+        onOpenChange={(open) => {
+          if (!open && !eliminando) setMantenimientoParaEliminar(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          {mantenimientoParaEliminar && (() => {
+            const vehiculo = vehiculosPorId.get(mantenimientoParaEliminar.vehiculoId);
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2 text-destructive">
+                    <Trash2 className="h-5 w-5" />
+                    <span>Eliminar Registro de Mantenimiento</span>
+                  </DialogTitle>
+                  <DialogDescription className="text-left pt-2 space-y-3">
+                    <span className="block text-sm text-foreground">
+                      ¿Estás seguro de que deseas eliminar este servicio de{" "}
+                      <span className="font-semibold text-foreground">
+                        {TIPO_SERVICIO_MANTENIMIENTO_LABELS[mantenimientoParaEliminar.tipoServicio]}
+                      </span>{" "}
+                      para el vehículo{" "}
+                      <span className="font-mono font-semibold text-foreground">
+                        {vehiculo?.placas ?? "—"}
+                      </span>?
+                    </span>
+                    <span className="block rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-xs text-muted-foreground">
+                      Esta acción eliminará permanentemente la orden de servicio de la programación.
+                    </span>
+                  </DialogDescription>
+                </DialogHeader>
+
+                <DialogFooter className="gap-2 sm:gap-0 pt-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => setMantenimientoParaEliminar(null)}
+                    disabled={eliminando}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    onClick={handleConfirmarEliminar}
+                    disabled={eliminando}
+                    className="gap-1.5"
+                  >
+                    {eliminando ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-4 w-4" />
+                    )}
+                    <span>Eliminar orden</span>
+                  </Button>
+                </DialogFooter>
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
     </PageContainer>
   );
 }

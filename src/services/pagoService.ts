@@ -1,4 +1,4 @@
-import { addDoc, collection, doc, onSnapshot, orderBy, query, serverTimestamp, Timestamp, updateDoc, type Unsubscribe } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, Timestamp, updateDoc, type Unsubscribe } from "firebase/firestore";
 
 import { db } from "@/lib/firebase";
 import { COLLECTIONS } from "@/lib/collections";
@@ -60,4 +60,9 @@ export async function actualizarPago(id: string, data: PagoFormData): Promise<vo
     referencia: data.referencia?.trim() || undefined,
     notas: data.notas?.trim() || undefined,
   });
+}
+
+/** Elimina un pago registrado. */
+export async function eliminarPago(id: string): Promise<void> {
+  await deleteDoc(doc(db, COLLECTIONS.PAGOS, id));
 }
