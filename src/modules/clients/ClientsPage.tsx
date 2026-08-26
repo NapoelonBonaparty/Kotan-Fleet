@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Car,
   FilterX,
   FolderOpen,
@@ -11,6 +12,7 @@ import {
   Plus,
   Radio,
   Search,
+  Trash2,
   UserCheck,
   UserRound,
   Users,
@@ -23,12 +25,20 @@ import { PageContainer } from "@/components/layout/PageContainer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ClientDetailDialog } from "@/modules/clients/ClientDetailDialog";
 import { ClientFormDialog } from "@/modules/clients/ClientFormDialog";
-import { setEstatusCliente, subscribeClientes } from "@/services/clienteService";
+import { eliminarCliente, setEstatusCliente, subscribeClientes } from "@/services/clienteService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
 import type { Cliente, EstatusCliente, TipoCliente, Vehiculo } from "@/types";
 
@@ -56,6 +66,8 @@ export default function ClientsPage() {
   const [dialogAbierto, setDialogAbierto] = useState(false);
   const [clienteEditando, setClienteEditando] = useState<Cliente | null>(null);
   const [clienteViendoDetalle, setClienteViendoDetalle] = useState<Cliente | null>(null);
+  const [clienteParaEliminar, setClienteParaEliminar] = useState<Cliente | null>(null);
+  const [eliminando, setEliminando] = useState(false);
 
   useEffect(() => {
     const unsubClientes = subscribeClientes(
@@ -173,6 +185,27 @@ export default function ClientsPage() {
     } catch (error) {
       console.error(error);
       toast.error("No se pudo actualizar el estatus del cliente.");
+    }
+  }
+
+  async function handleConfirmarEliminar() {
+    if (!clienteParaEliminar) return;
+    const autos = vehiculosPorCliente.get(clienteParaEliminar.id) ?? [];
+    if (autos.length > 0) {
+      toast.error("No se puede eliminar un cliente con vehículos asociados.");
+      return;
+    }
+
+    setEliminando(true);
+    try {
+      await eliminarCliente(clienteParaEliminar.id);
+      toast.success(`Cliente "${clienteParaEliminar.nombreCompleto}" eliminado del sistema.`);
+      setClienteParaEliminar(null);
+    } catch (error) {
+      console.error("Error al eliminar cliente:", error);
+      toast.error("No se pudo eliminar el cliente.");
+    } finally {
+      setEliminando(false);
     }
   }
 
@@ -596,6 +629,16 @@ export default function ClientsPage() {
                               <Pencil className="h-4 w-4" />
                               <span className="sr-only">Editar</span>
                             </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setClienteParaEliminar(cliente)}
+                              title="Eliminar cliente"
+                              className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                              <span className="sr-only">Eliminar</span>
+                            </Button>
                           </div>
                         </TableCell>
                       </TableRow>
@@ -616,7 +659,91 @@ export default function ClientsPage() {
           setClienteViendoDetalle(null);
           abrirEditar(cliente);
         }}
+        onEliminar={(cliente) => {
+          setClienteViendoDetalle(null);
+          setClienteParaEliminar(cliente);
+        }}
       />
+
+      {/* Diálogo de confirmación para eliminar cliente */}
+      <Dialog
+        open={!!clienteParaEliminar}
+        onOpenChange={(open) => {
+          if (!open && !eliminando) setClienteParaEliminar(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          {clienteParaEliminar && (() => {
+            const autos = vehiculosPorCliente.get(clienteParaEliminar.id) ?? [];
+            const tieneAutos = autos.length > 0;
+
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2 text-destructive">
+                    <Trash2 className="h-5 w-5" />
+                    <span>Eliminar Cliente</span>
+                  </DialogTitle>
+                  <DialogDescription className="text-left pt-2 space-y-3">
+                    <span className="block text-sm text-foreground">
+                      ¿Estás seguro de que deseas eliminar permanentemente a{" "}
+                      <span className="font-semibold text-foreground">{clienteParaEliminar.nombreCompleto}</span>?
+                    </span>
+
+                    {tieneAutos ? (
+                      <span className="block rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs space-y-1.5 text-amber-900 dark:text-amber-200">
+                        <span className="flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-400">
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                          <span>No es posible eliminar: Tiene {autos.length} vehículo(s) asignado(s)</span>
+                        </span>
+                        <span className="block text-muted-foreground">
+                          Placas:{" "}
+                          <span className="font-mono font-medium text-foreground">
+                            {autos.map((a) => a.placas).join(", ")}
+                          </span>
+                        </span>
+                        <span className="block text-[11px] text-muted-foreground">
+                          Para eliminar este cliente, primero debes desvincular o eliminar sus vehículos desde el módulo de Vehículos.
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="block rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-xs text-muted-foreground">
+                        Esta acción eliminará de forma definitiva al cliente de la base de datos de KOTAN. Esta acción no se puede deshacer.
+                      </span>
+                    )}
+                  </DialogDescription>
+                </DialogHeader>
+
+                <DialogFooter className="gap-2 sm:gap-0 pt-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => setClienteParaEliminar(null)}
+                    disabled={eliminando}
+                  >
+                    {tieneAutos ? "Entendido" : "Cancelar"}
+                  </Button>
+
+                  {!tieneAutos && (
+                    <Button
+                      variant="destructive"
+                      onClick={handleConfirmarEliminar}
+                      disabled={eliminando}
+                      className="gap-1.5"
+                    >
+                      {eliminando ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-4 w-4" />
+                      )}
+                      <span>Eliminar definitivamente</span>
+                    </Button>
+                  )}
+                </DialogFooter>
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
     </PageContainer>
   );
 }

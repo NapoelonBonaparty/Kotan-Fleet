@@ -15,6 +15,7 @@ import {
   Pencil,
   Phone,
   Radio,
+  Trash2,
   UserRound,
   Wallet,
 } from "lucide-react";
@@ -51,6 +52,7 @@ interface ClientDetailDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onEditar: (cliente: Cliente) => void;
+  onEliminar?: (cliente: Cliente) => void;
 }
 
 function calcularEdad(fechaNacimiento?: { toDate?: () => Date } | null): string | null {
@@ -74,7 +76,7 @@ function formatearTelefono(tel?: string): string {
   return tel;
 }
 
-export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar }: ClientDetailDialogProps) {
+export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEliminar }: ClientDetailDialogProps) {
   const navigate = useNavigate();
   const [copiadoCampo, setCopiadoCampo] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>("vehiculos");
@@ -646,10 +648,24 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar }: Cl
             Cerrar Expediente
           </Button>
 
-          <Button type="button" size="sm" onClick={() => onEditar(cliente)} className="gap-1.5">
-            <Pencil className="h-4 w-4" />
-            <span>Editar cliente</span>
-          </Button>
+          <div className="flex items-center gap-2">
+            {onEliminar && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => onEliminar(cliente)}
+                className="gap-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>Eliminar</span>
+              </Button>
+            )}
+            <Button type="button" size="sm" onClick={() => onEditar(cliente)} className="gap-1.5">
+              <Pencil className="h-4 w-4" />
+              <span>Editar cliente</span>
+            </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>
