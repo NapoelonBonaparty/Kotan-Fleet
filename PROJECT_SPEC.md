@@ -196,6 +196,7 @@ src/
 | 9 | Módulo de Finanzas completo: registro de pagos ligados a cliente/vehículo, atrasos y estado de cuenta | ✅ Hecho — ver sección 9.8 |
 | 10 | Corrección de bug de guardado (Firestore + campos vacíos) y escaneo de INE con autocompletado en Clientes | ✅ Hecho — ver sección 9.9 |
 | 11 | Expediente del cliente (vista de detalle de solo lectura) + lightbox para ampliar evidencias (incluida la foto completa de la INE) | ✅ Hecho — ver sección 9.10 |
+| 12 | Auditoría UX del módulo de Clientes, estilo Apple: alta de cliente (formulario) y expediente (vista de detalle) | ✅ Hecho — ver sección 9.11. **Nota:** entre el paso 11 y este paso, otra herramienta hizo desarrollo en paralelo sobre este mismo repo (ver 9.11) — las secciones 9.1 a 9.10 describen el código como estaba *antes* de eso, así que algunos archivos que mencionan (sobre todo `ClientDetailDialog.tsx`) ya no coinciden al pie de la letra con lo que hay hoy. |
 
 ### 9.1 Mapa de flota: solo direcciones, no rastreo en tiempo real
 
@@ -665,6 +666,160 @@ patrón de interacción: ícono → click → expediente con la info ya capturad
 - No se agregó botón para descargar/imprimir el expediente — si KOTAN lo necesita más adelante
   (para compartir un expediente con otra persona, por ejemplo), se puede agregar exportando a PDF
   con `jspdf`, que ya está instalado y en uso en el módulo de Reportes.
+
+### 9.11 Auditoría UX del módulo de Clientes — estilo Apple (Paso 12)
+
+**Aviso importante para quien retome esto después:** entre el Paso 11 (sección 9.10) y este paso,
+el usuario usó **otra herramienta de IA** para seguir desarrollando este mismo repositorio en
+paralelo — con su propio historial de `git` (remoto en GitHub, `NapoelonBonaparty/Kotan-Fleet`).
+Esa herramienta agregó, entre otras cosas: un layout nuevo con sidebar categorizada y reloj en
+tiempo real (`src/components/layout/`). También cambió la identidad visual: `src/index.css` ahora
+usa el verde oficial de KOTAN (`#00C04B`) en `--border`, `--ring`, `--accent` y `--success`, con una
+sombra sutil verde aplicada globalmente a cualquier elemento `rounded-* border` o `.card`.
+
+**Importante — verificado archivo por archivo (`diff`) antes de escribir esto, no asumido por los
+mensajes de commit**, para que la siguiente sesión sepa exactamente en qué puede confiar de las
+secciones 9.1–9.10 y en qué no:
+
+- **Reconstruidos casi por completo** (la lógica/estructura interna cambió mucho, no solo estilo):
+  `ClientsPage.tsx` (~220 → ~750 líneas: tarjetas KPI, filtro de documentación/geolocalización,
+  columna de flota asignada), `ClientDetailDialog.tsx` (~120 → ~670 líneas: pasó de un diálogo de
+  solo lectura simple a un "expediente" de 2 columnas con pestañas de Vehículos/Evidencias/Pagos),
+  `VehiclesPage.tsx` (~220 → ~740 líneas) y `Sidebar.tsx` (~85 → ~200 líneas: categorías, reloj).
+- **Extendidos de forma moderada** (crecieron pero siguen siendo la base que ya existía):
+  `FinancePage.tsx`, `MaintenancePage.tsx`, `Navbar.tsx`, `Login.tsx`, `AppLayout.tsx`.
+- **Archivos nuevos que no existían antes:** `components/layout/LiveClock.tsx` y
+  `MobileBottomNav.tsx`, `modules/inventory/{BatchRowEditDialog,GpsFormDialog,GpsHistoryDialog,
+  GpsStatusDialog}.tsx`, `modules/vehicles/VehicleDetailDialog.tsx`, `assets/logo.svg`. Más ajustes
+  puntuales: `App.tsx` (agregó `basename` al router para GitHub Pages), `validators.ts` (validadores
+  de IMEI/GPS nuevos), `ineOcrService.ts` (un fallback de API key hardcodeado).
+- **Sin tocar en absoluto (idénticos byte a byte a como quedaron en la sección 9.x correspondiente):**
+  `ClientFormDialog.tsx`, `EvidenciasSection.tsx`, `IneScanButton.tsx`, `PaymentFormDialog.tsx`,
+  `MaintenanceFormDialog.tsx`, `VehicleFormDialog.tsx`, `GpsAssignDialog.tsx`,
+  `UsersAdminPage.tsx`/`UserFormDialog.tsx`, `Dashboard.tsx`, y — importante — **el módulo de Mapa
+  (`FleetMapPage.tsx`) y el de Reportes (`ReportsPage.tsx`/`ReportTable.tsx`/`ReportTabs.tsx`)
+  completos.** Es decir: los gaps que ya estaban documentados para Mapa y Reportes (secciones 9.1 y
+  9.6) siguen aplicando tal cual, sin cambios.
+
+En resumen: para Mapa, Reportes, Dashboard, Usuarios, Mantenimientos (formulario), Finanzas
+(formulario) y todo lo de Clientes salvo los dos archivos de esta sección 9.11, las secciones 9.1 a
+9.10 siguen siendo una descripción confiable del código actual. Donde SÍ hay que dudar y confirmar
+con `git log` + lectura directa del archivo antes de apoyarte en una sección vieja es en
+`ClientsPage.tsx`, `ClientDetailDialog.tsx`, `VehiclesPage.tsx`, `Sidebar.tsx`, y en menor medida
+`FinancePage.tsx`/`MaintenancePage.tsx`/`Navbar.tsx`/`Login.tsx`. Esta sección (9.11) sí describe el
+estado actual de los dos archivos que toca.
+
+**Pedido del usuario:** auditar el módulo de Clientes para que dar de alta un cliente nuevo se
+sienta cómodo, fácil e intuitivo, y después mejorar también el expediente (la vista de detalle con
+pestañas). Estilo "Apple": animaciones, minimalismo, sin perder nada de la funcionalidad que ya
+existía. Alcance explícito: **solo el módulo de Clientes**, ningún otro módulo.
+
+- **Fase 1 — `src/modules/clients/ClientFormDialog.tsx` (alta/edición de cliente).** Este archivo
+  se había rediseñado en la sesión *antes* de descubrir el desarrollo en paralelo — al comparar
+  contra el archivo real del usuario resultó que esta herramienta nunca lo tocó, así que el
+  rediseño se sincronizó tal cual, sin ningún ajuste. Cambios: layout por secciones con "kicker"
+  en mayúsculas en vez de tarjetas con borde (menos cajas, más aire); tarjeta destacada de
+  avatar + "Escanear INE" como primer paso visual; errores de validación por campo que aparecen
+  junto al input (antes era un solo `toast` genérico) y se quitan solos en cuanto se corrige el
+  campo; aviso breve cuando la INE autocompletó datos; animaciones de entrada escalonadas por
+  sección (`animate-in fade-in slide-in-from-bottom-1`, con `delay-75/100/150/200` — ya estaban
+  disponibles vía `tailwindcss-animate`, que ya estaba instalado y en uso en el resto de la app, así
+  que no se agregó ninguna dependencia nueva) y retroalimentación táctil (`active:scale-[0.98]`) en
+  los botones. Cero cambios en validaciones, llamadas a `clienteService`/`evidenciaService`, ni en
+  el estado/props del componente — todo lo agregado son clases de Tailwind y dos componentes locales
+  de puro layout (`Section`, `Field`), sin tocar `src/components/ui/*`.
+- **Fase 2 — `src/modules/clients/ClientDetailDialog.tsx` (expediente del cliente).** A diferencia
+  de Fase 1, este archivo sí es enteramente el de la otra herramienta (2 columnas, tarjeta de
+  avatar, tres indicadores de relación — vehículos/facturación/ficha territorial —, tarjeta de
+  datos del padrón y pestañas de Vehículos/Evidencias/Pagos con datos en vivo). El rediseño fue
+  puramente visual sobre esa base: las tres tarjetas apiladas de indicadores (vehículos, facturación,
+  ficha territorial) se agruparon en **una sola tarjeta con divisores** (`divide-y divide-border`)
+  en vez de tres cajas independientes, para que la columna izquierda se sienta como un panel único
+  en vez de una pila de tarjetas repetidas — mismo criterio "lista agrupada" que usa Ajustes en
+  iOS/macOS. Se agregaron animaciones de entrada escalonadas en ambas columnas y en el bloque de
+  pestañas, más un fade-in en el contenido de cada pestaña al cambiar (Radix desmonta y vuelve a
+  montar `TabsContent` igual que hace `DialogContent`, así que las clases estáticas de animación se
+  repiten solas en cada cambio de pestaña, sin necesitar estado ni JS extra) y retroalimentación
+  táctil en los botones de acción. Ningún campo, suscripción a Firestore (vehículos/pagos/GPS),
+  cálculo (edad, cuota mensual acumulada) ni botón se quitó — los dos botones "Editar" (barra
+  superior y pie) y el botón "Eliminar" (condicionado a `onEliminar`) se dejaron ambos tal cual
+  estaban, solo con la animación de presión agregada.
+- **Verificación.** Antes de tocar nada se trajo el árbol de archivos real del usuario (`git log`
+  mostraba commits de la otra herramienta que este entorno no pudo clonar directo de GitHub por
+  falta de credenciales, así que se usó el puente al equipo del usuario para copiar el proyecto tal
+  cual está en disco). `package.json` no tiene ninguna dependencia nueva de por medio. Ambos
+  archivos se probaron con `tsc -b && vite build` y `oxlint` contra el árbol real completo (no
+  contra una copia vieja) — build limpio, sin advertencias nuevas de lint más allá del mismo patrón
+  `set-state-in-effect` que ya usan todos los demás formularios de la app (es el patrón establecido
+  para resetear el formulario al abrir un diálogo, no algo que este paso haya introducido).
+
+**Pendiente, fuera de alcance de este paso:**
+- Ningún otro módulo (Finanzas, Mantenimiento, Mapa, Reportes, Vehículos, layout/sidebar) se tocó
+  ni se revisó a fondo — quedan fuera del alcance que pidió el usuario para este paso.
+- El expediente (`ClientDetailDialog.tsx`) tiene dos botones "Editar cliente" visibles al mismo
+  tiempo (uno en la barra de acciones de arriba, otro en el pie) — se dejaron ambos por ahora para
+  no quitar una función existente sin que el usuario lo pida explícitamente, pero es una redundancia
+  visual que se podría simplificar a uno solo en una futura pasada si el usuario está de acuerdo.
+
+**Continuación — ajustes pedidos por el usuario ya viendo la app corriendo:**
+
+- **Tarjetas KPI de `ClientsPage.tsx` con toggle.** Antes, dar click en una tarjeta ya activa
+  (ej. "Activos") no hacía nada — el filtro se quedaba fijo. Los 5 `onClick` (Activos, Particulares,
+  Flotillas/Emp., Con Autos, Inactivos) ahora usan la forma funcional de `setState` para alternar:
+  `setFiltroEstatus((prev) => (prev === "Activo" ? "Todos" : "Activo"))`, y así con cada uno. La
+  tarjeta "Total" no necesitó cambio — ya limpiaba los 3 filtros a la vez, que es justo el estado
+  "todo desactivado". El estilo activo/inactivo de cada tarjeta no cambió, sigue derivándose del
+  mismo estado que ahora alterna solo.
+- **Foto de perfil sin depender de la INE (`ClientFormDialog.tsx` + `IneScanButton.tsx`).** El
+  usuario pidió una forma aparte de poner foto para cuando no se pueda leer la INE. Se agregó un
+  botón secundario "O sube una foto" (ghost, bajo "Escanear INE") que abre el selector de archivos
+  nativo del navegador y recorta la imagen elegida al cuadrado central, comprimiéndola con
+  `<canvas>` al mismo tamaño de salida que ya usa el recorte de rostro de la INE (320×320, JPEG
+  0.85 — ver `recortarRostro` en `ineOcrService.ts`) para que se vea igual de nítida/ligera sin
+  necesitar detección de rostro (sería una llamada a Cloud Vision innecesaria). Mismo mecanismo de
+  guardado que ya usaba la INE: inmediato vía `setFotoPerfilCliente` si el cliente ya tiene id,
+  diferido a después de `crearCliente` si es alta nueva (nuevo estado
+  `fotoManualParaGuardarAlCrear`, mismo patrón que `ineParaGuardarAlCrear` pero solo para el avatar
+  — aquí no hay "foto completa" que guardar como evidencia). Escanear INE y subir a mano se pisan
+  entre sí (lo último que se use gana) para que nunca queden dos fotos "pendientes de guardar" a la
+  vez. `IneScanButton.tsx` solo cambió su clase de texto (`whitespace-normal` en vez del `nowrap`
+  por default de `Button`) para que su etiqueta larga pueda partirse en dos líneas en la columna
+  angosta — su lógica interna no se tocó.
+- **Diálogo en 2 columnas para no tener que escrolear.** El bloque de avatar+INE+subir-foto se sacó
+  del apilado vertical y pasó a ser una columna izquierda angosta (`grid sm:grid-cols-[200px_1fr]`,
+  mismo patrón que ya usa `ClientDetailDialog.tsx`), dejando la columna derecha solo para los 4
+  `Section` de campos. El diálogo se ensanchó de `sm:max-w-2xl` a `sm:max-w-3xl` para que la columna
+  derecha no quedara apretada. También se redujo el espaciado entre secciones de `space-y-7` a
+  `space-y-5`. Ningún campo, validación ni sección se quitó — es la misma información, solo
+  reacomodada para que la mayoría de los casos (sobre todo alta de un Particular, sin editar) quepa
+  sin scroll en una ventana de tamaño normal.
+- **Segunda pasada de reorganización — "que se pueda hacer cómodamente el registro".** Ya viendo la
+  columna de 200px funcionando en vivo, el usuario pidió acomodarla mejor y mandó de referencia una
+  captura de una app de "Expediente de Beneficiario" (censo político/social, tema morado). Igual que
+  con la referencia de `ClientDetailDialog.tsx` **no se copiaron** sus campos (Sección, Casilla,
+  Clave de Elector, Nivel de Simpatía no aplican a KOTAN), su morado ni su nombre "Expediente" — solo
+  el patrón de acomodo cómodo: una franja superior ancha para la identidad en vez de una columna
+  angosta, campos cortos agrupados en la misma fila, y una zona de subir foto bien visible y separada
+  en vez de un botón chico. Cambios concretos en `ClientFormDialog.tsx`:
+  - La columna de 200px (avatar + Escanear INE + "O sube una foto" apilados) se reemplazó por una
+    franja horizontal de ancho completo arriba del formulario: avatar + texto a la izquierda,
+    "Escanear INE (autocompletar)" a la derecha en un contenedor de `sm:w-72` — ya le cabe la
+    etiqueta en una sola línea, sin partirse en dos como en la columna angosta.
+  - "O sube una foto" dejó de ser un botón chico de texto: ahora es su propia zona con borde
+    punteado, ícono, botón "Elegir foto" y un texto de estado ("No se eligió ninguna foto" / "Ya se
+    guardó una foto de perfil"), ubicada aparte, debajo de todos los campos — más visible y más
+    "por aparte" (como pidió el usuario originalmente) que antes. Misma lógica de siempre
+    (`manejarFotoManual`, sin cambios) — solo se movió y se le dio más presencia visual.
+  - La sección "Identificación" (RFC, CURP, Fecha de nacimiento) pasó de 2 columnas con un `calc()`
+    para la fecha, a una fila pareja de 3 columnas (`Section` ahora acepta un prop opcional
+    `cols={3}`, sigue siendo 2 por default en las demás secciones). "Tipo de cliente" ocupa el ancho
+    completo cuando no hay "Estatus" a su lado (alta nueva), para no dejar una fila a la mitad vacía.
+  - El diálogo pasó de `space-y-5` a `space-y-6` entre bloques principales — un poco más de aire,
+    a tono con "cómodo".
+  - Cero cambios de datos, validaciones o lógica de guardado — es el mismo formulario, solo con la
+    identidad y la foto manual reacomodadas.
+- Verificado igual que el resto de esta sección: `tsc -b && vite build` + `oxlint` limpios contra
+  el árbol real, sin advertencias nuevas.
 
 Este documento se actualiza conforme avanza el proyecto — cuando termines un módulo, marca su
 estado aquí para que la siguiente sesión de trabajo (con Claude o con quien sea) sepa exactamente

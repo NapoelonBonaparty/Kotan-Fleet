@@ -245,7 +245,7 @@ export default function ClientsPage() {
 
         <button
           type="button"
-          onClick={() => setFiltroEstatus("Activo")}
+          onClick={() => setFiltroEstatus((prev) => (prev === "Activo" ? "Todos" : "Activo"))}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             filtroEstatus === "Activo"
               ? "bg-emerald-500/10 border-emerald-500 shadow-sm"
@@ -264,7 +264,7 @@ export default function ClientsPage() {
 
         <button
           type="button"
-          onClick={() => setFiltroTipo("Particular")}
+          onClick={() => setFiltroTipo((prev) => (prev === "Particular" ? "Todos" : "Particular"))}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             filtroTipo === "Particular"
               ? "bg-blue-500/10 border-blue-500 shadow-sm"
@@ -283,7 +283,7 @@ export default function ClientsPage() {
 
         <button
           type="button"
-          onClick={() => setFiltroTipo("Flotillero")}
+          onClick={() => setFiltroTipo((prev) => (prev === "Flotillero" ? "Todos" : "Flotillero"))}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             filtroTipo === "Flotillero"
               ? "bg-purple-500/10 border-purple-500 shadow-sm"
@@ -302,7 +302,7 @@ export default function ClientsPage() {
 
         <button
           type="button"
-          onClick={() => setFiltroDoc("ConVehiculos")}
+          onClick={() => setFiltroDoc((prev) => (prev === "ConVehiculos" ? "Todos" : "ConVehiculos"))}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             filtroDoc === "ConVehiculos"
               ? "bg-amber-500/10 border-amber-500 shadow-sm"
@@ -321,7 +321,7 @@ export default function ClientsPage() {
 
         <button
           type="button"
-          onClick={() => setFiltroEstatus("Inactivo")}
+          onClick={() => setFiltroEstatus((prev) => (prev === "Inactivo" ? "Todos" : "Inactivo"))}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             filtroEstatus === "Inactivo"
               ? "bg-rose-500/10 border-rose-500 shadow-sm"

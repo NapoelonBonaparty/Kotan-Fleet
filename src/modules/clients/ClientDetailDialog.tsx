@@ -159,7 +159,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
             {/* ======================================================== */}
             {/* COLUMNA IZQUIERDA: PERFIL Y ESTADO OPERATIVO */}
             {/* ======================================================== */}
-            <div className="space-y-4">
+            <div className="animate-in fade-in slide-in-from-bottom-1 duration-300 space-y-4">
               {/* Tarjeta de Avatar y Badges */}
               <Card className="border bg-card shadow-sm text-center p-5 space-y-3 relative overflow-hidden">
                 <div className="mx-auto h-28 w-28 rounded-full border-4 border-background shadow-md overflow-hidden bg-muted flex items-center justify-center">
@@ -198,7 +198,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                     <button
                       type="button"
                       onClick={() => copiarTexto(cliente.id, "ID de cliente")}
-                      className="text-muted-foreground hover:text-foreground p-0.5"
+                      className="text-muted-foreground transition-colors hover:text-foreground p-0.5"
                       title="Copiar ID"
                     >
                       {copiadoCampo === "ID de cliente" ? (
@@ -211,10 +211,12 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                 </div>
               </Card>
 
-              {/* Tarjetas de Relación Operativa */}
-              <div className="space-y-2.5">
+              {/* Relación operativa — una sola tarjeta agrupada (estilo "lista" de Ajustes) en vez de
+                  tres tarjetas apiladas, para que la columna se sienta como un solo panel y no como
+                  una pila de cajas repetidas. */}
+              <Card className="animate-in fade-in slide-in-from-bottom-1 duration-300 delay-75 divide-y divide-border overflow-hidden">
                 {/* 1. Parque Vehicular */}
-                <div className="rounded-xl border bg-card p-3.5 shadow-sm space-y-1.5">
+                <div className="space-y-1.5 p-3.5">
                   <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                     <span className="flex items-center gap-1.5">
                       <Car className="h-3.5 w-3.5 text-primary" />
@@ -241,7 +243,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                 </div>
 
                 {/* 2. Estado Financiero */}
-                <div className="rounded-xl border bg-card p-3.5 shadow-sm space-y-1.5">
+                <div className="space-y-1.5 p-3.5">
                   <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                     <span className="flex items-center gap-1.5">
                       <Wallet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -261,7 +263,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                 </div>
 
                 {/* 3. Geolocalización / Ficha Territorial */}
-                <div className="rounded-xl border bg-card p-3.5 shadow-sm space-y-2">
+                <div className="space-y-2 p-3.5">
                   <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                     <span className="flex items-center gap-1.5">
                       <MapPin className="h-3.5 w-3.5 text-primary" />
@@ -281,7 +283,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                   <Button
                     variant="outline"
                     size="sm"
-                    className="w-full text-xs h-8 gap-1.5 font-medium"
+                    className="w-full text-xs h-8 gap-1.5 font-medium transition-transform active:scale-[0.98]"
                     onClick={() => {
                       onOpenChange(false);
                       navigate("/mapa");
@@ -291,13 +293,13 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                     <span>Ver en mapa de flota</span>
                   </Button>
                 </div>
-              </div>
+              </Card>
             </div>
 
             {/* ======================================================== */}
             {/* COLUMNA DERECHA: DATOS DEL PADRÓN Y PESTAÑAS */}
             {/* ======================================================== */}
-            <div className="space-y-4">
+            <div className="animate-in fade-in slide-in-from-bottom-1 duration-300 delay-100 space-y-4">
               {/* Card Superior: Barra de Acciones y Datos del Padrón */}
               <Card className="border bg-card shadow-sm">
                 <div className="p-4 sm:p-5 border-b flex flex-wrap items-center justify-between gap-3 bg-muted/20">
@@ -312,7 +314,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                     <Button
                       variant="outline"
                       size="sm"
-                      className="h-8 text-xs gap-1.5 font-medium border-primary/30 hover:bg-primary/5"
+                      className="h-8 text-xs gap-1.5 font-medium border-primary/30 hover:bg-primary/5 transition-transform active:scale-[0.98]"
                       onClick={() => onEditar(cliente)}
                     >
                       <Pencil className="h-3.5 w-3.5 text-primary" />
@@ -357,7 +359,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                             href={`https://wa.me/52${cleanTel}`}
                             target="_blank"
                             rel="noreferrer"
-                            className="text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 p-0.5"
+                            className="text-emerald-600 transition-colors hover:text-emerald-700 dark:text-emerald-400 p-0.5"
                             title="Enviar WhatsApp"
                           >
                             <MessageCircle className="h-3.5 w-3.5" />
@@ -397,7 +399,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                           <button
                             type="button"
                             onClick={() => copiarTexto(cliente.rfc!, "RFC")}
-                            className="text-muted-foreground hover:text-foreground"
+                            className="text-muted-foreground transition-colors hover:text-foreground"
                           >
                             {copiadoCampo === "RFC" ? (
                               <Check className="h-3 w-3 text-emerald-600" />
@@ -423,7 +425,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                           <button
                             type="button"
                             onClick={() => copiarTexto(cliente.curp!, "CURP")}
-                            className="text-muted-foreground hover:text-foreground"
+                            className="text-muted-foreground transition-colors hover:text-foreground"
                           >
                             {copiadoCampo === "CURP" ? (
                               <Check className="h-3 w-3 text-emerald-600" />
@@ -483,7 +485,11 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
               </Card>
 
               {/* Pestañas Inferiores: Vehículos, Evidencias, Pagos */}
-              <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-3">
+              <Tabs
+                value={activeTab}
+                onValueChange={setActiveTab}
+                className="animate-in fade-in slide-in-from-bottom-1 duration-300 delay-150 space-y-3"
+              >
                 <TabsList className="grid grid-cols-3 w-full">
                   <TabsTrigger value="vehiculos" className="text-xs gap-1.5">
                     <Car className="h-3.5 w-3.5" />
@@ -500,7 +506,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                 </TabsList>
 
                 {/* TAB 1: VEHÍCULOS */}
-                <TabsContent value="vehiculos">
+                <TabsContent value="vehiculos" className="animate-in fade-in duration-200">
                   <Card className="border bg-card shadow-sm">
                     <div className="p-0 overflow-hidden">
                       <Table>
@@ -580,7 +586,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                 </TabsContent>
 
                 {/* TAB 2: EVIDENCIAS */}
-                <TabsContent value="evidencias">
+                <TabsContent value="evidencias" className="animate-in fade-in duration-200">
                   <EvidenciasSection
                     parentCollection={COLLECTIONS.CLIENTES}
                     parentId={cliente.id}
@@ -589,7 +595,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                 </TabsContent>
 
                 {/* TAB 3: PAGOS */}
-                <TabsContent value="pagos">
+                <TabsContent value="pagos" className="animate-in fade-in duration-200">
                   <Card className="border bg-card shadow-sm">
                     <div className="p-0 overflow-hidden">
                       <Table>
@@ -644,7 +650,13 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
 
         {/* Pie del Diálogo */}
         <div className="p-3 sm:p-4 border-t bg-card/80 backdrop-blur-md flex items-center justify-between">
-          <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onOpenChange(false)}
+            className="transition-transform active:scale-[0.98]"
+          >
             Cerrar Expediente
           </Button>
 
@@ -655,13 +667,18 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                 variant="ghost"
                 size="sm"
                 onClick={() => onEliminar(cliente)}
-                className="gap-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                className="gap-1.5 text-muted-foreground transition-transform hover:text-destructive hover:bg-destructive/10 active:scale-[0.98]"
               >
                 <Trash2 className="h-4 w-4" />
                 <span>Eliminar</span>
               </Button>
             )}
-            <Button type="button" size="sm" onClick={() => onEditar(cliente)} className="gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => onEditar(cliente)}
+              className="gap-1.5 transition-transform active:scale-[0.98]"
+            >
               <Pencil className="h-4 w-4" />
               <span>Editar cliente</span>
             </Button>
