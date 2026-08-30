@@ -197,6 +197,8 @@ src/
 | 10 | Corrección de bug de guardado (Firestore + campos vacíos) y escaneo de INE con autocompletado en Clientes | ✅ Hecho — ver sección 9.9 |
 | 11 | Expediente del cliente (vista de detalle de solo lectura) + lightbox para ampliar evidencias (incluida la foto completa de la INE) | ✅ Hecho — ver sección 9.10 |
 | 12 | Auditoría UX del módulo de Clientes, estilo Apple: alta de cliente (formulario) y expediente (vista de detalle) | ✅ Hecho — ver sección 9.11. **Nota:** entre el paso 11 y este paso, otra herramienta hizo desarrollo en paralelo sobre este mismo repo (ver 9.11) — las secciones 9.1 a 9.10 describen el código como estaba *antes* de eso, así que algunos archivos que mencionan (sobre todo `ClientDetailDialog.tsx`) ya no coinciden al pie de la letra con lo que hay hoy. |
+| 13 | Rediseño de `Login.tsx` inspirado en la marca real de KOTAN (GPS/seguridad vehicular) | ✅ Hecho — ver sección 9.12 |
+| 14 | Modo oscuro (modo noche) para toda la app, con toggle persistente | ✅ Hecho — ver sección 9.13 |
 
 ### 9.1 Mapa de flota: solo direcciones, no rastreo en tiempo real
 
@@ -821,6 +823,171 @@ existía. Alcance explícito: **solo el módulo de Clientes**, ningún otro mód
 - Verificado igual que el resto de esta sección: `tsc -b && vite build` + `oxlint` limpios contra
   el árbol real, sin advertencias nuevas.
 
-Este documento se actualiza conforme avanza el proyecto — cuando termines un módulo, marca su
-estado aquí para que la siguiente sesión de trabajo (con Claude o con quien sea) sepa exactamente
-dónde continuar.
+### 9.12 Rediseño del Login — inspirado en la marca real de KOTAN (Paso 13)
+
+**Pedido del usuario:** el login se veía "aburrido, sin gracia". Mandó de referencia el código de un
+bloque de login de otra librería (panel oscuro con íconos de stack de desarrollo — JS/TS/React/
+HTML5/CSS3/Tailwind/Next/Figma/Git — orbitando en círculo alrededor de un efecto "ripple", más un
+formulario a la derecha) y pidió apoyarse en la página oficial de KOTAN (kotan.mx) para inspirar el
+resultado, ya que la empresa es de GPS/seguridad vehicular.
+
+**Qué se tomó de la referencia y qué no:** igual que con la referencia de "Expediente de
+Beneficiario" (secciones 9.10/9.11) — **no se copió** el código ni los íconos de la referencia (son
+de un stack de desarrollo web, no tienen nada que ver con GPS/flotillas) ni su copy en inglés. Se
+tomó solo el patrón visual: panel dividido, lado izquierdo oscuro con algo animado orbitando un
+centro, lado derecho con el formulario de siempre.
+
+**Qué se tomó de kotan.mx (investigado antes de tocar código):** su eslogan real, **"¡Localiza tus
+unidades en todo momento!"**, ahora es el titular del panel izquierdo. Sus servicios reales (rastreo
+satelital, geocercas, corte de motor remoto, reportes de flotilla, alertas) están redactados con
+palabras propias como "chips" debajo del titular — no se copió el texto de marketing de su página,
+solo los hechos (qué servicios ofrecen). Su paleta (negro/blanco/verde) ya coincidía con el rebrand
+verde que ya tenía la app (`#00C04B`).
+
+- **`src/modules/auth/Login.tsx`.** El `return` final se dividió en `grid lg:grid-cols-2`:
+  - **Panel izquierdo** (`hidden lg:flex` — no aparece en pantallas angostas, así el celular seguía
+    viendo exactamente el mismo formulario centrado de siempre, sin ningún riesgo ahí): fondo casi
+    negro con una cuadrícula sutil tipo mapa, un "radar" (anillos + barrido con `conic-gradient`
+    rotando + un anillo con `animate-ping` nativo de Tailwind) alrededor de un escudo central que
+    reusa la forma/colores del logo real de KOTAN, con 6 íconos de lucide-react orbitando (
+    `SatelliteDish`, `MapPin`, `Truck`, `Route`, `Radio`, `Navigation2` — todos ya venían con el
+    proyecto, cero íconos nuevos que instalar) usando el truco clásico de CSS puro
+    `rotate() translateX(var(--radio)) rotate(inverso)` para que giren sin inclinarse, con
+    `animation-delay` negativos para repartirlos parejo en el círculo sin necesitar JS. Las
+    `@keyframes` viven en un `<style>` inline dentro del propio archivo (nombres únicos con
+    prefijo `kotan-`) — no se tocó `tailwind.config.js` ni `index.css`, es autocontenido en un solo
+    archivo.
+  - **Panel derecho:** el mismo `Card` con el mismo formulario de siempre (Correo/Contraseña,
+    mismo `handleSubmit`, mismo `login()` de `AuthContext`) — ni un campo, validación ni línea de
+    lógica de autenticación se tocó, solo se movió dentro de la nueva mitad derecha de la pantalla.
+  - **No se agregó** el botón "Login with Google" que sí tenía la referencia — Firebase Auth de
+    KOTAN no tiene ese proveedor configurado todavía, y un botón que se ve pero no funciona sería
+    peor que no tenerlo. Si en algún momento se quiere de verdad, hace falta habilitarlo primero en
+    Firebase Console → Authentication → Sign-in method.
+  - La pantalla de "Cuenta sin acceso" (cuando el login de Firebase funciona pero el perfil de
+    Firestore no está activo) **no se tocó** — sigue siendo la tarjeta simple de siempre, a
+    propósito, para no ampliar el alcance de este cambio.
+- **Verificación visual real, no solo build/lint** (a diferencia de los diálogos de Clientes, el
+  Login NO está detrás de `ProtectedRoute`, así que si se puede renderizar de verdad en el sandbox):
+  se corrió `vite build` + `vite preview` y se tomó una captura real con Playwright en
+  `http://localhost:4174/login`, en escritorio (1440px, se ve el panel dividido completo) y en
+  móvil (390px, se confirma que el panel izquierdo desaparece y el formulario se ve igual que
+  antes). Cero `pageerror` en consola. `tsc -b`, `vite build` y `oxlint` limpios (`oxlint` no marcó
+  ni el warning de costumbre — este archivo no tiene ningún `useEffect`).
+- Cero dependencias nuevas — todo con `lucide-react` (ya instalado) y CSS/Tailwind puro.
+
+**Ajuste posterior — unificar el panel del formulario con el panel del radar (mismo día).** El
+usuario vio la primera versión (radar oscuro a la izquierda, tarjeta blanca de siempre a la
+derecha) y pidió que "la parte blanca también se integre" y que el conjunto se pareciera más a la
+plantilla de referencia (que era oscura de punta a punta, sin costura entre las dos mitades).
+
+- **Hallazgo clave: `index.css` ya traía un bloque `.dark { ... }` completo** desde el scaffold
+  original de shadcn — con los mismos tonos verdes de KOTAN ya afinados para modo oscuro
+  (`--border`/`--input`/`--ring`/`--success` con el comentario "Color Verde KOTAN Oficial"), pero
+  sin usarse en ningún lado de la app (`darkMode: ["class"]` está en `tailwind.config.js`, activo
+  pero inerte). En vez de sobreescribir colores a mano en cada `Input`/`Label`/`Button`, se agregó
+  la clase `dark` al `<div>` raíz de las dos vistas de `Login.tsx` (la de login normal y la de
+  "Cuenta sin acceso") — eso solo activa las variables CSS oscuras para ese subárbol (no afecta al
+  resto de la app, que sigue en modo claro) y automáticamente: `Card` usa `bg-card`/
+  `text-card-foreground` oscuros, `Input`/`Label` heredan texto claro y borde verde oscuro vía el
+  `border-border` global, `Button` usa un `--primary` casi blanco con texto oscuro (buen contraste
+  sobre la tarjeta), y el ícono de "Cuenta sin acceso" (`bg-destructive`) también se ve bien. Cero
+  clases de color escritas a mano campo por campo.
+- El panel del radar y el panel del formulario ahora comparten literalmente el mismo
+  `bg-background` (heredado del contenedor `dark`, ya no un `bg-[#0a0f0c]` a mano de un lado y
+  `bg-muted/30` del otro) — por eso ya no se nota ninguna costura entre las dos mitades.
+- Se agregó un resplandor verde muy sutil (`radial-gradient` centrado al 50%/35% del contenedor
+  completo, `position: absolute`, `pointer-events-none`) que cruza por debajo de las dos mitades,
+  para que se sienta una sola composición y no dos rectángulos pegados.
+- La tarjeta del formulario pasó de `Card` plano a `bg-white/[0.04] shadow-2xl backdrop-blur-xl`
+  (efecto "vidrio esmerilado") — el borde ya no se sobreescribe, sigue viniendo del
+  `border-border` global (que en modo oscuro ya es un verde KOTAN tenue).
+- Los círculos del escudo central y de los íconos que orbitan pasaron de un gris fijo
+  (`bg-[#121212]`) a `bg-card` — mismo tono que ya usa el resto del sistema de diseño en oscuro,
+  en vez de un color inventado aparte.
+- **Cambio de alcance respecto a la primera pasada:** antes, en pantallas angostas (celular) el
+  formulario se quedaba en modo claro (`bg-muted/30`) porque el panel del radar se ocultaba
+  completo. Ahora el fondo oscuro aplica en todos los tamaños (`dark`/`bg-background` en el
+  contenedor raíz, sin condicionar a `lg:`) — el panel decorativo del radar sigue oculto en móvil
+  (sería ilegible tan comprimido), pero el formulario ya se ve oscuro/cohesivo también ahí,
+  verificado con la misma captura de Playwright a 390px.
+- Verificado igual que el resto: `tsc -b && vite build` + `oxlint` limpios, captura real de
+  Playwright en escritorio y móvil antes de sincronizar. Cero dependencias nuevas.
+
+### 9.13 Modo oscuro (modo noche) para toda la app — toggle persistente (Paso 14)
+
+El usuario pidió llevar el modo oscuro que ya se había activado solo en `Login.tsx` (ver 9.12) a
+**toda la aplicación**, con la posibilidad de alternar entre claro y oscuro (no solo forzarlo).
+
+- **Auditoría previa antes de tocar nada:** se revisó todo `src/` buscando colores escritos a mano
+  que pudieran no adaptarse a un fondo oscuro (`bg-white`, `bg-gray-*`, `text-gray-*`,
+  `border-gray-*`, hex sueltos, `style={{...}}`, alguna librería de gráficas). **Resultado: cero
+  hallazgos que corregir.** Todo el proyecto — incluido lo que reconstruyó la otra herramienta en
+  sesión 9 (ClientsPage, VehiclesPage, FinancePage, Sidebar, Navbar, etc.) — ya usaba consistentemente
+  los tokens de color (`bg-background`, `text-foreground`, `bg-card`, `border-border`, etc.) o tintes
+  de opacidad sobre colores saturados (`bg-emerald-500/10`, `bg-amber-500/10`, con `dark:` ya
+  preparado en varios casos, ej. `text-amber-900 dark:text-amber-200` en los avisos de
+  GpsStatusDialog e InventoryIntakePage) — nada de eso se rompe en oscuro. La única excepción
+  deliberada, fuera de alcance: el popup de información del mapa en `FleetMapPage.tsx` usa estilos
+  inline propios (`color:#666`, etc.) para su ventana emergente de Google Maps — es un mini-recuadro
+  autónomo que se lee bien encima del mapa en cualquier tema, y cambiarlo implicaría meterse con el
+  estilo del mapa mismo (fuera del pedido de esta sesión).
+- **`src/context/ThemeContext.tsx` (nuevo):** `ThemeProvider` + hook `useTema()`, mismo patrón que
+  `AuthContext.tsx` (`createContext` + `useContext` con `throw` si se usa fuera del Provider). Guarda
+  la preferencia en `localStorage` (clave `kotan-tema`, valores `"claro"`/`"oscuro"`) y, si no hay
+  nada guardado todavía, usa `window.matchMedia("(prefers-color-scheme: dark)")` como default. Un
+  único `useEffect` aplica la clase `dark` en **`document.documentElement`** (el `<html>`, no un
+  `<div>` interno) cada vez que cambia el tema.
+  - **Por qué en `<html>` y no en un wrapper:** Dialog/Select/DropdownMenu/Sheet (Radix) se montan
+    como portales directo en `<body>`, fuera del árbol de React de la app — si la clase `dark` se
+    pusiera en un `<div>` envolvente en vez de en la raíz del documento, esos menús/diálogos/selects
+    se hubieran quedado siempre en modo claro sin importar el tema elegido. **Recordar esto para
+    cualquier feature futura que dependa de una clase en el elemento raíz.**
+- **`index.html`:** se agregó un `<script>` inline chiquito, ANTES de cualquier hoja de estilos, que
+  lee `localStorage.getItem("kotan-tema")` y aplica la clase `dark` en `<html>` antes de que React
+  monte — sin esto, alguien con preferencia oscura vería un parpadeo blanco al cargar la página antes
+  de que el `useEffect` de React alcance a aplicar la clase. Misma clave que `ThemeContext.tsx`
+  (`kotan-tema`) — si se cambia una, hay que cambiar la otra.
+- **`src/components/layout/ThemeToggle.tsx` (nuevo):** botón de ícono (`Sun`/`Moon` de
+  `lucide-react`, ya instalado) que llama a `alternarTema()`. Vive en `Navbar.tsx`, junto al
+  `LiveClock` — el `<header>` de `Navbar` se renderiza igual en escritorio y en móvil (no tiene
+  ninguna clase `hidden`/`md:` en sí mismo), así que un solo botón cubre ambas pantallas sin
+  duplicar nada en `MobileBottomNav.tsx` ni en el Sidebar.
+- **`src/components/ui/sonner.tsx`:** el `<Toaster />` (usado una sola vez, en `App.tsx`) tenía
+  `theme="light"` fijo — ahora lee `useTema()` y pasa `theme={tema === "oscuro" ? "dark" : "light"}`,
+  para que los toasts de éxito/error combinen con el tema activo en vez de quedarse siempre claros.
+- **`src/App.tsx`:** todo el árbol se envolvió en `<ThemeProvider>` (fuera de `BrowserRouter`, como
+  ancestro de todo, incluida `<Toaster />`).
+- **Verificación visual real de páginas protegidas — técnica nueva para este proyecto.** Todo lo
+  protegido por `ProtectedRoute` normalmente solo se puede verificar con build/lint/revisión manual
+  en este sandbox, porque no hay salida de red hacia Firebase y `ProtectedRoute` redirige a `/login`
+  sin sesión real. Para esta vez sí se necesitaba ver Dashboard/Clientes/Vehículos/Finanzas de
+  verdad, así que se hizo lo siguiente, **solo de forma local y temporal, nunca sincronizado**:
+  1. Se reemplazó momentáneamente `src/context/AuthContext.tsx` por una versión que entrega un
+     usuario ADMIN activo de mentiras (sin tocar `ProtectedRoute.tsx` — con `rol: "ADMIN"` y
+     `activo: true` ya se pasan todos los gates de módulo por defecto, ver
+     `MODULOS_POR_DEFECTO_ROL` en `src/types/common.ts`).
+  2. Se corrió `vite build` + `vite preview` + una captura real con Playwright navegando a
+     `/`, `/clientes`, `/vehiculos` y `/finanzas`, alternando el tema con un click real sobre el
+     botón nuevo (no solo inyectando la clase por script) — así también quedó probado que el botón
+     funciona de punta a punta.
+  3. **Inmediatamente después**, se restauró `AuthContext.tsx` a su contenido exacto original (se
+     verificó línea por línea contra lo leído antes de tocarlo) y se volvió a correr
+     `tsc -b && vite build` + `oxlint` limpios para confirmar que el repo real quedó igual que antes
+     del mock. El archivo mock **nunca se envió ni se sincronizó** a la máquina del usuario.
+  - Resultado de las capturas: Sidebar, Navbar, tarjetas KPI de colores (Clientes/Vehículos),
+    tablas, badges de estatus, pestañas de Finanzas y el fondo compartido se ven correctos en
+    oscuro tanto en escritorio (1440px) como en móvil (390px), sin ningún ajuste adicional de color
+    — confirma que la auditoría previa (primer punto de esta sección) fue acertada. Cero
+    `pageerror` en consola (solo los `@firebase/firestore: Could not reach Cloud Firestore backend`
+    esperados de siempre, por la falta de red hacia Firebase en este sandbox).
+  - **Patrón nuevo a reusar en el futuro:** para verificar visualmente una vista protegida sin
+    depender de una sesión real de Firebase, se puede mockear `AuthContext.tsx` de forma temporal y
+    local (nunca sincronizada) con un usuario ADMIN activo, tomar las capturas necesarias, y
+    restaurar el archivo real antes de sincronizar cualquier otra cosa. Siempre verificar el
+    restore línea por línea antes de continuar.
+- `tsc -b`, `vite build` y `oxlint` limpios en el repo real (el único warning nuevo es
+  `react(only-export-components)` en `ThemeContext.tsx`, exactamente la misma categoría de warning
+  que ya tiene `AuthContext.tsx` desde siempre por exportar Provider + hook del mismo archivo — no
+  es un problema nuevo). Cero dependencias nuevas — todo con `lucide-react` (ya instalado) y la
+  infraestructura de `.dark` que ya existía en `index.css` desde el Paso 13.

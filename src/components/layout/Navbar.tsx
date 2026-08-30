@@ -18,6 +18,7 @@ import {
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { SidebarBrand, SidebarNav, SidebarUserFooter } from "@/components/layout/Sidebar";
 import { LiveClock } from "@/components/layout/LiveClock";
+import { ThemeToggle } from "@/components/layout/ThemeToggle";
 
 export function Navbar() {
   const { usuario, logout } = useAuth();
@@ -70,6 +71,9 @@ export function Navbar() {
       <div className="flex items-center">
         <LiveClock />
       </div>
+
+      {/* Modo claro/oscuro */}
+      <ThemeToggle />
 
       {/* Menú de Usuario / Perfil */}
       <DropdownMenu>

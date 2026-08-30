@@ -2,6 +2,17 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
+    <!-- Aplica el tema guardado ANTES de pintar la página, para que no haya un parpadeo de modo
+         claro antes de que React monte (misma clave "kotan-tema" que usa src/context/ThemeContext.tsx). -->
+    <script>
+      (function () {
+        try {
+          var guardado = localStorage.getItem("kotan-tema");
+          var oscuro = guardado ? guardado === "oscuro" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+          if (oscuro) document.documentElement.classList.add("dark");
+        } catch (e) {}
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="KOTAN Fleet — Plataforma de gestión de flotas, clientes y dispositivos GPS de KOTAN Seguridad Digital." />

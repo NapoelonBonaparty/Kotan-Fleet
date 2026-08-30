@@ -1,12 +1,16 @@
 import type { ComponentProps } from "react";
 import { Toaster as Sonner } from "sonner";
 
+import { useTema } from "@/context/ThemeContext";
+
 type ToasterProps = ComponentProps<typeof Sonner>;
 
 const Toaster = ({ ...props }: ToasterProps) => {
+  const { tema } = useTema();
+
   return (
     <Sonner
-      theme="light"
+      theme={tema === "oscuro" ? "dark" : "light"}
       className="toaster group"
       position="top-right"
       richColors
