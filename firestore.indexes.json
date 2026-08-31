@@ -1,4 +1,35 @@
 {
   "indexes": [],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    {
+      "collectionGroup": "clientes",
+      "fieldPath": "fotoPerfilDataUrl",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "clientes",
+      "fieldPath": "fotoPerfilThumbUrl",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "evidencias",
+      "fieldPath": "dataUrl",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "evidencias",
+      "fieldPath": "thumbDataUrl",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "perfil",
+      "fieldPath": "dataUrl",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "original",
+      "fieldPath": "dataUrl",
+      "indexes": []
+    }
+  ]
 }

@@ -3,6 +3,7 @@ import { Car, CreditCard, History, Radio, Users, Wrench } from "lucide-react";
 import { toast } from "sonner";
 
 import { PageContainer } from "@/components/layout/PageContainer";
+import { useFiltroEnUrl } from "@/hooks/useUrlEstado";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ClientesReportTab,
@@ -28,6 +29,10 @@ import type { Cliente, DispositivoGps, HistorialGpsTraspaso, Mantenimiento, Pago
  * props a cada pestaña, para no repetir 5 veces la misma lectura de Firestore.
  */
 export default function ReportsPage() {
+  // La pestaña activa vive en la URL. Antes era `defaultValue` (no controlado): al ir a otro
+  // módulo y volver, o al recargar, siempre se regresaba a la primera pestaña.
+  const [pestana, setPestana] = useFiltroEnUrl<string>("tab", "vehiculos");
+
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
   const [dispositivos, setDispositivos] = useState<DispositivoGps[]>([]);
@@ -102,7 +107,7 @@ export default function ReportsPage() {
 
   return (
     <PageContainer title="Reportes" description="Exportación de vehículos, clientes, inventario, mantenimientos y pagos en PDF y Excel.">
-      <Tabs defaultValue="vehiculos">
+      <Tabs value={pestana} onValueChange={setPestana}>
         <div className="overflow-x-auto">
           <TabsList className="w-max min-w-full sm:w-fit sm:min-w-0">
           <TabsTrigger value="vehiculos">

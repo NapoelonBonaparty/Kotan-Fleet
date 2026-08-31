@@ -14,7 +14,9 @@ CardHeader.displayName = "CardHeader";
 
 const CardTitle = React.forwardRef<HTMLParagraphElement, React.HTMLAttributes<HTMLHeadingElement>>(
   ({ className, ...props }, ref) => (
-    <h3 ref={ref} className={cn("font-semibold leading-none tracking-tight", className)} {...props} />
+    // <h2> y no <h3>: la página titula con <h1> y no hay nada en medio, así que un <h3> dejaba un
+    // hueco en la jerarquía y un lector de pantalla anunciaba un nivel que no existe.
+    <h2 ref={ref} className={cn("font-semibold leading-none tracking-tight", className)} {...props} />
   ),
 );
 CardTitle.displayName = "CardTitle";

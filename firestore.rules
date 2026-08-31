@@ -1,12 +1,23 @@
 rules_version = '2';
 
-// Borrador inicial de reglas de seguridad para KOTAN Fleet.
+// Reglas de seguridad de KOTAN Fleet.
 // RBAC basado en el rol guardado en el documento /usuarios/{uid} del usuario autenticado.
-// Revisar y endurecer antes de pasar a producción (ej. limitar campos editables por rol,
-// validar formato de IMEI/placas en las escrituras, etc.).
+//
+// Dos capas, deliberadas y distintas (ver PROJECT_SPEC.md sección 9.7):
+//   - Estas reglas son la ÚNICA frontera de seguridad real, y deciden por ROL.
+//   - `modulosPermitidos` en /usuarios solo controla qué se ve en el Sidebar y qué rutas se
+//     pueden abrir. Nunca amplía lo que el rol ya permite, así que no es superficie de seguridad.
+//
+// Criterio de las validaciones de contenido de abajo: se valida ESTRICTO al CREAR (datos nuevos,
+// los controla la app) y SOLO LO CRÍTICO al ACTUALIZAR. Es a propósito: si se validara el
+// documento completo en cada update, cualquier registro viejo con un campo fuera de forma
+// quedaría congelado para siempre — un técnico no podría ni instalarle un GPS. Validar al crear
+// evita que entre basura nueva; validar lo crítico al actualizar protege el dinero y los estados.
 
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------- identidad y roles
 
     function isSignedIn() {
       return request.auth != null;
@@ -26,79 +37,279 @@ service cloud.firestore {
       return hasRole(['ADMIN']);
     }
 
+    // Quien trabaja desde la oficina: da de alta, edita y maneja dinero.
+    function isOficina() {
+      return hasRole(['ADMIN', 'OPERADOR_CABINA']);
+    }
+
     // Cualquier miembro activo del equipo (Admin, Operador de cabina, Técnico).
     function isStaff() {
       return hasRole(['ADMIN', 'OPERADOR_CABINA', 'TECNICO']);
     }
 
-    // usuarios: cualquier staff activo puede leer la lista completa (la necesita, por ejemplo,
-    // el picker de "técnico responsable" al crear un Mantenimiento) — pero solo Admin puede
-    // crear/editar/dar de baja cuentas.
+    // ---------------------------------------------------------------- helpers de validación
+
+    // Campo opcional numérico: o no viene en el documento, o viene null, o es un número >= 0.
+    // (En toda la app los campos opcionales vacíos se omiten gracias a ignoreUndefinedProperties,
+    // pero algunos como fechaInicioCobro sí se escriben explícitamente como null.)
+    function numOpc(datos, campo) {
+      return !(campo in datos) || datos[campo] == null || (datos[campo] is number && datos[campo] >= 0);
+    }
+
+    function textoOpc(datos, campo) {
+      return !(campo in datos) || datos[campo] == null || datos[campo] is string;
+    }
+
+    function fechaOpc(datos, campo) {
+      return !(campo in datos) || datos[campo] == null || datos[campo] is timestamp;
+    }
+
+    function textoLleno(valor) {
+      return valor is string && valor.size() > 0;
+    }
+
+    // Qué campos cambia este escrito (solo tiene sentido en update).
+    function camposTocados() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // ---------------------------------------------------------------- usuarios
+
+    // Cualquier staff activo puede leer la lista completa (la necesita, por ejemplo, el picker de
+    // "técnico responsable" al crear un Mantenimiento) — pero solo Admin crea/edita/da de baja.
+    //
+    // La validación de `rol` no es cosmética: si un documento queda con un rol que no existe,
+    // modulosDeUsuario() devuelve undefined y ProtectedRoute revienta con pantalla en blanco
+    // permanente para esa persona, sin forma de recuperarse desde la interfaz.
+    function usuarioValido() {
+      let d = request.resource.data;
+      return d.rol in ['ADMIN', 'OPERADOR_CABINA', 'TECNICO']
+        && d.activo is bool
+        && textoLleno(d.nombre)
+        && textoLleno(d.correo);
+    }
+
     match /usuarios/{userId} {
       allow read: if isStaff();
-      allow write: if isAdmin();
+      allow create, update: if isAdmin() && usuarioValido();
+      // No hay borrado de cuentas desde la UI (solo desactivar), y borrar el perfil dejaría una
+      // identidad en Auth sin forma de gestionarla. Se cierra explícitamente.
+      allow delete: if false;
     }
 
-    // clientes: solo Admin/Operador los editan (los técnicos no tienen razón para tocar datos
-    // de clientes).
+    // ---------------------------------------------------------------- clientes
+
+    // Solo Admin/Operador los editan: los técnicos no tienen razón para tocar datos de clientes.
+    //
+    // HUECO CONOCIDO, parcialmente cerrado en la fase 2: los técnicos SÍ pueden LEER estos
+    // documentos, y el documento del cliente contiene curp, rfc, direccion y fechaNacimiento.
+    // La foto —el recorte del rostro sacado de la INE— YA NO está aquí: se movió a la
+    // subcolección `perfil` de abajo, restringida a oficina, y en el padre solo queda la
+    // miniatura de 96 px. Lo que falta para cerrarlo del todo es acotar la LECTURA de este
+    // documento, y eso no se arregla con una regla: la app necesita el nombre del cliente en
+    // Vehículos y en Mantenimientos, así que exige una proyección pública aparte (nombre + id) o
+    // consultas por cliente con su índice compuesto. Queda documentado como hueco conocido y no
+    // como descuido.
+    function clienteValido() {
+      let d = request.resource.data;
+      return textoLleno(d.nombreCompleto)
+        && d.estatus in ['Activo', 'Inactivo']
+        && d.tipoCliente in ['Particular', 'Flotillero', 'Empresarial']
+        && textoOpc(d, 'rfc')
+        && textoOpc(d, 'curp')
+        && textoOpc(d, 'telefono')
+        && textoOpc(d, 'correo')
+        && fechaOpc(d, 'fechaNacimiento');
+    }
+
     match /clientes/{clienteId} {
       allow read: if isStaff();
-      allow write: if hasRole(['ADMIN', 'OPERADOR_CABINA']);
+      allow create: if isOficina() && clienteValido();
+      // Al actualizar solo se exige que no se rompan los dos estados que la UI usa para filtrar y
+      // para decidir badges — el resto puede venir de un documento viejo con forma irregular.
+      allow update: if isOficina()
+        && request.resource.data.estatus in ['Activo', 'Inactivo']
+        && request.resource.data.tipoCliente in ['Particular', 'Flotillero', 'Empresarial'];
+      allow delete: if isOficina();
 
-      // Evidencias (INE, fotos) del cliente: mismo nivel de acceso que el cliente en sí — es
-      // información sensible (identificación oficial), no la ven los técnicos.
+      // Evidencias (INE, fotos) del cliente: es información sensible (identificación oficial),
+      // no la ven los técnicos.
       match /evidencias/{evidenciaId} {
-        allow read, write: if hasRole(['ADMIN', 'OPERADOR_CABINA']);
+        allow read, write: if isOficina();
+
+        // FASE 2: la imagen completa se movió aquí para que la galería no la descargue solo para
+        // pintar un cuadro de 64 px. Las reglas NO se heredan a las subcolecciones, así que sin
+        // este bloque la ruta quedaría denegada.
+        match /original/{docId} {
+          allow read, write: if isOficina();
+        }
+      }
+
+      // FASE 2: el recorte del rostro sacado de la INE (320x320) se movió del documento del
+      // cliente a esta subcolección. Dos motivos: el documento del cliente lo descarga la
+      // suscripción de TODA la lista (eran ~46 KB por cliente), y ese recorte es un dato sensible
+      // que ahora queda restringido a oficina, mientras el documento padre —que sí leen los
+      // técnicos— solo conserva la miniatura de 96 px.
+      match /perfil/{docId} {
+        allow read, write: if isOficina();
       }
     }
 
-    // vehiculos: cualquier staff activo puede escribir — un técnico necesita poder actualizar
-    // "gpsId"/"estatus"/"kilometrajeActual" al instalar o dar servicio a un GPS en campo, no
-    // solo Admin/Operador. La creación/baja de vehículos igual queda visible solo para
-    // Admin/Operador en la UI (el backend permite más para no bloquear el flujo operativo).
+    // ---------------------------------------------------------------- vehiculos
+
+    // ANTES esta regla era `allow write: if isStaff()`, con un comentario que decía que la
+    // intención era dejar que el técnico tocara solo gpsId/estatus/kilometrajeActual. La regla no
+    // implementaba esa intención: cualquier técnico podía, desde la consola del navegador,
+    // reescribir `cuotaMensual` de los 1,500 vehículos (poniendo toda la cartera vencida en $0,
+    // porque ese campo es el único insumo de facturacion.ts) o borrar unidades enteras.
+    // Ahora la intención sí está implementada, campo por campo.
+
+    // Lo único que un técnico necesita cambiar en campo:
+    //   - gpsId              → instalar/desinstalar/traspasar un GPS (gpsService.ts)
+    //   - estatus            → marcar un vehículo como "En Taller"
+    //   - kilometrajeActual  → anotar el kilometraje al dar servicio
+    function soloCamposDeCampo() {
+      return camposTocados().hasOnly(['gpsId', 'estatus', 'kilometrajeActual']);
+    }
+
+    // Los dos campos que gobiernan TODA la facturación. Se validan en cualquier actualización,
+    // venga de quien venga: un string aquí propaga NaN a toda la cartera vencida.
+    function camposDineroValidos() {
+      let d = request.resource.data;
+      return numOpc(d, 'cuotaMensual') && fechaOpc(d, 'fechaInicioCobro');
+    }
+
+    function vehiculoValido() {
+      let d = request.resource.data;
+      return textoLleno(d.placas)
+        && textoLleno(d.marca)
+        && textoLleno(d.modelo)
+        && textoLleno(d.clienteId)
+        && d.anio is number
+        && d.estatus in ['Activo', 'Inactivo', 'En Taller']
+        && d.tipoVehiculo in ['Taxi', 'Particular', 'Camion', 'Moto', 'Otro']
+        && (d.gpsId == null || d.gpsId is string)
+        && numOpc(d, 'cuotaMensual')
+        && numOpc(d, 'kilometrajeActual')
+        && fechaOpc(d, 'fechaInicioCobro');
+    }
+
     match /vehiculos/{vehiculoId} {
       allow read: if isStaff();
-      allow write: if isStaff();
 
-      // Evidencias (foto de placa, fotos del vehículo): mismo nivel de acceso que el vehículo en
-      // sí — a diferencia de la INE de un cliente, esto no es información sensible y el técnico
-      // en campo es justo quien las va a subir.
+      // Dar de alta y dar de baja unidades es de oficina — igual que ya lo era en la interfaz.
+      allow create: if isOficina() && vehiculoValido();
+      allow delete: if isOficina();
+
+      allow update: if camposDineroValidos()
+        && request.resource.data.estatus in ['Activo', 'Inactivo', 'En Taller']
+        && (
+          isOficina()
+          // El técnico solo toca los tres campos de trabajo en campo. Sin esto, podía reescribir
+          // la cuota mensual de toda la flota.
+          || (hasRole(['TECNICO']) && soloCamposDeCampo())
+        );
+
+      // Evidencias (foto de placa, fotos del vehículo): a diferencia de la INE de un cliente esto
+      // no es información sensible, y el técnico en campo es justo quien las va a subir.
       match /evidencias/{evidenciaId} {
         allow read, write: if isStaff();
+
+        // FASE 2: imagen completa fuera del documento que lee la galería. Ver la nota en clientes.
+        match /original/{docId} {
+          allow read, write: if isStaff();
+        }
       }
     }
 
-    // dispositivos_gps: los técnicos también escriben (alta de inventario, cambios de estatus).
-    match /dispositivos_gps/{gpsId} {
-      allow read: if isStaff();
-      allow write: if isStaff();
+    // ---------------------------------------------------------------- dispositivos_gps
+
+    // Los técnicos también escriben aquí: alta de inventario por escáner, cambios de estatus,
+    // instalación/desinstalación. Es su módulo principal, así que la escritura queda abierta a
+    // todo el staff — pero el estatus sí se valida, porque de él dependen las transacciones de
+    // gpsService.ts (que rechazan instalar un GPS que no esté EN_STOCK).
+    function estatusGpsValido() {
+      return request.resource.data.estatus in
+        ['EN_STOCK', 'INSTALADO', 'EN_REPARACION', 'BAJA_DEFECTUOSO', 'EXTRAVIADO'];
     }
 
-    // historial_gps_traspasos: bitácora — el equipo crea eventos, pero no se editan ni borran
-    // (solo Admin, para correcciones excepcionales).
+    match /dispositivos_gps/{gpsId} {
+      allow read: if isStaff();
+      allow create: if isStaff() && estatusGpsValido() && textoLleno(request.resource.data.imei);
+      allow update: if isStaff() && estatusGpsValido();
+      // El borrado queda en todo el staff A PROPÓSITO: "Inventario GPS" es uno de los dos módulos
+      // que los técnicos tienen por defecto (MODULOS_POR_DEFECTO_ROL en types/common.ts) y el
+      // botón de eliminar vive en InventoryIntakePage, así que hoy un técnico sí borra registros
+      // del inventario. Restringirlo aquí le rompería un flujo que usa a diario. Si se quiere
+      // reservar a oficina, primero hay que ocultar el botón en la interfaz.
+      allow delete: if isStaff();
+    }
+
+    // ---------------------------------------------------------------- bitácora de GPS
+
+    // Bitácora de instalaciones, desmontes y traspasos. AHORA ES INMUTABLE: antes, `update` y
+    // `delete` estaban permitidos al Admin "para correcciones excepcionales", lo que significa
+    // que el historial se podía reescribir en silencio — y una bitácora que el interesado puede
+    // editar no sirve como evidencia de nada. Verificado en el código: la app solo crea eventos
+    // (tx.set / addDoc en gpsService.ts y vehiculoService.ts), nunca los edita ni los borra, así
+    // que cerrarlo no rompe ningún flujo existente.
     match /historial_gps_traspasos/{eventoId} {
       allow read: if isStaff();
-      allow create: if isStaff();
-      allow update, delete: if isAdmin();
+      allow create: if isStaff()
+        && textoLleno(request.resource.data.gpsId)
+        && request.resource.data.tipoEvento is string;
+      allow update, delete: if false;
     }
+
+    // ---------------------------------------------------------------- mantenimientos
 
     match /mantenimientos/{mantenimientoId} {
       allow read: if isStaff();
-      allow write: if isStaff();
+      allow create, update: if isStaff()
+        && request.resource.data.estatus in ['PENDIENTE', 'EN_PROCESO', 'COMPLETADO']
+        && textoLleno(request.resource.data.vehiculoId);
+      // Igual que en dispositivos_gps: "Mantenimientos" es módulo por defecto de los técnicos y el
+      // botón de eliminar está en MaintenancePage, así que el borrado se deja en todo el staff
+      // para no romper lo que ya hacen. Ninguna página de la app filtra acciones por rol — quien
+      // tiene el módulo ve todos sus botones — así que endurecer esto sin tocar la UI produciría
+      // un "permiso denegado" en un botón visible.
+      allow delete: if isStaff();
 
-      // Evidencias (fotos del trabajo realizado): mismo nivel de acceso que el mantenimiento en
-      // sí — igual que en vehículos, no es información sensible.
+      // Evidencias (fotos del trabajo realizado): igual que en vehículos, no es sensible.
       match /evidencias/{evidenciaId} {
         allow read, write: if isStaff();
+
+        // FASE 2: imagen completa fuera del documento que lee la galería. Ver la nota en clientes.
+        match /original/{docId} {
+          allow read, write: if isStaff();
+        }
       }
     }
 
-    // pagos: mismo nivel de acceso que clientes — cualquier staff activo puede CONSULTAR el
-    // estado de cuenta (útil para un técnico antes de salir a campo), pero solo Admin/Operador
-    // registran o corrigen cobros. Los técnicos no manejan dinero.
+    // ---------------------------------------------------------------- pagos
+
+    // Cualquier staff activo puede CONSULTAR el estado de cuenta (útil para un técnico antes de
+    // salir a campo), pero solo Admin/Operador registran o corrigen cobros: los técnicos no
+    // manejan dinero.
+    //
+    // NOTA, pendiente de fase 2: la lectura sigue siendo de todo el staff, así que un técnico sin
+    // el módulo Finanzas en su menú puede leer montos y referencias bancarias desde la consola.
+    // Acotarlo requiere consultas por cliente (y su índice compuesto), no solo cambiar la regla.
+    function pagoValido() {
+      let d = request.resource.data;
+      return textoLleno(d.clienteId)
+        && d.monto is number && d.monto > 0
+        && d.vehiculoIds is list
+        && d.periodos is list
+        && d.concepto in ['Mensualidad', 'Instalación', 'Reparación', 'Otro']
+        && d.metodoPago in ['Efectivo', 'Transferencia', 'Tarjeta', 'Depósito', 'Otro']
+        && d.fechaPago is timestamp;
+    }
+
     match /pagos/{pagoId} {
       allow read: if isStaff();
-      allow write: if hasRole(['ADMIN', 'OPERADOR_CABINA']);
+      allow create, update: if isOficina() && pagoValido();
+      allow delete: if isOficina();
     }
   }
 }

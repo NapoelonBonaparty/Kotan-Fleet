@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ImagePlus, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { CampoError, propsInvalido } from "@/components/common/CampoError";
+import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -9,9 +11,11 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/context/AuthContext";
+import { useCierreSeguro } from "@/hooks/useCierreSeguro";
+import { useErroresCampo } from "@/hooks/useErroresCampo";
 import { COLLECTIONS } from "@/lib/collections";
 import { EvidenciasSection, type GrupoEvidencia } from "@/modules/clients/EvidenciasSection";
-import { desinstalarGpsDeVehiculo, instalarGpsEnVehiculo, listarGpsEnStock } from "@/services/gpsService";
+import { cambiarGpsDeVehiculo, desinstalarGpsDeVehiculo, instalarGpsEnVehiculo, listarGpsEnStock } from "@/services/gpsService";
 import { actualizarMantenimiento, crearMantenimiento, type MantenimientoFormData } from "@/services/mantenimientoService";
 import { listarStaffActivo } from "@/services/usuarioService";
 import {
@@ -51,6 +55,16 @@ const vacio = (tecnicoIdPorDefecto: string | null): MantenimientoFormData => ({
   gpsNuevoId: null,
 });
 
+/** Los campos del mantenimiento que se pueden marcar en rojo. */
+type CampoMantenimiento = "vehiculoId" | "tipoServicio" | "gpsNuevo";
+
+/** Cómo se llama cada campo en el aviso, para poder nombrarlo en vez de decir «el marcado en rojo». */
+const ETIQUETAS_CAMPO: Record<CampoMantenimiento, string> = {
+  vehiculoId: "el vehículo",
+  tipoServicio: "el tipo de servicio",
+  gpsNuevo: "el GPS que se instaló",
+};
+
 interface MaintenanceFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -65,6 +79,8 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
   const { firebaseUser } = useAuth();
   const [form, setForm] = useState<MantenimientoFormData>(vacio(null));
   const [guardando, setGuardando] = useState(false);
+  /** true en cuanto la persona toca cualquier campo. Es lo que decide si preguntar al salir. */
+  const [tocado, setTocado] = useState(false);
   const [mantenimientoCreadoId, setMantenimientoCreadoId] = useState<string | null>(null);
 
   const [tecnicos, setTecnicos] = useState<Usuario[]>([]);
@@ -88,6 +104,7 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
 
   useEffect(() => {
     if (!open) return;
+    setTocado(false);
 
     if (mantenimiento) {
       setForm({
@@ -124,30 +141,40 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
       .finally(() => setCargandoAuxiliares(false));
   }, [open]);
 
+  const { errores, mostrar, limpiar, limpiarTodos } = useErroresCampo<CampoMantenimiento>();
+
   function update<K extends keyof MantenimientoFormData>(key: K, value: MantenimientoFormData[K]) {
+    setTocado(true);
+    limpiar(key as CampoMantenimiento);
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
-  function validar(): string | null {
-    if (!form.vehiculoId) return "Selecciona el vehículo.";
+  /** Devuelve TODOS los problemas de una vez, no el primero. */
+  function validar(): Partial<Record<CampoMantenimiento, string>> {
+    const err: Partial<Record<CampoMantenimiento, string>> = {};
+    if (!form.vehiculoId) err.vehiculoId = "Selecciona el vehículo.";
     if (transicionACompletado) {
       if (necesitaDestinoGpsViejo(form.tipoServicio) && !vehiculoSeleccionado?.gpsId) {
-        return "Este vehículo no tiene un GPS instalado actualmente — revisa el tipo de servicio.";
+        err.tipoServicio = "Este vehículo no tiene un GPS instalado actualmente — revisa el tipo de servicio.";
       }
       if (necesitaGpsNuevo(form.tipoServicio) && !gpsNuevoSeleccionado) {
-        return "Selecciona el GPS que se instaló.";
+        err.gpsNuevo = "Selecciona el GPS que se instaló.";
       }
     }
-    return null;
+    return err;
   }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    const error = validar();
-    if (error) {
-      toast.error(error);
+    const err = validar();
+    if (mostrar(err)) {
+      const campos = Object.keys(err) as CampoMantenimiento[];
+      toast.error(
+        campos.length === 1 ? `Falta corregir: ${ETIQUETAS_CAMPO[campos[0]]}.` : `Faltan ${campos.length} campos por corregir.`,
+      );
       return;
     }
+    limpiarTodos();
 
     setGuardando(true);
     try {
@@ -155,9 +182,28 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
       let gpsNuevoId = form.gpsNuevoId ?? null;
 
       if (transicionACompletado) {
-        if (necesitaDestinoGpsViejo(form.tipoServicio) && vehiculoSeleccionado?.gpsId) {
+        const hayQueQuitar = necesitaDestinoGpsViejo(form.tipoServicio) && !!vehiculoSeleccionado?.gpsId;
+        const hayQuePoner = necesitaGpsNuevo(form.tipoServicio);
+
+        if (hayQueQuitar && hayQuePoner) {
+          // CAMBIO DE GPS: una sola transacción. Antes eran dos llamadas seguidas y, si la segunda
+          // fallaba, el vehículo se quedaba sin rastreo — el propio mensaje de error lo admitía.
+          // Ahora o se hacen las dos cosas o no se hace ninguna.
           try {
-            gpsAnteriorId = vehiculoSeleccionado.gpsId;
+            const { gpsAnteriorId: quitado } = await cambiarGpsDeVehiculo(form.vehiculoId, gpsNuevoSeleccionado, {
+              motivo: form.observaciones,
+              tecnicoId: form.tecnicoId,
+              destinoGpsViejo,
+            });
+            gpsAnteriorId = quitado;
+            gpsNuevoId = gpsNuevoSeleccionado;
+          } catch (err) {
+            const detalle = err instanceof Error ? err.message : "error desconocido";
+            throw new Error(`No se pudo cambiar el GPS (${detalle}). El vehículo conserva el que ya tenía.`);
+          }
+        } else if (hayQueQuitar) {
+          try {
+            gpsAnteriorId = vehiculoSeleccionado!.gpsId!;
             await desinstalarGpsDeVehiculo(form.vehiculoId, {
               motivo: form.observaciones,
               tecnicoId: form.tecnicoId,
@@ -166,19 +212,13 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
           } catch (err) {
             throw err instanceof Error ? err : new Error("No se pudo quitar el GPS anterior.");
           }
-        }
-
-        if (necesitaGpsNuevo(form.tipoServicio)) {
+        } else if (hayQuePoner) {
           try {
             await instalarGpsEnVehiculo(gpsNuevoSeleccionado, form.vehiculoId, form.tecnicoId);
             gpsNuevoId = gpsNuevoSeleccionado;
           } catch (err) {
             const detalle = err instanceof Error ? err.message : "error desconocido";
-            throw new Error(
-              necesitaDestinoGpsViejo(form.tipoServicio)
-                ? `Se quitó el GPS anterior, pero no se pudo instalar el nuevo (${detalle}). El vehículo quedó sin GPS — instala uno desde Vehículos en cuanto tengas otro disponible.`
-                : `No se pudo instalar el GPS (${detalle}).`,
-            );
+            throw new Error(`No se pudo instalar el GPS (${detalle}).`);
           }
         }
       }
@@ -210,10 +250,18 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
     }
   }
 
+  const guarda = useCierreSeguro(tocado && !guardando, onOpenChange);
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <form onSubmit={handleSubmit}>
+    <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
+      <DialogContent
+        // Al abrir, el foco va al selector de vehículo, que es por donde empieza la orden.
+        onOpenAutoFocus={(evento) => {
+          evento.preventDefault();
+          document.getElementById("vehiculoId")?.focus();
+        }}
+      >
+        <form onSubmit={handleSubmit} noValidate>
           <DialogHeader>
             <DialogTitle>{esEdicion ? "Editar mantenimiento" : mantenimientoCreadoId ? "Mantenimiento creado" : "Nuevo mantenimiento"}</DialogTitle>
             <DialogDescription>
@@ -230,7 +278,7 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
               <div className="space-y-1.5 sm:col-span-2">
                 <Label htmlFor="vehiculoId">Vehículo *</Label>
                 <Select value={form.vehiculoId} onValueChange={(v) => update("vehiculoId", v)}>
-                  <SelectTrigger id="vehiculoId">
+                  <SelectTrigger id="vehiculoId" {...propsInvalido("vehiculoId", errores.vehiculoId)}>
                     <SelectValue placeholder="Selecciona un vehículo" />
                   </SelectTrigger>
                   <SelectContent>
@@ -241,13 +289,14 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
                     ))}
                   </SelectContent>
                 </Select>
-                {vehiculos.length === 0 && <p className="text-xs text-warning-foreground">No hay vehículos disponibles.</p>}
+                {vehiculos.length === 0 && <p className="text-xs text-warning">No hay vehículos disponibles.</p>}
+                <CampoError campo="vehiculoId" mensaje={errores.vehiculoId} />
               </div>
 
               <div className="space-y-1.5">
                 <Label htmlFor="tipoServicio">Tipo de servicio</Label>
                 <Select value={form.tipoServicio} onValueChange={(v) => update("tipoServicio", v as TipoServicioMantenimiento)}>
-                  <SelectTrigger id="tipoServicio">
+                  <SelectTrigger id="tipoServicio" {...propsInvalido("tipoServicio", errores.tipoServicio)}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -258,6 +307,7 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
                     ))}
                   </SelectContent>
                 </Select>
+                <CampoError campo="tipoServicio" mensaje={errores.tipoServicio} />
               </div>
 
               <div className="space-y-1.5">
@@ -321,7 +371,7 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
 
                   {necesitaDestinoGpsViejo(form.tipoServicio) && (
                     <div className="space-y-1.5">
-                      <Label>GPS actualmente instalado</Label>
+                      <p className="text-sm font-medium leading-none">GPS actualmente instalado</p>
                       <p className="text-sm">
                         {gpsInstaladoActual ? `IMEI ${gpsInstaladoActual.imei} — ${gpsInstaladoActual.marcaModelo}` : "Este vehículo no tiene GPS instalado."}
                       </p>
@@ -346,7 +396,7 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
                     <div className="space-y-1.5">
                       <Label htmlFor="gpsNuevo">GPS que se instaló *</Label>
                       <Select value={gpsNuevoSeleccionado} onValueChange={setGpsNuevoSeleccionado}>
-                        <SelectTrigger id="gpsNuevo">
+                        <SelectTrigger id="gpsNuevo" {...propsInvalido("gpsNuevo", errores.gpsNuevo)}>
                           <SelectValue placeholder={cargandoAuxiliares ? "Cargando…" : "Selecciona un GPS en stock"} />
                         </SelectTrigger>
                         <SelectContent>
@@ -358,8 +408,9 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
                         </SelectContent>
                       </Select>
                       {gpsEnStock.length === 0 && !cargandoAuxiliares && (
-                        <p className="text-xs text-warning-foreground">No hay GPS en stock. Da de alta inventario primero.</p>
+                        <p className="text-xs text-warning">No hay GPS en stock. Da de alta inventario primero.</p>
                       )}
+                      <CampoError campo="gpsNuevo" mensaje={errores.gpsNuevo} />
                     </div>
                   )}
                 </div>
@@ -401,6 +452,13 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
           </DialogFooter>
         </form>
       </DialogContent>
+
+      <ConfirmarDescarte
+        open={guarda.confirmandoDescarte}
+        onOpenChange={guarda.setConfirmandoDescarte}
+        onDescartar={guarda.descartar}
+        que="la orden de servicio"
+      />
     </Dialog>
   );
 }

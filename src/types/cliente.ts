@@ -22,11 +22,25 @@ export interface Cliente {
   curp?: string;
   fechaNacimiento?: Timestamp | null;
   /**
-   * Recorte cuadrado del rostro (ya comprimido, data URL pequeño) tomado de la foto de la INE al
-   * escanearla — se usa como avatar del cliente en la tabla y el diálogo. No sustituye la
-   * evidencia completa de la INE (esa se guarda aparte, en clientes/{id}/evidencias, tipo "INE").
+   * LEGADO (documentos creados antes de la fase 2 del overhaul). Recorte cuadrado del rostro de
+   * 320x320 guardado dentro de este mismo documento — unos 46 KB de base64 por cliente, que la
+   * suscripción de la lista descargaba para TODOS los clientes aunque solo se vieran 20 avatares.
+   * Ya no se escribe: la foto completa vive ahora en la subcolección `clientes/{id}/perfil/foto`
+   * y aquí solo queda la miniatura. Se sigue LEYENDO para no romper los registros viejos, y el
+   * primer guardado de foto de un cliente viejo lo migra solo.
    */
   fotoPerfilDataUrl?: string;
+  /**
+   * Miniatura de 96x96 (~4 KB) del avatar. Es lo único que necesita la tabla de clientes, que la
+   * pinta a 36 px. Vive en el documento padre a propósito: cargarla desde la subcolección
+   * costaría una lectura de Firestore por fila.
+   */
+  fotoPerfilThumbUrl?: string;
+  /**
+   * true si existe `clientes/{id}/perfil/foto`. Permite filtrar "con INE / sin INE" sin traer
+   * ninguna imagen. En documentos legado puede venir ausente: usar `tieneFoto ?? !!fotoPerfilDataUrl`.
+   */
+  tieneFoto?: boolean;
   tipoCliente: TipoCliente;
   estatus: EstatusCliente;
   fechaCreacion: Timestamp;

@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Copy, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { CampoError, propsInvalido } from "@/components/common/CampoError";
+import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -14,11 +16,23 @@ import {
   enviarCorreoRestablecerPassword,
   type EditarUsuarioFormData,
 } from "@/services/usuarioService";
+import { useCierreSeguro } from "@/hooks/useCierreSeguro";
+import { useErroresCampo } from "@/hooks/useErroresCampo";
 import { isValidCorreo } from "@/utils/validators";
 import { modulosDeUsuario } from "@/utils/permisos";
 import { MODULOS_APP, MODULOS_POR_DEFECTO_ROL, MODULO_LABELS, ROL_LABELS, type ModuloApp, type RolUsuario, type Usuario } from "@/types";
 
 const ROLES: RolUsuario[] = ["ADMIN", "OPERADOR_CABINA", "TECNICO"];
+
+/** Los tres campos de texto que se pueden marcar en rojo. */
+type CampoUsuario = "nombre" | "correo" | "password";
+
+/** Cómo se llama cada campo en el aviso, para poder nombrarlo en vez de decir «el marcado en rojo». */
+const ETIQUETAS_CAMPO: Record<CampoUsuario, string> = {
+  nombre: "el nombre completo",
+  correo: "el correo",
+  password: "la contraseña temporal",
+};
 
 /** Contraseña aleatoria de un solo uso para cuando se opta por "enviar correo" — nadie la ve ni la
  *  necesita, la persona establece la suya propia desde el enlace del correo. */
@@ -70,11 +84,16 @@ interface UserFormDialogProps {
 export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved }: UserFormDialogProps) {
   const [form, setForm] = useState<FormState>(VACIO);
   const [guardando, setGuardando] = useState(false);
+  /** true en cuanto la persona toca cualquier campo. Es lo que decide si preguntar al salir. */
+  const [tocado, setTocado] = useState(false);
+  const { errores, mostrar, limpiar, limpiarTodos } = useErroresCampo<CampoUsuario>();
   const esEdicion = !!usuario;
   const esUnoMismo = esEdicion && usuario.uid === uidActual;
 
   useEffect(() => {
     if (!open) return;
+    setTocado(false);
+    limpiarTodos();
     if (usuario) {
       setForm({
         nombre: usuario.nombre,
@@ -88,9 +107,11 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
     } else {
       setForm(VACIO);
     }
-  }, [open, usuario]);
+  }, [open, usuario, limpiarTodos]);
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
+    setTocado(true);
+    limpiar(key as CampoUsuario);
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
@@ -108,22 +129,33 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
     }));
   }
 
-  function validar(): string | null {
-    if (!form.nombre.trim()) return "El nombre es obligatorio.";
+  /** Devuelve TODOS los problemas de una vez, no el primero. */
+  function validar() {
+    const err: Partial<Record<CampoUsuario, string>> = {};
+    if (!form.nombre.trim()) err.nombre = "El nombre es obligatorio.";
     if (!esEdicion) {
-      if (!form.correo.trim() || !isValidCorreo(form.correo)) return "Ingresa un correo válido.";
-      if (!form.enviarCorreoPassword && form.password.trim().length < 6) return "La contraseña debe tener al menos 6 caracteres.";
+      if (!form.correo.trim()) err.correo = "El correo es obligatorio.";
+      else if (!isValidCorreo(form.correo)) err.correo = "Ese correo no parece válido.";
+      if (!form.enviarCorreoPassword && form.password.trim().length < 6) {
+        err.password = "Al menos 6 caracteres.";
+      }
     }
-    return null;
+    return err;
   }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    const error = validar();
-    if (error) {
-      toast.error(error);
+    const err = validar();
+    if (mostrar(err)) {
+      const campos = Object.keys(err);
+      toast.error(
+        campos.length === 1
+          ? `Falta corregir: ${ETIQUETAS_CAMPO[campos[0] as CampoUsuario] ?? campos[0]}.`
+          : `Faltan ${campos.length} campos por corregir.`,
+      );
       return;
     }
+    limpiarTodos();
 
     setGuardando(true);
     try {
@@ -171,10 +203,18 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
     }
   }
 
+  const guarda = useCierreSeguro(tocado && !guardando, onOpenChange);
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
-        <form onSubmit={handleSubmit}>
+    <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
+      <DialogContent className="sm:max-w-xl"
+        // Al abrir, el foco va al primer campo real y no al botón de cerrar.
+        onOpenAutoFocus={(evento) => {
+          evento.preventDefault();
+          document.getElementById("nombre")?.focus();
+        }}
+      >
+        <form onSubmit={handleSubmit} noValidate>
           <DialogHeader>
             <DialogTitle>{esEdicion ? "Editar usuario" : "Nuevo usuario"}</DialogTitle>
             <DialogDescription>
@@ -188,7 +228,14 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5 sm:col-span-2">
                 <Label htmlFor="nombre">Nombre completo *</Label>
-                <Input id="nombre" value={form.nombre} onChange={(e) => update("nombre", e.target.value)} placeholder="Nombre y apellidos" required />
+                <Input
+                  id="nombre"
+                  value={form.nombre}
+                  onChange={(e) => update("nombre", e.target.value)}
+                  placeholder="Nombre y apellidos"
+                  {...propsInvalido("nombre", errores.nombre)}
+                />
+                <CampoError campo="nombre" mensaje={errores.nombre} />
               </div>
 
               <div className="space-y-1.5 sm:col-span-2">
@@ -200,8 +247,9 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
                   onChange={(e) => update("correo", e.target.value)}
                   placeholder="persona@kotan.com"
                   disabled={esEdicion}
-                  required={!esEdicion}
+                  {...propsInvalido("correo", errores.correo)}
                 />
+                <CampoError campo="correo" mensaje={errores.correo} />
                 {esEdicion && (
                   <p className="text-xs text-muted-foreground">
                     El correo no se puede cambiar desde aquí. Si es incorrecto, desactiva esta cuenta y crea una nueva.
@@ -247,8 +295,8 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
               )}
             </div>
 
-            <div className="space-y-2">
-              <Label>Módulos que puede ver</Label>
+            <div className="space-y-2" role="group" aria-labelledby="modulos-label">
+              <Label id="modulos-label">Módulos que puede ver</Label>
               <p className="text-xs text-muted-foreground">
                 Además de esto, el Dashboard siempre es visible, y "Usuarios" solo lo ve el rol Admin. Cambiar el rol arriba reinicia esta
                 selección a lo típico para ese rol — puedes ajustarla después.
@@ -272,8 +320,8 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
             </div>
 
             {!esEdicion && (
-              <div className="space-y-2 rounded-md border p-3">
-                <Label>Contraseña</Label>
+              <div className="space-y-2 rounded-md border p-3" role="group" aria-labelledby="contrasena-label">
+                <Label id="contrasena-label">Contraseña</Label>
                 <div className="flex flex-col gap-2 text-sm">
                   <label className="flex cursor-pointer items-center gap-2">
                     <Checkbox checked={form.enviarCorreoPassword} onCheckedChange={(v) => update("enviarCorreoPassword", v)} />
@@ -294,7 +342,9 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
                         value={form.password}
                         onChange={(e) => update("password", e.target.value)}
                         placeholder="Mínimo 6 caracteres"
+                        {...propsInvalido("password", errores.password)}
                       />
+                      <CampoError campo="password" mensaje={errores.password} />
                     </div>
                     <Button type="button" variant="outline" onClick={() => update("password", generarPasswordLegible())}>
                       Generar
@@ -329,6 +379,13 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
           </DialogFooter>
         </form>
       </DialogContent>
+
+      <ConfirmarDescarte
+        open={guarda.confirmandoDescarte}
+        onOpenChange={guarda.setConfirmandoDescarte}
+        onDescartar={guarda.descartar}
+        que="los datos de la cuenta"
+      />
     </Dialog>
   );
 }

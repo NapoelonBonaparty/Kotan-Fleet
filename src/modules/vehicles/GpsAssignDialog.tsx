@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Loader2, Satellite, Unlink } from "lucide-react";
 import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/context/AuthContext";
 import { desinstalarGpsDeVehiculo, instalarGpsEnVehiculo, listarGpsEnStock } from "@/services/gpsService";
@@ -40,6 +42,10 @@ export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, on
       .finally(() => setCargando(false));
   }, [open, gpsInstalado]);
 
+  /** Quitar un GPS mueve inventario físico y deja un evento en la bitácora, que es inmutable: no
+   *  hay forma de deshacerlo desde la interfaz. Por eso pregunta antes. */
+  const [confirmarQuitar, setConfirmarQuitar] = useState(false);
+
   async function handleAsignar() {
     if (!vehiculo || !seleccionado) return;
     setProcesando(true);
@@ -56,8 +62,17 @@ export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, on
     }
   }
 
+  /** ENTER dentro del diálogo. Solo asigna: quitar un GPS es destructivo y sigue exigiendo el clic
+   *  en su propio botón, que es el que abre la confirmación. */
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (gpsInstalado || procesando || !seleccionado) return;
+    void handleAsignar();
+  }
+
   async function handleQuitar() {
     if (!vehiculo) return;
+    setConfirmarQuitar(false);
     setProcesando(true);
     try {
       await desinstalarGpsDeVehiculo(vehiculo.id, { tecnicoId: firebaseUser?.uid });
@@ -73,8 +88,10 @@ export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, on
   }
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
+        <form onSubmit={handleSubmit} noValidate>
         <DialogHeader>
           <DialogTitle>{gpsInstalado ? "GPS instalado" : "Asignar GPS"}</DialogTitle>
           <DialogDescription>
@@ -106,18 +123,21 @@ export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, on
                 No hay dispositivos GPS en stock. Da de alta inventario en el módulo correspondiente.
               </p>
             ) : (
-              <Select value={seleccionado} onValueChange={setSeleccionado}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecciona un GPS en stock" />
-                </SelectTrigger>
-                <SelectContent>
-                  {enStock.map((d) => (
-                    <SelectItem key={d.id} value={d.id}>
-                      IMEI {d.imei} — {d.marcaModelo}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="space-y-1.5">
+                <Label htmlFor="gpsStock">GPS en stock</Label>
+                <Select value={seleccionado} onValueChange={setSeleccionado}>
+                  <SelectTrigger id="gpsStock">
+                    <SelectValue placeholder="Selecciona un GPS en stock" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {enStock.map((d) => (
+                      <SelectItem key={d.id} value={d.id}>
+                        IMEI {d.imei} — {d.marcaModelo}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             )}
           </div>
         )}
@@ -127,18 +147,38 @@ export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, on
             Cancelar
           </Button>
           {gpsInstalado ? (
-            <Button type="button" variant="destructive" onClick={handleQuitar} disabled={procesando}>
+            <Button type="button" variant="destructive" onClick={() => setConfirmarQuitar(true)} disabled={procesando}>
               {procesando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Unlink className="h-4 w-4" />}
               Quitar GPS
             </Button>
           ) : (
-            <Button type="button" onClick={handleAsignar} disabled={procesando || !seleccionado || enStock.length === 0}>
+            <Button type="submit" disabled={procesando || !seleccionado || enStock.length === 0}>
               {procesando && <Loader2 className="h-4 w-4 animate-spin" />}
               Asignar
             </Button>
           )}
         </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
+
+      <ConfirmDialog
+        open={confirmarQuitar}
+        onOpenChange={setConfirmarQuitar}
+        peligro
+        titulo="Quitar el GPS del vehículo"
+        descripcion={
+          <>
+            El dispositivo <span className="font-mono font-semibold">{gpsInstalado?.imei}</span> dejará de rastrear a{" "}
+            <span className="font-semibold">{vehiculo?.placas}</span> y regresará a stock.
+          </>
+        }
+        aviso="Queda registrado en la bitácora de equipos, que no se puede editar ni borrar. Si fue por error, habrá que volver a instalarlo y quedarán los dos movimientos en el historial."
+        textoConfirmar="Sí, quitar el GPS"
+        textoCancelar="Cancelar"
+        cargando={procesando}
+        onConfirmar={handleQuitar}
+      />
+    </>
   );
 }

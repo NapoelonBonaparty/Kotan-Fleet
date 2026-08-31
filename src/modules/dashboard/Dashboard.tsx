@@ -111,11 +111,16 @@ export default function Dashboard() {
   const [periodoHoy, setPeriodoHoy] = useState<string | null>(null);
 
   useEffect(() => {
-    let fuentesListas = 0;
+    // ANTES esto era un contador que subía en CADA instantánea. Como onSnapshot emite muchas veces
+    // por fuente (caché primero, servidor después, y otra vez con cada cambio), bastaba con que
+    // `pagos` emitiera seis veces antes de que llegaran clientes y vehículos para que la pantalla se
+    // diera por cargada estando vacía. Con un Set se marca UNA vez por fuente, pase lo que pase.
+    // Es el mismo patrón que ya usaba ReportsPage.
+    const fuentesListas = new Set<string>();
     const TOTAL_FUENTES = 6;
-    function marcarLista() {
-      fuentesListas += 1;
-      if (fuentesListas >= TOTAL_FUENTES) setCargando(false);
+    function marcarLista(fuente: string) {
+      fuentesListas.add(fuente);
+      if (fuentesListas.size >= TOTAL_FUENTES) setCargando(false);
     }
     function manejarError(error: unknown) {
       console.error(error);
@@ -123,29 +128,29 @@ export default function Dashboard() {
 
     const unsubClientes = subscribeClientes((data) => {
       setClientes(data);
-      marcarLista();
+      marcarLista("clientes");
     }, manejarError);
     const unsubVehiculos = subscribeVehiculos((data) => {
       setVehiculos(data);
-      marcarLista();
+      marcarLista("vehiculos");
     }, manejarError);
     const unsubDispositivos = subscribeDispositivosGps((data) => {
       setDispositivos(data);
-      marcarLista();
+      marcarLista("dispositivos");
     }, manejarError);
     const unsubMantenimientos = subscribeMantenimientos((data) => {
       setMantenimientos(data);
       setHoraCorte(Date.now());
-      marcarLista();
+      marcarLista("mantenimientos");
     }, manejarError);
     const unsubHistorial = subscribeHistorialTraspasos((data) => {
       setHistorial(data);
-      marcarLista();
+      marcarLista("historial");
     }, manejarError);
     const unsubPagos = subscribePagos((data) => {
       setPagos(data);
       setPeriodoHoy(periodoDeFecha(new Date()));
-      marcarLista();
+      marcarLista("pagos");
     }, manejarError);
     listarStaffActivo().then(setTecnicos).catch(manejarError);
 
@@ -287,7 +292,12 @@ export default function Dashboard() {
                         <span className="font-medium">{cantidad}</span>
                       </div>
                       <div className="h-2 overflow-hidden rounded-full bg-muted">
-                        <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${porcentaje}%` }} />
+                        {/* scaleX y no width: `width` recalcula el layout en cada fotograma; una transformación se
+                            queda en el compositor. El origen a la izquierda hace que crezca desde ahí. */}
+                        <div
+                          className="h-full w-full origin-left rounded-full bg-primary transition-transform duration-normal ease-out"
+                          style={{ transform: `scaleX(${porcentaje / 100})` }}
+                        />
                       </div>
                     </div>
                   );

@@ -1,7 +1,11 @@
+import { useState } from "react";
 import { FileSpreadsheet, FileText, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { FilaMostrarMas } from "@/components/common/FilaMostrarMas";
+import { usePaginacion } from "@/hooks/usePaginacion";
 
 interface ReportTableProps {
   /** Encabezados de columna — se usan tanto para la tabla en pantalla como para el archivo exportado. */
@@ -10,8 +14,9 @@ interface ReportTableProps {
   filas: (string | number)[][];
   cargando: boolean;
   vacioMensaje: string;
-  onExportarPDF: () => void;
-  onExportarExcel: () => void;
+  /** Puede tardar: el motor de exportación (jspdf/xlsx) se descarga en el primer clic. */
+  onExportarPDF: () => void | Promise<void>;
+  onExportarExcel: () => void | Promise<void>;
 }
 
 /**
@@ -20,6 +25,26 @@ interface ReportTableProps {
  */
 export function ReportTable({ columnas, filas, cargando, vacioMensaje, onExportarPDF, onExportarExcel }: ReportTableProps) {
   const sinDatos = !cargando && filas.length === 0;
+  /** Reportes puede traer 3,000 filas; se pintan por tandas. La exportación usa SIEMPRE `filas`
+   *  completo, no lo visible: «lo que ves es lo que exportas» se refiere a los filtros, no a la
+   *  cantidad que quepa en pantalla. */
+  const paginacion = usePaginacion(filas);
+  /** Cuál de los dos botones está trabajando. El primer clic además descarga ~1.2 MB de librería,
+   *  así que sin señal parecía que no había pasado nada. */
+  const [exportando, setExportando] = useState<"excel" | "pdf" | null>(null);
+
+  async function exportar(cual: "excel" | "pdf", accion: () => void | Promise<void>) {
+    if (exportando) return;
+    setExportando(cual);
+    try {
+      await accion();
+    } catch (error) {
+      console.error(error);
+      toast.error("No se pudo generar el archivo. Intenta de nuevo.");
+    } finally {
+      setExportando(null);
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -28,12 +53,22 @@ export function ReportTable({ columnas, filas, cargando, vacioMensaje, onExporta
           {cargando ? "Cargando…" : `${filas.length} registro${filas.length === 1 ? "" : "s"} con los filtros actuales.`}
         </p>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={onExportarExcel} disabled={cargando || sinDatos}>
-            <FileSpreadsheet className="h-4 w-4" />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void exportar("excel", onExportarExcel)}
+            disabled={cargando || sinDatos || exportando !== null}
+          >
+            {exportando === "excel" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />}
             Excel
           </Button>
-          <Button variant="outline" size="sm" onClick={onExportarPDF} disabled={cargando || sinDatos}>
-            <FileText className="h-4 w-4" />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void exportar("pdf", onExportarPDF)}
+            disabled={cargando || sinDatos || exportando !== null}
+          >
+            {exportando === "pdf" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
             PDF
           </Button>
         </div>
@@ -66,15 +101,16 @@ export function ReportTable({ columnas, filas, cargando, vacioMensaje, onExporta
               </TableRow>
             )}
             {!cargando &&
-              filas.map((fila, i) => (
+              paginacion.visibles.map((fila, i) => (
                 <TableRow key={i}>
                   {fila.map((valor, j) => (
-                    <TableCell key={j} className="whitespace-nowrap text-sm">
+                    <TableCell key={j} className="text-sm">
                       {valor}
                     </TableCell>
                   ))}
                 </TableRow>
               ))}
+            <FilaMostrarMas columnas={columnas.length} paginacion={paginacion} que="registros" />
           </TableBody>
         </Table>
       </div>

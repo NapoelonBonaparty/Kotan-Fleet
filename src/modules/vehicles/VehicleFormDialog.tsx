@@ -2,12 +2,16 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { Camera, ImagePlus, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { CampoError, propsInvalido } from "@/components/common/CampoError";
+import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/context/AuthContext";
+import { useCierreSeguro } from "@/hooks/useCierreSeguro";
+import { useErroresCampo } from "@/hooks/useErroresCampo";
 import { COLLECTIONS } from "@/lib/collections";
 import { MARCA_OTRA, MARCAS_VEHICULO, MODELO_OTRO, MODELOS_POR_MARCA } from "@/data/vehiculosCatalogo";
 import { EvidenciasSection, type GrupoEvidencia } from "@/modules/clients/EvidenciasSection";
@@ -15,11 +19,12 @@ import { subirEvidenciaComprimida } from "@/services/evidenciaService";
 import { leerPlacaDesdeImagen } from "@/services/plateOcrService";
 import { actualizarVehiculo, crearVehiculo, placaExists, type VehiculoFormData } from "@/services/vehiculoService";
 import { decodeVin } from "@/services/vinService";
+import { hoyISO } from "@/utils/format";
 import { isValidPlaca, isValidVin, normalizePlaca } from "@/utils/validators";
 import type { CompressedImage } from "@/utils/imageCompression";
+import { TIPO_VEHICULO_LABELS, TIPOS_VEHICULO } from "@/types";
 import type { Cliente, EstatusVehiculo, TipoVehiculo, Vehiculo } from "@/types";
 
-const TIPOS_VEHICULO: TipoVehiculo[] = ["Taxi", "Particular", "Camion", "Moto", "Otro"];
 const ANIO_ACTUAL = new Date().getFullYear();
 
 const GRUPOS_EVIDENCIAS_VEHICULO: GrupoEvidencia[] = [
@@ -52,10 +57,17 @@ interface VehicleFormDialogProps {
   onSaved?: () => void;
 }
 
+type CampoVehiculo = "placas" | "marca" | "modelo" | "anio" | "clienteId" | "numeroSerieVin";
+
 export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSaved }: VehicleFormDialogProps) {
   const { firebaseUser } = useAuth();
   const [form, setForm] = useState<VehiculoFormData>(vacio());
   const [guardando, setGuardando] = useState(false);
+  /** true en cuanto la persona toca cualquier campo. Es lo que decide si preguntar al salir. */
+  const [tocado, setTocado] = useState(false);
+  /** Errores campo por campo. Antes se devolvía el primero en un toast: había que reenviar una vez
+   *  por cada problema para irlos descubriendo de uno en uno. */
+  const { errores, mostrar, limpiar, limpiarTodos } = useErroresCampo<CampoVehiculo>();
   /** Id del vehículo recién creado en esta misma sesión del diálogo, para mostrar Evidencias sin cerrar. */
   const [vehiculoCreadoId, setVehiculoCreadoId] = useState<string | null>(null);
   const esEdicion = !!vehiculo;
@@ -73,10 +85,15 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
   // evidencia hasta que el vehículo se guarde de verdad (crear o editar).
   const [leyendoPlaca, setLeyendoPlaca] = useState(false);
   const [placaEvidencia, setPlacaEvidencia] = useState<{ comprimida: CompressedImage } | null>(null);
+  /** Tope de "Cobra desde": una fecha futura apagaba la facturación del vehículo en silencio. */
+  const [topeFecha, setTopeFecha] = useState(hoyISO);
   const placaInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
+    setTocado(false);
+    setTopeFecha(hoyISO());
+    limpiarTodos();
 
     if (vehiculo) {
       setForm({
@@ -113,9 +130,11 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
 
     setVehiculoCreadoId(null);
     setPlacaEvidencia(null);
-  }, [open, vehiculo]);
+  }, [open, vehiculo, limpiarTodos]);
 
   function update<K extends keyof VehiculoFormData>(key: K, value: VehiculoFormData[K]) {
+    setTocado(true);
+    limpiar(key as CampoVehiculo);
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
@@ -232,30 +251,41 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
     }
   }
 
-  async function validar(): Promise<string | null> {
-    if (!form.placas.trim()) return "Las placas son obligatorias.";
-    if (!isValidPlaca(form.placas)) return "Las placas no tienen un formato válido.";
-    if (!form.marca.trim()) return "La marca es obligatoria.";
-    if (!form.modelo.trim()) return "El modelo es obligatorio.";
-    if (!form.clienteId) return "Selecciona el cliente propietario.";
-    if (form.anio < 1980 || form.anio > ANIO_ACTUAL + 1) return "El año no parece válido.";
-    if (form.numeroSerieVin && !isValidVin(form.numeroSerieVin)) return "El VIN no tiene un formato válido (17 caracteres, sin I/O/Q).";
+  /** Devuelve TODOS los problemas de una vez, no el primero. */
+  async function validar(): Promise<Partial<Record<CampoVehiculo, string>>> {
+    const err: Partial<Record<CampoVehiculo, string>> = {};
+    if (!form.placas.trim()) err.placas = "Las placas son obligatorias.";
+    else if (!isValidPlaca(form.placas)) err.placas = "Entre 5 y 8 caracteres, sin espacios.";
+    if (!form.marca.trim()) err.marca = "La marca es obligatoria.";
+    if (!form.modelo.trim()) err.modelo = "El modelo es obligatorio.";
+    if (!form.clienteId) err.clienteId = "Selecciona el cliente propietario.";
+    if (form.anio < 1980 || form.anio > ANIO_ACTUAL + 1) err.anio = `Debe estar entre 1980 y ${ANIO_ACTUAL + 1}.`;
+    if (form.numeroSerieVin && !isValidVin(form.numeroSerieVin)) {
+      err.numeroSerieVin = "17 caracteres alfanuméricos, sin las letras I, O ni Q.";
+    }
 
-    const yaExiste = await placaExists(form.placas, vehiculo?.id);
-    if (yaExiste) return "Ya existe otro vehículo con esas placas.";
-
-    return null;
+    // La consulta a Firestore solo se hace si lo demás ya está bien: no tiene caso cobrar una
+    // lectura para un formulario que de todos modos no se va a guardar.
+    if (Object.keys(err).length === 0 && (await placaExists(form.placas, vehiculo?.id))) {
+      err.placas = "Ya existe otro vehículo con esas placas.";
+    }
+    return err;
   }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setGuardando(true);
     try {
-      const error = await validar();
-      if (error) {
-        toast.error(error);
+      const err = await validar();
+      if (mostrar(err)) {
+        toast.error(
+          Object.keys(err).length === 1
+            ? "Falta corregir un campo."
+            : `Faltan ${Object.keys(err).length} campos por corregir.`,
+        );
         return;
       }
+      limpiarTodos();
 
       const datosLimpios: VehiculoFormData = {
         ...form,
@@ -287,10 +317,18 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
     }
   }
 
+  const guarda = useCierreSeguro(tocado && !guardando, onOpenChange);
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <form onSubmit={handleSubmit}>
+    <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
+      <DialogContent
+        // Al abrir, el foco va al primer campo real y no al botón de cerrar: quien captura empieza escribiendo.
+        onOpenAutoFocus={(evento) => {
+          evento.preventDefault();
+          document.getElementById("placas")?.focus();
+        }}
+      >
+        <form onSubmit={handleSubmit} noValidate>
           <DialogHeader>
             <DialogTitle>{esEdicion ? "Editar vehículo" : vehiculoCreadoId ? "Vehículo creado" : "Nuevo vehículo"}</DialogTitle>
             <DialogDescription>
@@ -313,7 +351,7 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                     onChange={(e) => update("placas", e.target.value.toUpperCase())}
                     placeholder="ABC1234"
                     className="flex-1 uppercase"
-                    required
+                    {...propsInvalido("placas", errores.placas)}
                   />
                   <Button
                     type="button"
@@ -327,6 +365,7 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                   </Button>
                 </div>
                 <input ref={placaInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={onPlacaFotoChange} />
+                <CampoError campo="placas" mensaje={errores.placas} />
                 <p className="text-xs text-muted-foreground">Puedes tomarle una foto a la placa para intentar leerla — siempre revisa el resultado.</p>
               </div>
 
@@ -338,7 +377,7 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
               <div className="space-y-1.5">
                 <Label htmlFor="marca">Marca *</Label>
                 <Select value={marcaSeleccion} onValueChange={onMarcaSeleccionChange}>
-                  <SelectTrigger id="marca">
+                  <SelectTrigger id="marca" {...propsInvalido("marca", errores.marca)}>
                     <SelectValue placeholder="Selecciona una marca" />
                   </SelectTrigger>
                   <SelectContent>
@@ -356,9 +395,9 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                     onChange={(e) => onMarcaPersonalizadaChange(e.target.value)}
                     placeholder="Escribe la marca"
                     className="mt-1.5"
-                    required
                   />
                 )}
+                <CampoError campo="marca" mensaje={errores.marca} />
               </div>
 
               <div className="space-y-1.5">
@@ -366,7 +405,7 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                 {marcaSeleccion && marcaSeleccion !== MARCA_OTRA ? (
                   <>
                     <Select value={modeloSeleccion} onValueChange={onModeloSeleccionChange}>
-                      <SelectTrigger id="modelo">
+                      <SelectTrigger id="modelo" {...propsInvalido("modelo", errores.modelo)}>
                         <SelectValue placeholder="Selecciona un modelo" />
                       </SelectTrigger>
                       <SelectContent>
@@ -384,7 +423,6 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                         onChange={(e) => onModeloPersonalizadaChange(e.target.value)}
                         placeholder="Escribe el modelo"
                         className="mt-1.5"
-                        required
                       />
                     )}
                   </>
@@ -395,9 +433,10 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                     onChange={(e) => onModeloPersonalizadaChange(e.target.value)}
                     placeholder={marcaSeleccion ? "Escribe el modelo" : "Primero elige la marca"}
                     disabled={!marcaSeleccion}
-                    required
+                    {...propsInvalido("modelo", errores.modelo)}
                   />
                 )}
+                <CampoError campo="modelo" mensaje={errores.modelo} />
               </div>
 
               <div className="space-y-1.5">
@@ -405,11 +444,16 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                 <Input
                   id="anio"
                   type="number"
-                  value={form.anio}
-                  onChange={(e) => update("anio", Number(e.target.value))}
+                  // Antes era `Number(e.target.value)`: al borrar el contenido, Number("") es 0 y el
+                  // campo volvía a pintar literalmente «0». El de kilometraje, dos secciones abajo,
+                  // ya lo hacía bien — es el patrón que se copió.
+                  value={form.anio || ""}
+                  onChange={(e) => update("anio", e.target.value ? Number(e.target.value) : 0)}
                   min={1980}
                   max={ANIO_ACTUAL + 1}
+                  {...propsInvalido("anio", errores.anio)}
                 />
+                <CampoError campo="anio" mensaje={errores.anio} />
               </div>
 
               <div className="space-y-1.5">
@@ -426,7 +470,7 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                   <SelectContent>
                     {TIPOS_VEHICULO.map((t) => (
                       <SelectItem key={t} value={t}>
-                        {t}
+                        {TIPO_VEHICULO_LABELS[t]}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -452,7 +496,7 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
               <div className="space-y-1.5 sm:col-span-2">
                 <Label htmlFor="clienteId">Cliente propietario *</Label>
                 <Select value={form.clienteId} onValueChange={(v) => update("clienteId", v)}>
-                  <SelectTrigger id="clienteId">
+                  <SelectTrigger id="clienteId" {...propsInvalido("clienteId", errores.clienteId)}>
                     <SelectValue placeholder="Selecciona un cliente" />
                   </SelectTrigger>
                   <SelectContent>
@@ -464,8 +508,9 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                     ))}
                   </SelectContent>
                 </Select>
+                <CampoError campo="clienteId" mensaje={errores.clienteId} />
                 {clientes.length === 0 && (
-                  <p className="text-xs text-warning-foreground">No hay clientes activos. Crea uno primero en el módulo de Clientes.</p>
+                  <p className="text-xs text-warning">No hay clientes activos. Crea uno primero en el módulo de Clientes.</p>
                 )}
               </div>
 
@@ -478,7 +523,9 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                   onBlur={() => void onVinBlur()}
                   className="uppercase"
                   maxLength={17}
+                  {...propsInvalido("numeroSerieVin", errores.numeroSerieVin)}
                 />
+                <CampoError campo="numeroSerieVin" mensaje={errores.numeroSerieVin} />
                 <p className="text-xs text-muted-foreground">Si pones el VIN completo (17 caracteres), intentamos completar marca/modelo/año.</p>
               </div>
 
@@ -516,9 +563,13 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                       id="fechaInicioCobro"
                       type="date"
                       value={form.fechaInicioCobroStr}
+                      max={topeFecha}
                       onChange={(e) => update("fechaInicioCobroStr", e.target.value)}
                     />
-                    <p className="text-xs text-muted-foreground">Vacío = se usa la fecha en que se registró el vehículo.</p>
+                    <p className="text-xs text-muted-foreground">
+                      Vacío = se usa la fecha en que se registró el vehículo. No puede ser futura: mientras no llegue
+                      esa fecha, el vehículo no genera ningún adeudo.
+                    </p>
                   </div>
                 </div>
               </div>
@@ -548,6 +599,13 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
           </DialogFooter>
         </form>
       </DialogContent>
+
+      <ConfirmarDescarte
+        open={guarda.confirmandoDescarte}
+        onOpenChange={guarda.setConfirmandoDescarte}
+        onDescartar={guarda.descartar}
+        que="los datos del vehículo"
+      />
     </Dialog>
   );
 }

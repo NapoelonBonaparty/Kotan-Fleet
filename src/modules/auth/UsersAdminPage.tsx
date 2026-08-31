@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { Loader2, Mail, Pencil, Plus, Power, PowerOff, Search } from "lucide-react";
 import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { Badge } from "@/components/ui/badge";
+import { BadgeEstatus } from "@/components/common/BadgeEstatus";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -13,6 +15,7 @@ import { useAuth } from "@/context/AuthContext";
 import { UserFormDialog } from "@/modules/auth/UserFormDialog";
 import { enviarCorreoRestablecerPassword, setActivoUsuario, subscribeUsuarios } from "@/services/usuarioService";
 import { modulosDeUsuario } from "@/utils/permisos";
+import { incluyeTexto, normalizarTexto } from "@/utils/format";
 import { MODULO_LABELS, ROL_LABELS, type RolUsuario, type Usuario } from "@/types";
 
 type FiltroRol = "Todos" | RolUsuario;
@@ -36,6 +39,10 @@ export default function UsersAdminPage() {
 
   const [dialogAbierto, setDialogAbierto] = useState(false);
   const [usuarioEditando, setUsuarioEditando] = useState<Usuario | null>(null);
+  /** Desactivar deja a alguien fuera del sistema al instante. Reactivar no le hace daño a nadie, así
+   *  que solo se pregunta al desactivar — la fricción se pone donde está la consecuencia. */
+  const [usuarioParaDesactivar, setUsuarioParaDesactivar] = useState<Usuario | null>(null);
+  const [cambiandoActivo, setCambiandoActivo] = useState(false);
 
   useEffect(() => {
     const unsub = subscribeUsuarios(
@@ -53,12 +60,12 @@ export default function UsersAdminPage() {
   }, []);
 
   const usuariosFiltrados = useMemo(() => {
-    const texto = busqueda.trim().toLowerCase();
+    const texto = normalizarTexto(busqueda);
     return usuarios.filter((u) => {
       if (filtroRol !== "Todos" && u.rol !== filtroRol) return false;
       if (filtroEstatus !== "Todos" && (u.activo ? "Activo" : "Inactivo") !== filtroEstatus) return false;
       if (!texto) return true;
-      return u.nombre.toLowerCase().includes(texto) || u.correo.toLowerCase().includes(texto);
+      return incluyeTexto(u.nombre, texto) || incluyeTexto(u.correo, texto);
     });
   }, [usuarios, busqueda, filtroRol, filtroEstatus]);
 
@@ -72,13 +79,25 @@ export default function UsersAdminPage() {
     setDialogAbierto(true);
   }
 
+  function pedirAlternarActivo(usuario: Usuario) {
+    if (usuario.activo) {
+      setUsuarioParaDesactivar(usuario);
+      return;
+    }
+    void alternarActivo(usuario);
+  }
+
   async function alternarActivo(usuario: Usuario) {
+    setCambiandoActivo(true);
     try {
       await setActivoUsuario(usuario.uid, !usuario.activo);
       toast.success(usuario.activo ? `${usuario.nombre} fue desactivado.` : `${usuario.nombre} fue reactivado.`);
+      setUsuarioParaDesactivar(null);
     } catch (error) {
       console.error(error);
       toast.error("No se pudo cambiar el estatus de la cuenta.");
+    } finally {
+      setCambiandoActivo(false);
     }
   }
 
@@ -143,7 +162,8 @@ export default function UsersAdminPage() {
           </div>
 
           <div className="overflow-x-auto rounded-md border">
-            <Table>
+            {/* Nombre|Correo|Rol|Módulos|Estatus|Acciones -> móvil: Nombre|Estatus|Acciones */}
+            <Table className="col-movil-2 col-movil-3 col-tableta-4">
               <TableHeader>
                 <TableRow>
                   <TableHead>Nombre</TableHead>
@@ -193,7 +213,7 @@ export default function UsersAdminPage() {
                           </div>
                         </TableCell>
                         <TableCell>
-                          <Badge variant={u.activo ? "success" : "secondary"}>{u.activo ? "Activo" : "Inactivo"}</Badge>
+                          <BadgeEstatus texto={u.activo ? "Activo" : "Inactivo"} tono={u.activo ? "activo" : "inactivo"} />
                         </TableCell>
                         <TableCell className="text-right">
                           <Button variant="ghost" size="icon" onClick={() => enviarCorreo(u)} disabled={enviandoCorreo} title="Enviar correo de contraseña">
@@ -203,8 +223,8 @@ export default function UsersAdminPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            onClick={() => alternarActivo(u)}
-                            disabled={esUnoMismo}
+                            onClick={() => pedirAlternarActivo(u)}
+                            disabled={esUnoMismo || cambiandoActivo}
                             title={esUnoMismo ? "No puedes desactivar tu propia cuenta" : u.activo ? "Desactivar" : "Reactivar"}
                           >
                             {u.activo ? <PowerOff className="h-4 w-4" /> : <Power className="h-4 w-4" />}
@@ -225,6 +245,23 @@ export default function UsersAdminPage() {
       </Card>
 
       <UserFormDialog open={dialogAbierto} onOpenChange={setDialogAbierto} usuario={usuarioEditando} uidActual={usuarioActual?.uid} />
+
+      <ConfirmDialog
+        open={!!usuarioParaDesactivar}
+        onOpenChange={(abierto) => !abierto && setUsuarioParaDesactivar(null)}
+        peligro
+        titulo="Desactivar la cuenta"
+        descripcion={
+          <>
+            <span className="font-semibold">{usuarioParaDesactivar?.nombre}</span> dejará de poder entrar a KOTAN Fleet
+            de inmediato, incluso si ya tiene la sesión abierta.
+          </>
+        }
+        aviso="No se borra nada: la cuenta se puede reactivar desde esta misma pantalla cuando haga falta."
+        textoConfirmar="Sí, desactivar"
+        cargando={cambiandoActivo}
+        onConfirmar={() => usuarioParaDesactivar && void alternarActivo(usuarioParaDesactivar)}
+      />
     </PageContainer>
   );
 }

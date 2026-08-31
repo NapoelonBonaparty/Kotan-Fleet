@@ -1,5 +1,5 @@
 import { isValidCurp } from "@/utils/validators";
-import { compressImageToDataUrl, type CompressedImage } from "@/utils/imageCompression";
+import { bytesEnFirestore, bytesReales, compressImageToDataUrl, type CompressedImage } from "@/utils/imageCompression";
 
 /**
  * Lectura de credenciales INE/IFE a partir de una foto, usando Google Cloud Vision API
@@ -130,12 +130,18 @@ async function recortarRostro(dataUrlOrigen: string, vertices: VisionVertex[]): 
   ctx.drawImage(img, sx, sy, sw, sh, 0, 0, SALIDA, SALIDA);
 
   const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-  const bytes = Math.ceil(((dataUrl.split(",")[1]?.length ?? 0) * 3) / 4);
-  return { dataUrl, bytes, contentType: "image/jpeg", width: SALIDA, height: SALIDA };
+  return {
+    dataUrl,
+    bytes: bytesReales(dataUrl),
+    bytesBase64: bytesEnFirestore(dataUrl),
+    contentType: "image/jpeg",
+    width: SALIDA,
+    height: SALIDA,
+  };
 }
 
 export async function leerIneDesdeImagen(file: File): Promise<LecturaIne> {
-  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "AIzaSyDmhlM_tmtp_IRUuXlGinSXA-thHSaiuAM";
+  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
   if (!apiKey) {
     throw new Error("VITE_GOOGLE_MAPS_API_KEY no está configurada; no se puede escanear la INE automáticamente.");
   }

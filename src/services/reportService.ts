@@ -1,68 +1,35 @@
 /**
- * Helpers genéricos para exportar tablas a PDF y Excel desde el módulo de Reportes.
+ * Cara pública de la exportación de reportes. **No importa jspdf ni xlsx**: los trae con
+ * import() dinámico desde `reportExporters.ts` en el momento del clic.
  *
- * A propósito no conocen nada del dominio (Vehículos, Clientes, GPS…) — reciben encabezados y
- * filas ya formateadas como texto/número, y solo arman el archivo. Cada pestaña de Reportes
- * decide qué columnas y qué filas exportar (normalmente las mismas que ya se ven filtradas en
- * pantalla, para que "lo que ves es lo que exportas").
+ * Antes las nueve páginas y las dos librerías entraban en el bundle inicial: todo el que abría el
+ * login descargaba ~1.2 MB de código de exportación que quizá nunca iba a usar.
  */
-import { jsPDF } from "jspdf";
-import autoTable from "jspdf-autotable";
-import * as XLSX from "xlsx";
+import { hoyISO } from "@/utils/format";
 
-const PIE_REPORTE = "KOTAN Fleet — KOTAN Seguridad Digital";
-
-function conExtension(nombre: string, extension: string): string {
-  return nombre.toLowerCase().endsWith(`.${extension}`) ? nombre : `${nombre}.${extension}`;
+export async function exportarPDF(
+  titulo: string,
+  columnas: string[],
+  filas: (string | number)[][],
+  nombreArchivo: string,
+): Promise<void> {
+  const { generarPDF } = await import("@/services/reportExporters");
+  generarPDF(titulo, columnas, filas, nombreArchivo);
 }
 
-function subtitulo(totalFilas: number): string {
-  const fecha = new Date().toLocaleString("es-MX", { dateStyle: "medium", timeStyle: "short" });
-  return `${PIE_REPORTE} · Generado ${fecha} · ${totalFilas} registro${totalFilas === 1 ? "" : "s"}`;
+export async function exportarExcel(
+  hojaNombre: string,
+  columnas: string[],
+  filas: (string | number)[][],
+  nombreArchivo: string,
+): Promise<void> {
+  const { generarExcel } = await import("@/services/reportExporters");
+  generarExcel(hojaNombre, columnas, filas, nombreArchivo);
 }
 
-/**
- * Exporta una tabla simple a PDF: título, subtítulo con fecha/conteo, y la tabla con
- * jspdf-autotable (que ya maneja el salto de página solo si la tabla no cabe en una hoja).
- * Usa orientación horizontal cuando hay muchas columnas, para que no queden apretadas.
- */
-export function exportarPDF(titulo: string, columnas: string[], filas: (string | number)[][], nombreArchivo: string): void {
-  const doc = new jsPDF({ orientation: columnas.length > 5 ? "landscape" : "portrait", unit: "mm" });
-
-  doc.setFontSize(14);
-  doc.text(titulo, 14, 15);
-  doc.setFontSize(9);
-  doc.setTextColor(120);
-  doc.text(subtitulo(filas.length), 14, 21);
-
-  autoTable(doc, {
-    head: [columnas],
-    body: filas,
-    startY: 26,
-    styles: { fontSize: 8, cellPadding: 2.5, overflow: "linebreak" },
-    headStyles: { fillColor: [30, 41, 59] },
-    alternateRowStyles: { fillColor: [246, 247, 249] },
-  });
-
-  doc.save(conExtension(nombreArchivo, "pdf"));
-}
-
-/** Exporta una tabla simple a un archivo Excel (.xlsx) de una sola hoja, con columnas autoajustadas. */
-export function exportarExcel(hojaNombre: string, columnas: string[], filas: (string | number)[][], nombreArchivo: string): void {
-  const ws = XLSX.utils.aoa_to_sheet([columnas, ...filas]);
-  ws["!cols"] = columnas.map((encabezado, i) => {
-    const maxLargo = Math.max(encabezado.length, ...filas.map((fila) => String(fila[i] ?? "").length));
-    return { wch: Math.min(Math.max(maxLargo + 2, 10), 40) };
-  });
-
-  const wb = XLSX.utils.book_new();
-  // Excel limita el nombre de hoja a 31 caracteres.
-  XLSX.utils.book_append_sheet(wb, ws, hojaNombre.slice(0, 31));
-  XLSX.writeFile(wb, conExtension(nombreArchivo, "xlsx"));
-}
-
-/** Nombre de archivo con la fecha de hoy, ej. "vehiculos_2026-08-25". */
+/** Nombre de archivo con la fecha de hoy, ej. "vehiculos_2026-08-25".
+ *  hoyISO() y no toISOString(): este último trabaja en UTC y en Comitán (UTC-6) devuelve la fecha
+ *  de MAÑANA a partir de las 6 de la tarde — el archivo salía fechado un día adelante. */
 export function nombreConFecha(base: string): string {
-  const hoy = new Date().toISOString().slice(0, 10);
-  return `${base}_${hoy}`;
+  return `${base}_${hoyISO()}`;
 }

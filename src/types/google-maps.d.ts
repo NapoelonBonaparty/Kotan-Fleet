@@ -53,10 +53,20 @@ declare namespace google.maps {
     setMap(map: Map | null): void;
     getPosition(): LatLngLiteral | undefined;
     addListener(eventName: string, handler: () => void): MapsEventListener;
+    // Necesarios para actualizar un pin EN SITIO en vez de destruirlo y volver a crearlo en cada
+    // snapshot de Firestore (ver PROJECT_SPEC §9.22).
+    setPosition(latLng: LatLngLiteral): void;
+    setTitle(title: string | null): void;
+    setLabel(label: string | MarkerLabel | null): void;
   }
 
   interface MapsEventListener {
     remove(): void;
+  }
+
+  namespace event {
+    /** Suelta los listeners de un objeto antes de tirarlo, para no dejar fugas. */
+    function clearInstanceListeners(instance: object): void;
   }
 
   interface InfoWindowOptions {

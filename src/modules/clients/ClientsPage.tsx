@@ -21,8 +21,13 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { useNavigate } from "react-router-dom";
+
+import { ConfirmDialog } from "@/components/common/ConfirmDialog";
+import { useExpedienteEnUrl, useFiltroEnUrl } from "@/hooks/useUrlEstado";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { Badge } from "@/components/ui/badge";
+import { BadgeEstatus } from "@/components/common/BadgeEstatus";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -36,10 +41,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { FilaMostrarMas } from "@/components/common/FilaMostrarMas";
+import { usePaginacion } from "@/hooks/usePaginacion";
 import { ClientDetailDialog } from "@/modules/clients/ClientDetailDialog";
 import { ClientFormDialog } from "@/modules/clients/ClientFormDialog";
-import { eliminarCliente, setEstatusCliente, subscribeClientes } from "@/services/clienteService";
+import { avatarInmediato, clienteTieneFoto, eliminarCliente, setEstatusCliente, subscribeClientes } from "@/services/clienteService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
+import { coincideTelefono, incluyeTexto, normalizarTexto } from "@/utils/format";
 import type { Cliente, EstatusCliente, TipoCliente, Vehiculo } from "@/types";
 
 const TIPO_BADGE: Record<TipoCliente, string> = {
@@ -53,20 +61,32 @@ type FiltroTipo = "Todos" | TipoCliente;
 type FiltroDocumentacion = "Todos" | "ConINE" | "SinINE" | "Geolocalizado" | "SinGeolocalizar" | "ConVehiculos" | "SinVehiculos";
 
 export default function ClientsPage() {
+  const navigate = useNavigate();
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
   const [cargando, setCargando] = useState(true);
 
   // Filtros con valor por defecto "Todos"
-  const [busqueda, setBusqueda] = useState("");
-  const [filtroEstatus, setFiltroEstatus] = useState<FiltroEstatus>("Todos");
-  const [filtroTipo, setFiltroTipo] = useState<FiltroTipo>("Todos");
-  const [filtroDoc, setFiltroDoc] = useState<FiltroDocumentacion>("Todos");
+  // Los filtros viven en la URL: así sobreviven a ir y volver, a recargar, y la vista filtrada se
+  // puede compartir tal cual. Ver src/hooks/useUrlEstado.ts.
+  const [busqueda, setBusqueda] = useFiltroEnUrl<string>("q", "");
+  const [filtroEstatus, setFiltroEstatus] = useFiltroEnUrl<FiltroEstatus>("estatus", "Todos");
+  const [filtroTipo, setFiltroTipo] = useFiltroEnUrl<FiltroTipo>("tipo", "Todos");
+  const [filtroDoc, setFiltroDoc] = useFiltroEnUrl<FiltroDocumentacion>("doc", "Todos");
 
   const [dialogAbierto, setDialogAbierto] = useState(false);
   const [clienteEditando, setClienteEditando] = useState<Cliente | null>(null);
-  const [clienteViendoDetalle, setClienteViendoDetalle] = useState<Cliente | null>(null);
+  /** Expediente abierto = `?expediente=<id>`. Se resuelve contra la lista viva, así que además deja
+   *  de ser una foto congelada (ver la nota en useUrlEstado.ts). */
+  const expediente = useExpedienteEnUrl(clientes);
+  const clienteViendoDetalle = expediente.seleccionado;
+  /** A qué expediente volver cuando se cierre el formulario de edición. */
+  const [volverAlExpediente, setVolverAlExpediente] = useState<string | null>(null);
   const [clienteParaEliminar, setClienteParaEliminar] = useState<Cliente | null>(null);
+  /** Desactivar saca al cliente de las listas activas; reactivar no le hace daño a nadie. Se
+   *  pregunta solo al desactivar. `cambiandoEstatus` además bloquea el doble clic. */
+  const [clienteParaDesactivar, setClienteParaDesactivar] = useState<Cliente | null>(null);
+  const [cambiandoEstatus, setCambiandoEstatus] = useState(false);
   const [eliminando, setEliminando] = useState(false);
 
   useEffect(() => {
@@ -126,7 +146,7 @@ export default function ClientsPage() {
   }
 
   const clientesFiltrados = useMemo(() => {
-    const texto = busqueda.trim().toLowerCase();
+    const texto = normalizarTexto(busqueda);
 
     return clientes.filter((c) => {
       // 1. Filtro de Estatus
@@ -137,7 +157,7 @@ export default function ClientsPage() {
 
       // 3. Filtro de Documentación / Operativo
       if (filtroDoc !== "Todos") {
-        const tieneIne = Boolean(c.fotoPerfilDataUrl);
+        const tieneIne = clienteTieneFoto(c);
         const tieneGeo = Boolean(c.lat && c.lng);
         const cantAutos = vehiculosPorCliente.get(c.id)?.length ?? 0;
 
@@ -152,39 +172,67 @@ export default function ClientsPage() {
       // 4. Búsqueda de texto amplia
       if (!texto) return true;
       return (
-        c.nombreCompleto.toLowerCase().includes(texto) ||
-        c.telefono.includes(texto) ||
-        (c.rfc ?? "").toLowerCase().includes(texto) ||
-        (c.curp ?? "").toLowerCase().includes(texto) ||
-        (c.correo ?? "").toLowerCase().includes(texto) ||
-        (c.direccion ?? "").toLowerCase().includes(texto) ||
-        (c.empresaRazonSocial ?? "").toLowerCase().includes(texto)
+        incluyeTexto(c.nombreCompleto, texto) ||
+        // El teléfono se compara solo por dígitos: la app lo PINTA como «961 123 4567» y quien
+        // busca copia justo eso, pero el valor guardado no tiene espacios. Antes no encontraba nada.
+        coincideTelefono(c.telefono, busqueda) ||
+        incluyeTexto((c.rfc ?? ""), texto) ||
+        incluyeTexto((c.curp ?? ""), texto) ||
+        incluyeTexto((c.correo ?? ""), texto) ||
+        incluyeTexto((c.direccion ?? ""), texto) ||
+        incluyeTexto((c.empresaRazonSocial ?? ""), texto)
       );
     });
   }, [clientes, busqueda, filtroEstatus, filtroTipo, filtroDoc, vehiculosPorCliente]);
+
+  /** Se pintan por tandas: la lista completa son decenas de miles de nodos DOM. */
+  const pagClientes = usePaginacion(clientesFiltrados);
 
   function abrirNuevo() {
     setClienteEditando(null);
     setDialogAbierto(true);
   }
 
-  function abrirEditar(cliente: Cliente) {
+  function abrirEditar(cliente: Cliente, desdeExpediente = false) {
+    setVolverAlExpediente(desdeExpediente ? cliente.id : null);
     setClienteEditando(cliente);
     setDialogAbierto(true);
   }
 
+  /** Al cerrar el formulario, si se había entrado desde un expediente, se regresa a él. Antes se
+   *  aterrizaba en la tabla, lejos de donde uno estaba trabajando. */
+  function cerrarFormulario(abierto: boolean) {
+    setDialogAbierto(abierto);
+    if (abierto) return;
+    const volverA = volverAlExpediente;
+    setVolverAlExpediente(null);
+    if (volverA) expediente.abrir({ id: volverA });
+  }
+
   function abrirDetalle(cliente: Cliente) {
-    setClienteViendoDetalle(cliente);
+    expediente.abrir(cliente);
+  }
+
+  function pedirToggleEstatus(cliente: Cliente) {
+    if (cliente.estatus === "Activo") {
+      setClienteParaDesactivar(cliente);
+      return;
+    }
+    void toggleEstatus(cliente);
   }
 
   async function toggleEstatus(cliente: Cliente) {
     const nuevo: EstatusCliente = cliente.estatus === "Activo" ? "Inactivo" : "Activo";
+    setCambiandoEstatus(true);
     try {
       await setEstatusCliente(cliente.id, nuevo);
       toast.success(nuevo === "Activo" ? "Cliente reactivado." : "Cliente desactivado.");
+      setClienteParaDesactivar(null);
     } catch (error) {
       console.error(error);
       toast.error("No se pudo actualizar el estatus del cliente.");
+    } finally {
+      setCambiandoEstatus(false);
     }
   }
 
@@ -245,7 +293,7 @@ export default function ClientsPage() {
 
         <button
           type="button"
-          onClick={() => setFiltroEstatus((prev) => (prev === "Activo" ? "Todos" : "Activo"))}
+          onClick={() => setFiltroEstatus(filtroEstatus === "Activo" ? "Todos" : "Activo")}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             filtroEstatus === "Activo"
               ? "bg-emerald-500/10 border-emerald-500 shadow-sm"
@@ -264,7 +312,7 @@ export default function ClientsPage() {
 
         <button
           type="button"
-          onClick={() => setFiltroTipo((prev) => (prev === "Particular" ? "Todos" : "Particular"))}
+          onClick={() => setFiltroTipo(filtroTipo === "Particular" ? "Todos" : "Particular")}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             filtroTipo === "Particular"
               ? "bg-blue-500/10 border-blue-500 shadow-sm"
@@ -283,7 +331,7 @@ export default function ClientsPage() {
 
         <button
           type="button"
-          onClick={() => setFiltroTipo((prev) => (prev === "Flotillero" ? "Todos" : "Flotillero"))}
+          onClick={() => setFiltroTipo(filtroTipo === "Flotillero" ? "Todos" : "Flotillero")}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             filtroTipo === "Flotillero"
               ? "bg-purple-500/10 border-purple-500 shadow-sm"
@@ -302,7 +350,7 @@ export default function ClientsPage() {
 
         <button
           type="button"
-          onClick={() => setFiltroDoc((prev) => (prev === "ConVehiculos" ? "Todos" : "ConVehiculos"))}
+          onClick={() => setFiltroDoc(filtroDoc === "ConVehiculos" ? "Todos" : "ConVehiculos")}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             filtroDoc === "ConVehiculos"
               ? "bg-amber-500/10 border-amber-500 shadow-sm"
@@ -321,7 +369,7 @@ export default function ClientsPage() {
 
         <button
           type="button"
-          onClick={() => setFiltroEstatus((prev) => (prev === "Inactivo" ? "Todos" : "Inactivo"))}
+          onClick={() => setFiltroEstatus(filtroEstatus === "Inactivo" ? "Todos" : "Inactivo")}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
             filtroEstatus === "Inactivo"
               ? "bg-rose-500/10 border-rose-500 shadow-sm"
@@ -356,7 +404,8 @@ export default function ClientsPage() {
                 <button
                   type="button"
                   onClick={() => setBusqueda("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5"
+                  aria-label="Limpiar la búsqueda"
+                  className="area-tactil absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -368,7 +417,7 @@ export default function ClientsPage() {
               {/* Filtro 1: Estatus */}
               <div className="w-full sm:w-auto">
                 <Select value={filtroEstatus} onValueChange={(v) => setFiltroEstatus(v as FiltroEstatus)}>
-                  <SelectTrigger className="w-full sm:w-36 text-xs h-9">
+                  <SelectTrigger className="w-full sm:w-36 text-xs">
                     <SelectValue placeholder="Estatus" />
                   </SelectTrigger>
                   <SelectContent>
@@ -382,7 +431,7 @@ export default function ClientsPage() {
               {/* Filtro 2: Tipo de Cliente */}
               <div className="w-full sm:w-auto">
                 <Select value={filtroTipo} onValueChange={(v) => setFiltroTipo(v as FiltroTipo)}>
-                  <SelectTrigger className="w-full sm:w-40 text-xs h-9">
+                  <SelectTrigger className="w-full sm:w-40 text-xs">
                     <SelectValue placeholder="Tipo de cliente" />
                   </SelectTrigger>
                   <SelectContent>
@@ -397,7 +446,7 @@ export default function ClientsPage() {
               {/* Filtro 3: Expediente / Documentación */}
               <div className="w-full sm:w-auto">
                 <Select value={filtroDoc} onValueChange={(v) => setFiltroDoc(v as FiltroDocumentacion)}>
-                  <SelectTrigger className="w-full sm:w-44 text-xs h-9">
+                  <SelectTrigger className="w-full sm:w-44 text-xs">
                     <SelectValue placeholder="Documentación" />
                   </SelectTrigger>
                   <SelectContent>
@@ -430,7 +479,8 @@ export default function ClientsPage() {
 
           {/* Tabla de Clientes Enriquecida */}
           <div className="rounded-md border overflow-hidden">
-            <Table>
+            {/* móvil: Nombre|Estatus|Acciones */}
+            <Table className="col-movil-2 col-movil-3 col-tableta-4 col-tableta-5">
               <TableHeader>
                 <TableRow className="bg-muted/40">
                   <TableHead>Nombre / Padrón</TableHead>
@@ -467,9 +517,10 @@ export default function ClientsPage() {
                   </TableRow>
                 )}
                 {!cargando &&
-                  clientesFiltrados.map((cliente) => {
+                  pagClientes.visibles.map((cliente) => {
                     const autos = vehiculosPorCliente.get(cliente.id) ?? [];
-                    const tieneIne = Boolean(cliente.fotoPerfilDataUrl);
+                    const tieneIne = clienteTieneFoto(cliente);
+                    const avatarUrl = avatarInmediato(cliente);
                     const tieneGeo = Boolean(cliente.lat && cliente.lng);
 
                     return (
@@ -483,10 +534,11 @@ export default function ClientsPage() {
                             className="-m-1 flex cursor-pointer items-center gap-3 rounded-md p-1 text-left transition-colors hover:bg-accent"
                           >
                             <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-full border bg-muted">
-                              {cliente.fotoPerfilDataUrl ? (
+                              {avatarUrl ? (
                                 <img
-                                  src={cliente.fotoPerfilDataUrl}
+                                  src={avatarUrl}
                                   alt={cliente.nombreCompleto}
+                                  loading="lazy"
                                   className="h-full w-full object-cover"
                                 />
                               ) : (
@@ -588,21 +640,15 @@ export default function ClientsPage() {
                         <TableCell>
                           <button
                             type="button"
-                            onClick={() => toggleEstatus(cliente)}
+                            onClick={() => pedirToggleEstatus(cliente)}
+                            disabled={cambiandoEstatus}
                             className="cursor-pointer"
                             title="Haz clic para cambiar estatus"
                           >
-                            <Badge
-                              variant={cliente.estatus === "Activo" ? "success" : "secondary"}
-                              className="text-[11px] gap-1"
-                            >
-                              <span
-                                className={`h-1.5 w-1.5 rounded-full ${
-                                  cliente.estatus === "Activo" ? "bg-emerald-500" : "bg-muted-foreground"
-                                }`}
-                              />
-                              <span>{cliente.estatus}</span>
-                            </Badge>
+                            <BadgeEstatus
+                              texto={cliente.estatus}
+                              tono={cliente.estatus === "Activo" ? "activo" : "inactivo"}
+                            />
                           </button>
                         </TableCell>
 
@@ -617,7 +663,7 @@ export default function ClientsPage() {
                               title="Ver expediente del cliente"
                             >
                               <FolderOpen className="h-4 w-4" />
-                              <span className="hidden sm:inline">Expediente</span>
+                              <span className="sr-only sm:not-sr-only">Expediente</span>
                             </Button>
                             <Button
                               variant="ghost"
@@ -644,24 +690,35 @@ export default function ClientsPage() {
                       </TableRow>
                     );
                   })}
+                <FilaMostrarMas columnas={7} paginacion={pagClientes} que="clientes" />
               </TableBody>
             </Table>
           </div>
         </CardContent>
       </Card>
 
-      <ClientFormDialog open={dialogAbierto} onOpenChange={setDialogAbierto} cliente={clienteEditando} />
+      <ClientFormDialog open={dialogAbierto} onOpenChange={cerrarFormulario} cliente={clienteEditando} />
       <ClientDetailDialog
         cliente={clienteViendoDetalle}
         open={!!clienteViendoDetalle}
-        onOpenChange={(open) => !open && setClienteViendoDetalle(null)}
+        onOpenChange={(open) => !open && expediente.cerrar()}
         onEditar={(cliente) => {
-          setClienteViendoDetalle(null);
-          abrirEditar(cliente);
+          expediente.cerrar();
+          abrirEditar(cliente, true);
         }}
         onEliminar={(cliente) => {
-          setClienteViendoDetalle(null);
+          expediente.cerrar();
           setClienteParaEliminar(cliente);
+        }}
+        onRegistrarPago={(cliente) => {
+          // Se abre el registro de pago en Finanzas ya con el cliente puesto, en vez de obligar a
+          // cambiar de módulo y buscarlo otra vez en una lista sin buscador.
+          expediente.cerrar();
+          navigate(`/finanzas?nuevoPago=${encodeURIComponent(cliente.id)}`);
+        }}
+        onVerVehiculo={(vehiculo) => {
+          expediente.cerrar();
+          navigate(`/vehiculos?expediente=${encodeURIComponent(vehiculo.id)}`);
         }}
       />
 
@@ -744,6 +801,22 @@ export default function ClientsPage() {
           })()}
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={!!clienteParaDesactivar}
+        onOpenChange={(abierto) => !abierto && setClienteParaDesactivar(null)}
+        titulo="Desactivar cliente"
+        descripcion={
+          <>
+            <span className="font-semibold">{clienteParaDesactivar?.nombreCompleto}</span> dejará de aparecer en los
+            listados de clientes activos.
+          </>
+        }
+        aviso="No se borra nada y sus vehículos, pagos y evidencias se conservan. Se puede reactivar en cualquier momento desde este mismo botón."
+        textoConfirmar="Sí, desactivar"
+        cargando={cambiandoEstatus}
+        onConfirmar={() => clienteParaDesactivar && void toggleEstatus(clienteParaDesactivar)}
+      />
     </PageContainer>
   );
 }

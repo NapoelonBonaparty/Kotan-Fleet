@@ -3,6 +3,7 @@ import { History, Loader2, Pencil, Plus, Search, Trash2, Wrench } from "lucide-r
 import { toast } from "sonner";
 
 import { PageContainer } from "@/components/layout/PageContainer";
+import { useFiltroEnUrl } from "@/hooks/useUrlEstado";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,6 +18,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { FilaMostrarMas } from "@/components/common/FilaMostrarMas";
+import { usePaginacion } from "@/hooks/usePaginacion";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { MaintenanceFormDialog } from "@/modules/maintenance/MaintenanceFormDialog";
 import { subscribeDispositivosGps } from "@/services/gpsService";
@@ -35,7 +38,7 @@ import {
   type Usuario,
   type Vehiculo,
 } from "@/types";
-import { formatFecha } from "@/utils/format";
+import { formatFecha, incluyeTexto, normalizarTexto } from "@/utils/format";
 
 type FiltroEstatus = "Todos" | EstatusMantenimiento;
 
@@ -46,6 +49,10 @@ const ESTATUS_BADGE: Record<EstatusMantenimiento, "success" | "secondary" | "war
 };
 
 export default function MaintenancePage() {
+  // La pestaña activa vive en la URL. Antes era `defaultValue` (no controlado): al ir a otro
+  // módulo y volver, o al recargar, siempre se regresaba a la primera pestaña.
+  const [pestana, setPestana] = useFiltroEnUrl<string>("tab", "mantenimientos");
+
   const [mantenimientos, setMantenimientos] = useState<Mantenimiento[]>([]);
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
   const [dispositivos, setDispositivos] = useState<DispositivoGps[]>([]);
@@ -91,20 +98,23 @@ export default function MaintenancePage() {
   const vehiculosDisponibles = useMemo(() => vehiculos.filter((v) => v.estatus !== "Inactivo"), [vehiculos]);
 
   const mantenimientosFiltrados = useMemo(() => {
-    const texto = busqueda.trim().toLowerCase();
+    const texto = normalizarTexto(busqueda);
     return mantenimientos.filter((m) => {
       if (filtroEstatus !== "Todos" && m.estatus !== filtroEstatus) return false;
       if (!texto) return true;
       const vehiculo = vehiculosPorId.get(m.vehiculoId);
       const tecnico = m.tecnicoId ? tecnicosPorId.get(m.tecnicoId) : null;
       return (
-        (vehiculo?.placas ?? "").toLowerCase().includes(texto) ||
-        TIPO_SERVICIO_MANTENIMIENTO_LABELS[m.tipoServicio].toLowerCase().includes(texto) ||
-        (tecnico?.nombre ?? "").toLowerCase().includes(texto) ||
-        (m.observaciones ?? "").toLowerCase().includes(texto)
+        incluyeTexto((vehiculo?.placas ?? ""), texto) ||
+        incluyeTexto(TIPO_SERVICIO_MANTENIMIENTO_LABELS[m.tipoServicio], texto) ||
+        incluyeTexto((tecnico?.nombre ?? ""), texto) ||
+        incluyeTexto((m.observaciones ?? ""), texto)
       );
     });
   }, [mantenimientos, busqueda, filtroEstatus, vehiculosPorId, tecnicosPorId]);
+
+  /** Se pintan por tandas: la lista completa son decenas de miles de nodos DOM. */
+  const pagMantenimientos = usePaginacion(mantenimientosFiltrados);
 
   function abrirNuevo() {
     setMantenimientoEditando(null);
@@ -142,8 +152,9 @@ export default function MaintenancePage() {
         </Button>
       }
     >
-      <Tabs defaultValue="mantenimientos">
-        <TabsList>
+      <Tabs value={pestana} onValueChange={setPestana}>
+        <div className="overflow-x-auto">
+          <TabsList className="w-max min-w-full sm:w-fit sm:min-w-0">
           <TabsTrigger value="mantenimientos">
             <Wrench className="h-3.5 w-3.5" />
             Mantenimientos
@@ -153,6 +164,7 @@ export default function MaintenancePage() {
             Historial de traspasos GPS
           </TabsTrigger>
         </TabsList>
+        </div>
 
         <TabsContent value="mantenimientos">
           <Card>
@@ -181,7 +193,8 @@ export default function MaintenancePage() {
               </div>
 
               <div className="rounded-md border">
-                <Table>
+                {/* móvil: Vehículo|Estatus|Acciones */}
+                <Table className="col-movil-2 col-movil-4 col-tableta-3">
                   <TableHeader>
                     <TableRow>
                       <TableHead>Vehículo</TableHead>
@@ -208,7 +221,7 @@ export default function MaintenancePage() {
                       </TableRow>
                     )}
                     {!cargando &&
-                      mantenimientosFiltrados.map((m) => {
+                      pagMantenimientos.visibles.map((m) => {
                         const vehiculo = vehiculosPorId.get(m.vehiculoId);
                         const tecnico = m.tecnicoId ? tecnicosPorId.get(m.tecnicoId) : null;
                         return (
@@ -248,6 +261,7 @@ export default function MaintenancePage() {
                           </TableRow>
                         );
                       })}
+                    <FilaMostrarMas columnas={6} paginacion={pagMantenimientos} que="mantenimientos" />
                   </TableBody>
                 </Table>
               </div>
@@ -263,7 +277,8 @@ export default function MaintenancePage() {
                 pase desde este módulo o desde Vehículos. Muestra los últimos {historial.length} eventos.
               </p>
               <div className="rounded-md border">
-                <Table>
+                {/* móvil: Evento|IMEI|Vehículo nuevo */}
+                <Table className="col-movil-1 col-tableta-4 col-tableta-6">
                   <TableHeader>
                     <TableRow>
                       <TableHead>Fecha</TableHead>

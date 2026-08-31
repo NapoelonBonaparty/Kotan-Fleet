@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, Wrench } from "lucide-react";
 import { toast } from "sonner";
 
+import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/context/AuthContext";
+import { useCierreSeguro } from "@/hooks/useCierreSeguro";
 import { cambiarEstatusGps } from "@/services/gpsService";
 import { ESTATUS_GPS_LABELS, type DispositivoGps, type EstatusGPS } from "@/types";
 
@@ -36,6 +38,11 @@ export function GpsStatusDialog({ open, onOpenChange, gps, onSuccess }: GpsStatu
     setNuevoEstatus(gps.estatus === "INSTALADO" ? "EN_STOCK" : gps.estatus);
     setMotivo("");
   }, [open, gps]);
+
+  /** No hace falta un flag: el estado inicial es una función pura del GPS, así que se compara. */
+  const estatusInicial: EstatusGPS | null = gps ? (gps.estatus === "INSTALADO" ? "EN_STOCK" : gps.estatus) : null;
+  const hayCambios = !!gps && (nuevoEstatus !== estatusInicial || motivo.trim() !== "");
+  const guarda = useCierreSeguro(hayCambios && !guardando, onOpenChange);
 
   if (!gps) return null;
 
@@ -66,7 +73,7 @@ export function GpsStatusDialog({ open, onOpenChange, gps, onSuccess }: GpsStatu
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Cambiar Estatus del GPS</DialogTitle>
@@ -85,9 +92,11 @@ export function GpsStatusDialog({ open, onOpenChange, gps, onSuccess }: GpsStatu
         ) : (
           <form onSubmit={handleCambiarEstatus} className="space-y-4 pt-2">
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Nuevo Estatus</Label>
+              <Label htmlFor="nuevoEstatus" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Nuevo Estatus
+              </Label>
               <Select value={nuevoEstatus} onValueChange={(v) => setNuevoEstatus(v as EstatusGPS)}>
-                <SelectTrigger>
+                <SelectTrigger id="nuevoEstatus">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -125,6 +134,13 @@ export function GpsStatusDialog({ open, onOpenChange, gps, onSuccess }: GpsStatu
           </form>
         )}
       </DialogContent>
+
+      <ConfirmarDescarte
+        open={guarda.confirmandoDescarte}
+        onOpenChange={guarda.setConfirmandoDescarte}
+        onDescartar={guarda.descartar}
+        que="el cambio de estatus y su motivo"
+      />
     </Dialog>
   );
 }

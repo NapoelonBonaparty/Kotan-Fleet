@@ -29,7 +29,7 @@ import {
   type Vehiculo,
 } from "@/types";
 import { etiquetaPeriodo } from "@/utils/facturacion";
-import { formatFecha, formatMoneda } from "@/utils/format";
+import { coincideTelefono, formatFecha, formatMoneda, incluyeTexto, normalizarTexto } from "@/utils/format";
 
 // ---------- Vehículos ----------
 
@@ -47,17 +47,17 @@ export function VehiculosReportTab({ vehiculos, clientesPorId, dispositivosPorId
   const [filtroEstatus, setFiltroEstatus] = useState<"Todos" | EstatusVehiculo>("Todos");
 
   const filtrados = useMemo(() => {
-    const texto = busqueda.trim().toLowerCase();
+    const texto = normalizarTexto(busqueda);
     return vehiculos.filter((v) => {
       if (filtroEstatus !== "Todos" && v.estatus !== filtroEstatus) return false;
       if (!texto) return true;
       const cliente = clientesPorId.get(v.clienteId);
       return (
-        v.placas.toLowerCase().includes(texto) ||
-        v.marca.toLowerCase().includes(texto) ||
-        v.modelo.toLowerCase().includes(texto) ||
-        (v.numeroEconomico ?? "").toLowerCase().includes(texto) ||
-        (cliente?.nombreCompleto ?? "").toLowerCase().includes(texto)
+        incluyeTexto(v.placas, texto) ||
+        incluyeTexto(v.marca, texto) ||
+        incluyeTexto(v.modelo, texto) ||
+        incluyeTexto((v.numeroEconomico ?? ""), texto) ||
+        incluyeTexto((cliente?.nombreCompleto ?? ""), texto)
       );
     });
   }, [vehiculos, busqueda, filtroEstatus, clientesPorId]);
@@ -132,15 +132,15 @@ export function ClientesReportTab({ clientes, vehiculos, cargando }: ClientesRep
   }, [vehiculos]);
 
   const filtrados = useMemo(() => {
-    const texto = busqueda.trim().toLowerCase();
+    const texto = normalizarTexto(busqueda);
     return clientes.filter((c) => {
       if (filtroEstatus !== "Todos" && c.estatus !== filtroEstatus) return false;
       if (!texto) return true;
       return (
-        c.nombreCompleto.toLowerCase().includes(texto) ||
-        (c.empresaRazonSocial ?? "").toLowerCase().includes(texto) ||
-        c.telefono.toLowerCase().includes(texto) ||
-        (c.correo ?? "").toLowerCase().includes(texto)
+        incluyeTexto(c.nombreCompleto, texto) ||
+        incluyeTexto((c.empresaRazonSocial ?? ""), texto) ||
+        coincideTelefono(c.telefono, busqueda) ||
+        incluyeTexto((c.correo ?? ""), texto)
       );
     });
   }, [clientes, busqueda, filtroEstatus]);
@@ -214,14 +214,14 @@ export function InventarioReportTab({ dispositivos, vehiculosPorId, cargando }: 
   const [filtroEstatus, setFiltroEstatus] = useState<"Todos" | EstatusGPS>("Todos");
 
   const filtrados = useMemo(() => {
-    const texto = busqueda.trim().toLowerCase();
+    const texto = normalizarTexto(busqueda);
     return dispositivos.filter((d) => {
       if (filtroEstatus !== "Todos" && d.estatus !== filtroEstatus) return false;
       if (!texto) return true;
       return (
-        d.imei.toLowerCase().includes(texto) ||
-        d.marcaModelo.toLowerCase().includes(texto) ||
-        (d.simCardNumero ?? "").toLowerCase().includes(texto)
+        incluyeTexto(d.imei, texto) ||
+        incluyeTexto(d.marcaModelo, texto) ||
+        incluyeTexto((d.simCardNumero ?? ""), texto)
       );
     });
   }, [dispositivos, busqueda, filtroEstatus]);
@@ -293,17 +293,17 @@ export function MantenimientosReportTab({ mantenimientos, vehiculosPorId, tecnic
   const [filtroEstatus, setFiltroEstatus] = useState<"Todos" | EstatusMantenimiento>("Todos");
 
   const filtrados = useMemo(() => {
-    const texto = busqueda.trim().toLowerCase();
+    const texto = normalizarTexto(busqueda);
     return mantenimientos.filter((m) => {
       if (filtroEstatus !== "Todos" && m.estatus !== filtroEstatus) return false;
       if (!texto) return true;
       const vehiculo = vehiculosPorId.get(m.vehiculoId);
       const tecnico = m.tecnicoId ? tecnicosPorId.get(m.tecnicoId) : null;
       return (
-        (vehiculo?.placas ?? "").toLowerCase().includes(texto) ||
-        TIPO_SERVICIO_MANTENIMIENTO_LABELS[m.tipoServicio].toLowerCase().includes(texto) ||
-        (tecnico?.nombre ?? "").toLowerCase().includes(texto) ||
-        (m.observaciones ?? "").toLowerCase().includes(texto)
+        incluyeTexto((vehiculo?.placas ?? ""), texto) ||
+        incluyeTexto(TIPO_SERVICIO_MANTENIMIENTO_LABELS[m.tipoServicio], texto) ||
+        incluyeTexto((tecnico?.nombre ?? ""), texto) ||
+        incluyeTexto((m.observaciones ?? ""), texto)
       );
     });
   }, [mantenimientos, busqueda, filtroEstatus, vehiculosPorId, tecnicosPorId]);
@@ -382,11 +382,11 @@ export function HistorialReportTab({ historial, vehiculosPorId, tecnicosPorId, c
   const [filtroEvento, setFiltroEvento] = useState<"Todos" | TipoEventoGPS>("Todos");
 
   const filtrados = useMemo(() => {
-    const texto = busqueda.trim().toLowerCase();
+    const texto = normalizarTexto(busqueda);
     return historial.filter((h) => {
       if (filtroEvento !== "Todos" && h.tipoEvento !== filtroEvento) return false;
       if (!texto) return true;
-      return h.imei.toLowerCase().includes(texto) || (h.motivo ?? "").toLowerCase().includes(texto);
+      return incluyeTexto(h.imei, texto) || incluyeTexto((h.motivo ?? ""), texto);
     });
   }, [historial, busqueda, filtroEvento]);
 
@@ -465,15 +465,15 @@ export function PagosReportTab({ pagos, clientesPorId, vehiculosPorId, cargando 
   const [filtroConcepto, setFiltroConcepto] = useState<"Todos" | ConceptoPago>("Todos");
 
   const filtrados = useMemo(() => {
-    const texto = busqueda.trim().toLowerCase();
+    const texto = normalizarTexto(busqueda);
     return pagos.filter((p) => {
       if (filtroConcepto !== "Todos" && p.concepto !== filtroConcepto) return false;
       if (!texto) return true;
       const cliente = clientesPorId.get(p.clienteId);
       return (
-        (cliente?.nombreCompleto ?? "").toLowerCase().includes(texto) ||
-        (p.referencia ?? "").toLowerCase().includes(texto) ||
-        p.vehiculoIds.some((id) => (vehiculosPorId.get(id)?.placas ?? "").toLowerCase().includes(texto))
+        incluyeTexto((cliente?.nombreCompleto ?? ""), texto) ||
+        incluyeTexto((p.referencia ?? ""), texto) ||
+        p.vehiculoIds.some((id) => incluyeTexto((vehiculosPorId.get(id)?.placas ?? ""), texto))
       );
     });
   }, [pagos, busqueda, filtroConcepto, clientesPorId, vehiculosPorId]);

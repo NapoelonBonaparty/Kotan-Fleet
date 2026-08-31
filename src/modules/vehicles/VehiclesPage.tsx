@@ -17,8 +17,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/common/ConfirmDialog";
+import { useExpedienteEnUrl, useFiltroEnUrl } from "@/hooks/useUrlEstado";
 import { PageContainer } from "@/components/layout/PageContainer";
-import { Badge } from "@/components/ui/badge";
+import { BadgeEstatus, type TonoEstatus } from "@/components/common/BadgeEstatus";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -32,24 +34,30 @@ import {
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { FilaMostrarMas } from "@/components/common/FilaMostrarMas";
+import { usePaginacion } from "@/hooks/usePaginacion";
 import { ClientDetailDialog } from "@/modules/clients/ClientDetailDialog";
+import { ClientFormDialog } from "@/modules/clients/ClientFormDialog";
 import { GpsAssignDialog } from "@/modules/vehicles/GpsAssignDialog";
 import { VehicleDetailDialog } from "@/modules/vehicles/VehicleDetailDialog";
 import { VehicleFormDialog } from "@/modules/vehicles/VehicleFormDialog";
 import { subscribeClientes } from "@/services/clienteService";
 import { subscribeDispositivosGps } from "@/services/gpsService";
 import { eliminarVehiculo, setEstatusVehiculo, subscribeVehiculos } from "@/services/vehiculoService";
-import { formatMoneda } from "@/utils/format";
+import { formatMoneda, incluyeTexto, normalizarTexto } from "@/utils/format";
+import { TIPO_VEHICULO_LABELS, TIPOS_VEHICULO } from "@/types";
 import type { Cliente, DispositivoGps, EstatusVehiculo, TipoVehiculo, Vehiculo } from "@/types";
 
 type FiltroEstatus = "Todos" | EstatusVehiculo;
 type FiltroTipo = "Todos" | TipoVehiculo;
 type FiltroGps = "Todos" | "ConGps" | "SinGps";
 
-const ESTATUS_BADGE: Record<EstatusVehiculo, "success" | "secondary" | "warning"> = {
-  Activo: "success",
-  Inactivo: "secondary",
-  "En Taller": "warning",
+/** Qué significa cada estatus de vehículo, en el vocabulario del sistema. La forma visual la
+ *  decide BadgeEstatus, una sola vez para toda la app. */
+const TONO_ESTATUS: Record<EstatusVehiculo, TonoEstatus> = {
+  Activo: "activo",
+  Inactivo: "inactivo",
+  "En Taller": "atencion",
 };
 
 export default function VehiclesPage() {
@@ -59,19 +67,29 @@ export default function VehiclesPage() {
   const [cargando, setCargando] = useState(true);
 
   // Filtros con valor por defecto "Todos"
-  const [busqueda, setBusqueda] = useState("");
-  const [filtroEstatus, setFiltroEstatus] = useState<FiltroEstatus>("Todos");
-  const [filtroTipo, setFiltroTipo] = useState<FiltroTipo>("Todos");
-  const [filtroGps, setFiltroGps] = useState<FiltroGps>("Todos");
+  // Filtros en la URL: sobreviven a ir y volver y a recargar. Ver src/hooks/useUrlEstado.ts.
+  const [busqueda, setBusqueda] = useFiltroEnUrl<string>("q", "");
+  const [filtroEstatus, setFiltroEstatus] = useFiltroEnUrl<FiltroEstatus>("estatus", "Todos");
+  const [filtroTipo, setFiltroTipo] = useFiltroEnUrl<FiltroTipo>("tipo", "Todos");
+  const [filtroGps, setFiltroGps] = useFiltroEnUrl<FiltroGps>("gps", "Todos");
 
   // Modales
   const [dialogAbierto, setDialogAbierto] = useState(false);
   const [vehiculoEditando, setVehiculoEditando] = useState<Vehiculo | null>(null);
-  const [vehiculoViendoDetalle, setVehiculoViendoDetalle] = useState<Vehiculo | null>(null);
-  const [clienteViendoDetalle, setClienteViendoDetalle] = useState<Cliente | null>(null);
+  /** Expedientes en la URL: `?expediente=<vehiculo>` y `?cliente=<cliente>`. Los dos se resuelven
+   *  contra las listas vivas, así que dejan de ser fotos congeladas. */
+  const expediente = useExpedienteEnUrl(vehiculos);
+  const vehiculoViendoDetalle = expediente.seleccionado;
+  const expedienteCliente = useExpedienteEnUrl(clientes, "cliente");
+  const clienteViendoDetalle = expedienteCliente.seleccionado;
+  /** Edición del cliente desde el expediente del vehículo (antes esto era un botón muerto). */
+  const [clienteEditando, setClienteEditando] = useState<Cliente | null>(null);
+  const [formClienteAbierto, setFormClienteAbierto] = useState(false);
   const [gpsDialogAbierto, setGpsDialogAbierto] = useState(false);
   const [vehiculoParaGps, setVehiculoParaGps] = useState<Vehiculo | null>(null);
   const [vehiculoParaEliminar, setVehiculoParaEliminar] = useState<Vehiculo | null>(null);
+  const [vehiculoParaEstatus, setVehiculoParaEstatus] = useState<Vehiculo | null>(null);
+  const [cambiandoEstatus, setCambiandoEstatus] = useState(false);
   const [eliminando, setEliminando] = useState(false);
 
   useEffect(() => {
@@ -122,7 +140,7 @@ export default function VehiclesPage() {
   }
 
   const vehiculosFiltrados = useMemo(() => {
-    const texto = busqueda.trim().toLowerCase();
+    const texto = normalizarTexto(busqueda);
 
     return vehiculos.filter((v) => {
       // 1. Filtro Estatus
@@ -141,19 +159,22 @@ export default function VehiclesPage() {
       const gps = v.gpsId ? dispositivosPorId.get(v.gpsId) : null;
 
       return (
-        v.placas.toLowerCase().includes(texto) ||
-        v.marca.toLowerCase().includes(texto) ||
-        v.modelo.toLowerCase().includes(texto) ||
+        incluyeTexto(v.placas, texto) ||
+        incluyeTexto(v.marca, texto) ||
+        incluyeTexto(v.modelo, texto) ||
         v.anio.toString().includes(texto) ||
-        (v.numeroEconomico ?? "").toLowerCase().includes(texto) ||
-        (v.numeroSerieVin ?? "").toLowerCase().includes(texto) ||
-        (v.color ?? "").toLowerCase().includes(texto) ||
-        (cliente?.nombreCompleto ?? "").toLowerCase().includes(texto) ||
-        (cliente?.empresaRazonSocial ?? "").toLowerCase().includes(texto) ||
+        incluyeTexto((v.numeroEconomico ?? ""), texto) ||
+        incluyeTexto((v.numeroSerieVin ?? ""), texto) ||
+        incluyeTexto((v.color ?? ""), texto) ||
+        incluyeTexto((cliente?.nombreCompleto ?? ""), texto) ||
+        incluyeTexto((cliente?.empresaRazonSocial ?? ""), texto) ||
         (gps?.imei ?? "").includes(texto)
       );
     });
   }, [vehiculos, busqueda, filtroEstatus, filtroTipo, filtroGps, clientesPorId, dispositivosPorId]);
+
+  /** Se pintan por tandas: la lista completa son decenas de miles de nodos DOM. */
+  const pagVehiculos = usePaginacion(vehiculosFiltrados);
 
   function abrirNuevo() {
     setVehiculoEditando(null);
@@ -166,7 +187,7 @@ export default function VehiclesPage() {
   }
 
   function abrirDetalle(vehiculo: Vehiculo) {
-    setVehiculoViendoDetalle(vehiculo);
+    expediente.abrir(vehiculo);
   }
 
   function abrirGps(vehiculo: Vehiculo) {
@@ -174,15 +195,25 @@ export default function VehiclesPage() {
     setGpsDialogAbierto(true);
   }
 
+  /** El botón CICLA entre tres estados (Activo → Inactivo → En Taller → Activo). Sin confirmación,
+   *  un doble clic te dejaba dos estados más adelante, en uno que no querías, y sin forma de notarlo
+   *  más que leyendo el badge. Ahora se anuncia a dónde va y se bloquea el segundo clic. */
+  function siguienteEstatus(actual: EstatusVehiculo): EstatusVehiculo {
+    return actual === "Activo" ? "Inactivo" : actual === "Inactivo" ? "En Taller" : "Activo";
+  }
+
   async function toggleEstatus(vehiculo: Vehiculo) {
-    const nuevo: EstatusVehiculo =
-      vehiculo.estatus === "Activo" ? "Inactivo" : vehiculo.estatus === "Inactivo" ? "En Taller" : "Activo";
+    const nuevo = siguienteEstatus(vehiculo.estatus);
+    setCambiandoEstatus(true);
     try {
       await setEstatusVehiculo(vehiculo.id, nuevo);
       toast.success(`Estatus cambiado a ${nuevo}.`);
+      setVehiculoParaEstatus(null);
     } catch (error) {
       console.error(error);
       toast.error("No se pudo actualizar el estatus del vehículo.");
+    } finally {
+      setCambiandoEstatus(false);
     }
   }
 
@@ -248,7 +279,7 @@ export default function VehiclesPage() {
             <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">
               Activos
             </span>
-            <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+            <div className="h-2 w-2 rounded-full bg-success" />
           </div>
           <p className="text-xl font-bold mt-1 text-emerald-700 dark:text-emerald-400">{stats.activos}</p>
           <p className="text-[10px] text-muted-foreground">En circulación</p>
@@ -348,7 +379,8 @@ export default function VehiclesPage() {
                 <button
                   type="button"
                   onClick={() => setBusqueda("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5"
+                  aria-label="Limpiar la búsqueda"
+                  className="area-tactil absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -360,7 +392,7 @@ export default function VehiclesPage() {
               {/* Filtro 1: Estatus */}
               <div className="w-full sm:w-auto">
                 <Select value={filtroEstatus} onValueChange={(v) => setFiltroEstatus(v as FiltroEstatus)}>
-                  <SelectTrigger className="w-full sm:w-36 text-xs h-9">
+                  <SelectTrigger className="w-full sm:w-36 text-xs">
                     <SelectValue placeholder="Estatus" />
                   </SelectTrigger>
                   <SelectContent>
@@ -375,20 +407,18 @@ export default function VehiclesPage() {
               {/* Filtro 2: Tipo de Vehículo */}
               <div className="w-full sm:w-auto">
                 <Select value={filtroTipo} onValueChange={(v) => setFiltroTipo(v as FiltroTipo)}>
-                  <SelectTrigger className="w-full sm:w-36 text-xs h-9">
+                  <SelectTrigger className="w-full sm:w-36 text-xs">
                     <SelectValue placeholder="Tipo" />
                   </SelectTrigger>
                   <SelectContent>
+                    {/* Se generan desde TIPOS_VEHICULO: antes eran nueve opciones escritas a mano y
+                        ocho de ellas no existían en los datos, así que vaciaban la tabla. */}
                     <SelectItem value="Todos">Todos los tipos</SelectItem>
-                    <SelectItem value="Sedán">Sedán</SelectItem>
-                    <SelectItem value="SUV">SUV</SelectItem>
-                    <SelectItem value="Pickup">Pickup</SelectItem>
-                    <SelectItem value="Camión">Camión</SelectItem>
-                    <SelectItem value="Motocicleta">Motocicleta</SelectItem>
-                    <SelectItem value="Van">Van</SelectItem>
-                    <SelectItem value="Tractocamión">Tractocamión</SelectItem>
-                    <SelectItem value="Remolque">Remolque</SelectItem>
-                    <SelectItem value="Otro">Otro</SelectItem>
+                    {TIPOS_VEHICULO.map((t) => (
+                      <SelectItem key={t} value={t}>
+                        {TIPO_VEHICULO_LABELS[t]}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -396,7 +426,7 @@ export default function VehiclesPage() {
               {/* Filtro 3: Estado de GPS */}
               <div className="w-full sm:w-auto">
                 <Select value={filtroGps} onValueChange={(v) => setFiltroGps(v as FiltroGps)}>
-                  <SelectTrigger className="w-full sm:w-40 text-xs h-9">
+                  <SelectTrigger className="w-full sm:w-40 text-xs">
                     <SelectValue placeholder="Rastreo GPS" />
                   </SelectTrigger>
                   <SelectContent>
@@ -425,7 +455,8 @@ export default function VehiclesPage() {
 
           {/* Tabla de Vehículos Enriquecida */}
           <div className="rounded-md border overflow-hidden">
-            <Table>
+            {/* móvil: Placa|Estatus|Acciones */}
+            <Table className="col-movil-2 col-movil-3 col-tableta-4 col-tableta-5">
               <TableHeader>
                 <TableRow className="bg-muted/40">
                   <TableHead>Placa / Matrícula</TableHead>
@@ -462,7 +493,7 @@ export default function VehiclesPage() {
                   </TableRow>
                 )}
                 {!cargando &&
-                  vehiculosFiltrados.map((vehiculo) => {
+                  pagVehiculos.visibles.map((vehiculo) => {
                     const cliente = clientesPorId.get(vehiculo.clienteId);
                     const gps = vehiculo.gpsId ? dispositivosPorId.get(vehiculo.gpsId) : null;
 
@@ -490,7 +521,7 @@ export default function VehiclesPage() {
                           <div className="flex items-center gap-1.5 text-muted-foreground mt-0.5">
                             <span className="font-mono">{vehiculo.anio}</span>
                             <span>·</span>
-                            <span>{vehiculo.tipoVehiculo}</span>
+                            <span>{TIPO_VEHICULO_LABELS[vehiculo.tipoVehiculo]}</span>
                             {vehiculo.numeroEconomico && (
                               <>
                                 <span>·</span>
@@ -505,7 +536,7 @@ export default function VehiclesPage() {
                           {cliente ? (
                             <button
                               type="button"
-                              onClick={() => setClienteViendoDetalle(cliente)}
+                              onClick={() => expedienteCliente.abrir(cliente)}
                               className="text-left font-medium text-foreground hover:underline hover:text-primary transition-colors flex items-center gap-1"
                               title="Ver expediente de este cliente"
                             >
@@ -559,22 +590,15 @@ export default function VehiclesPage() {
                         <TableCell>
                           <button
                             type="button"
-                            onClick={() => toggleEstatus(vehiculo)}
+                            onClick={() => setVehiculoParaEstatus(vehiculo)}
+                            disabled={cambiandoEstatus}
                             className="cursor-pointer"
                             title="Haz clic para alternar estatus"
                           >
-                            <Badge variant={ESTATUS_BADGE[vehiculo.estatus]} className="text-[11px] gap-1">
-                              <span
-                                className={`h-1.5 w-1.5 rounded-full ${
-                                  vehiculo.estatus === "Activo"
-                                    ? "bg-emerald-500"
-                                    : vehiculo.estatus === "En Taller"
-                                    ? "bg-amber-500"
-                                    : "bg-muted-foreground"
-                                }`}
-                              />
-                              <span>{vehiculo.estatus}</span>
-                            </Badge>
+                            <BadgeEstatus
+                              texto={vehiculo.estatus}
+                              tono={TONO_ESTATUS[vehiculo.estatus]}
+                            />
                           </button>
                         </TableCell>
 
@@ -589,7 +613,7 @@ export default function VehiclesPage() {
                               title="Ver expediente completo del vehículo"
                             >
                               <FolderOpen className="h-4 w-4" />
-                              <span className="hidden sm:inline">Expediente</span>
+                              <span className="sr-only sm:not-sr-only">Expediente</span>
                             </Button>
                             <Button
                               variant="ghost"
@@ -616,6 +640,7 @@ export default function VehiclesPage() {
                       </TableRow>
                     );
                   })}
+                <FilaMostrarMas columnas={7} paginacion={pagVehiculos} que="vehículos" />
               </TableBody>
             </Table>
           </div>
@@ -638,21 +663,21 @@ export default function VehiclesPage() {
             : null
         }
         open={!!vehiculoViendoDetalle}
-        onOpenChange={(open) => !open && setVehiculoViendoDetalle(null)}
+        onOpenChange={(open) => !open && expediente.cerrar()}
         onEditar={(v) => {
-          setVehiculoViendoDetalle(null);
+          expediente.cerrar();
           abrirEditar(v);
         }}
         onAsignarGps={(v) => {
-          setVehiculoViendoDetalle(null);
+          expediente.cerrar();
           abrirGps(v);
         }}
         onVerCliente={(c) => {
-          setVehiculoViendoDetalle(null);
-          setClienteViendoDetalle(c);
+          expediente.cerrar();
+          expedienteCliente.abrir(c);
         }}
         onEliminar={(v) => {
-          setVehiculoViendoDetalle(null);
+          expediente.cerrar();
           setVehiculoParaEliminar(v);
         }}
       />
@@ -660,10 +685,36 @@ export default function VehiclesPage() {
       <ClientDetailDialog
         cliente={clienteViendoDetalle}
         open={!!clienteViendoDetalle}
-        onOpenChange={(open) => !open && setClienteViendoDetalle(null)}
-        onEditar={() => {
-          setClienteViendoDetalle(null);
+        onOpenChange={(open) => !open && expedienteCliente.cerrar()}
+        onEditar={(c) => {
+          // ANTES esto solo hacía `setClienteViendoDetalle(null)`: los dos botones que alimenta
+          // —«Editar Datos» arriba y «Editar cliente» en el pie— cerraban el expediente y no abrían
+          // nada. Se pulsaba Editar, todo desaparecía, y parecía que la app se había colgado.
+          expedienteCliente.cerrar();
+          setClienteEditando(c);
+          setFormClienteAbierto(true);
         }}
+        onVerVehiculo={(v) => {
+          // Se queda dentro de Vehículos: del expediente del cliente al de su unidad, sin salir.
+          expedienteCliente.cerrar();
+          expediente.abrir(v);
+        }}
+      />
+
+      {/* El formulario de cliente también vive aquí para que editar desde el expediente de un
+          vehículo no obligue a cambiar de módulo. Al cerrarlo se regresa al expediente del cliente,
+          que es de donde se venía. */}
+      <ClientFormDialog
+        open={formClienteAbierto}
+        onOpenChange={(abierto) => {
+          setFormClienteAbierto(abierto);
+          if (!abierto && clienteEditando) {
+            const volverA = clienteEditando.id;
+            setClienteEditando(null);
+            expedienteCliente.abrir({ id: volverA });
+          }
+        }}
+        cliente={clienteEditando}
       />
 
       <GpsAssignDialog
@@ -739,6 +790,25 @@ export default function VehiclesPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={!!vehiculoParaEstatus}
+        onOpenChange={(abierto) => !abierto && setVehiculoParaEstatus(null)}
+        titulo="Cambiar el estatus del vehículo"
+        descripcion={
+          vehiculoParaEstatus ? (
+            <>
+              <span className="font-mono font-semibold">{vehiculoParaEstatus.placas}</span> pasará de{" "}
+              <span className="font-semibold">{vehiculoParaEstatus.estatus}</span> a{" "}
+              <span className="font-semibold">{siguienteEstatus(vehiculoParaEstatus.estatus)}</span>.
+            </>
+          ) : null
+        }
+        aviso="Este botón recorre los tres estados en orden: Activo → Inactivo → En Taller → Activo. Para llegar a otro, hay que volver a pulsarlo."
+        textoConfirmar="Sí, cambiar"
+        cargando={cambiandoEstatus}
+        onConfirmar={() => vehiculoParaEstatus && void toggleEstatus(vehiculoParaEstatus)}
+      />
     </PageContainer>
   );
 }

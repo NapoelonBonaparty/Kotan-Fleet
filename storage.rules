@@ -1,13 +1,61 @@
 rules_version = '2';
 
-// Borrador de reglas para Firebase Storage (evidencias fotográficas de mantenimientos).
+// Reglas de Firebase Storage.
+//
+// ESTADO REAL: la app TODAVÍA NO usa Storage — las fotos se guardan comprimidas dentro de
+// Firestore (ver src/utils/imageCompression.ts y src/services/evidenciaService.ts). Este archivo
+// existe porque firebase.json lo declara, y gobierna el bucket aunque nadie escriba en él todavía.
+//
+// LO QUE SE ENCONTRÓ AL IR A PUBLICAR (2026-08-30, fase 2 del overhaul): las reglas que estaban
+// REALMENTE PUBLICADAS no eran las de este archivo, sino el andamiaje por defecto de Firebase:
+//
+//     match /{allPaths=**} { allow read, write: if request.time < timestamp.date(2026, 9, 24); }
+//
+// Es decir: el bucket estaba abierto a CUALQUIERA en internet —sin sesión— hasta el 24 de
+// septiembre de 2026. Con el bucket vacío no había nada expuesto, pero sí era un destino de
+// escritura libre en un proyecto Blaze, o sea, egreso facturable de quien quisiera. Cerrado.
+//
+// POR QUÉ NO SE CONSULTA FIRESTORE AQUÍ, aunque sería lo ideal: leer /usuarios/{uid} desde las
+// reglas de Storage exige otorgar un rol de IAM adicional a la cuenta de servicio de Storage (la
+// consola lo pide con "Aprovisionar reglas entre servicios" → "Adjuntar permisos"). Eso es un
+// cambio de permisos del proyecto y lo decide el dueño, no el código. Mientras tanto se exige
+// sesión iniciada, que es lo que de verdad quita el peligro. Cuando se migre a Storage de verdad,
+// conviene otorgar ese rol y volver a la versión por rol (isStaff / isOficina), que está descrita
+// en PROJECT_SPEC.md sección 9.15.
+
 service firebase.storage {
   match /b/{bucket}/o {
-    match /evidencias/{mantenimientoId}/{fileName} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
-        && request.resource.size < 10 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+
+    // Una imagen de verdad y de tamaño razonable. 5 MB es holgado para una foto de celular ya
+    // redimensionada y corta de tajo la subida de un video o un archivo disfrazado.
+    function imagenValida() {
+      return request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp|heic|heif)');
+    }
+
+    function conSesion() {
+      return request.auth != null;
+    }
+
+    // Evidencias de mantenimientos y vehículos: trabajo de campo, lo sube el técnico.
+    match /evidencias/{parentId}/{fileName} {
+      allow read: if conSesion();
+      allow create, update: if conSesion() && imagenValida();
+      allow delete: if conSesion();
+    }
+
+    // Documentos de clientes (INE y similares). Al no poder distinguir el rol sin el permiso de
+    // IAM, aquí queda igual que arriba; separarlo por rol es justo lo que habilita ese permiso.
+    match /clientes/{clienteId}/{fileName} {
+      allow read: if conSesion();
+      allow create, update: if conSesion() && imagenValida();
+      allow delete: if conSesion();
+    }
+
+    // Todo lo demás queda cerrado explícitamente. Sin esto, una ruta nueva creada por descuido
+    // heredaría el silencio en vez de una negativa.
+    match /{allPaths=**} {
+      allow read, write: if false;
     }
   }
 }

@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 
 interface QuickScanBarProps {
   onScan: (code: string) => void;
+  /** id del <input> interno, para poder colgarle un <Label htmlFor>. */
+  id?: string;
   placeholder?: string;
   disabled?: boolean;
   className?: string;
@@ -18,6 +20,7 @@ interface QuickScanBarProps {
  */
 export function QuickScanBar({
   onScan,
+  id,
   placeholder = "Escanea o escribe el IMEI y presiona Enter…",
   disabled,
   className,
@@ -26,8 +29,18 @@ export function QuickScanBar({
   const [value, setValue] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
+  /** true en escritorio (ratón o lápiz). En celular es false: ahí robar el foco abre el teclado
+   *  encima de la tabla de lecturas, que es exactamente lo que el técnico necesita ver. */
+  const enfocarSolo = useRef(true);
   useEffect(() => {
-    if (autoFocus && !disabled) {
+    enfocarSolo.current =
+      typeof window === "undefined" || !window.matchMedia
+        ? true
+        : window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  }, []);
+
+  useEffect(() => {
+    if (autoFocus && !disabled && enfocarSolo.current) {
       inputRef.current?.focus();
     }
   }, [autoFocus, disabled]);
@@ -37,7 +50,8 @@ export function QuickScanBar({
     if (code.length > 0) {
       onScan(code);
       setValue("");
-      inputRef.current?.focus();
+      // Volver a enfocar es lo correcto con pistola lectora; en celular solo reabre el teclado.
+      if (enfocarSolo.current) inputRef.current?.focus();
     }
   }
 
@@ -55,9 +69,10 @@ export function QuickScanBar({
         className,
       )}
     >
-      <ScanLine className="h-5 w-5 shrink-0 text-primary animate-pulse" />
+      <ScanLine className="h-5 w-5 shrink-0 text-primary" />
       <input
         ref={inputRef}
+        id={id}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={handleKeyDown}
@@ -65,6 +80,9 @@ export function QuickScanBar({
         placeholder={placeholder}
         className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed font-mono"
         autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="characters"
+        spellCheck={false}
         inputMode="text"
       />
       {value.trim().length > 0 && (

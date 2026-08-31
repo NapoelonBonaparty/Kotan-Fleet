@@ -201,6 +201,90 @@ export async function traspasarGpsAVehiculo(
   });
 }
 
+/**
+ * Cambia el GPS de un vehículo en UNA sola transacción: quita el que trae (mandándolo a stock o a
+ * reparación) e instala uno que esté EN_STOCK. Todo o nada.
+ *
+ * POR QUÉ EXISTE (fase 3 del overhaul): Mantenimientos hacía esto en dos llamadas seguidas —
+ * `desinstalarGpsDeVehiculo` y luego `instalarGpsEnVehiculo`— y el propio código admitía el hueco
+ * en su mensaje de error: "Se quitó el GPS anterior, pero no se pudo instalar el nuevo… El vehículo
+ * quedó sin GPS". Cada llamada era atómica por separado, pero la pareja no: si la segunda fallaba
+ * (el GPS ya no estaba en stock, se cayó la red, otro técnico se adelantó), el vehículo se quedaba
+ * sin rastreo y el inventario con un equipo suelto, sin forma de deshacerlo desde la interfaz.
+ *
+ * NOTA sobre `traspasarGpsAVehiculo`, que está justo arriba: resuelve un caso DISTINTO —el mismo
+ * GPS pasando a otro vehículo—, no el de aquí, que es el mismo vehículo cambiando de GPS. Por eso
+ * no se pudo simplemente reutilizar; esta función replica exactamente las mismas escrituras y
+ * validaciones de instalar+desinstalar, solo que dentro de una transacción común.
+ *
+ * Deja DOS eventos en la bitácora, igual que antes: el desmonte y la instalación.
+ */
+export async function cambiarGpsDeVehiculo(
+  vehiculoId: string,
+  gpsNuevoId: string,
+  opciones?: { motivo?: string; tecnicoId?: string | null; destinoGpsViejo?: "EN_STOCK" | "EN_REPARACION" },
+): Promise<{ gpsAnteriorId: string }> {
+  const vehiculoRef = doc(db, COLLECTIONS.VEHICULOS, vehiculoId);
+  const gpsNuevoRef = doc(db, COLLECTIONS.DISPOSITIVOS_GPS, gpsNuevoId);
+  const historialDesmonteRef = doc(collection(db, COLLECTIONS.HISTORIAL_GPS_TRASPASOS));
+  const historialInstalacionRef = doc(collection(db, COLLECTIONS.HISTORIAL_GPS_TRASPASOS));
+
+  return runTransaction(db, async (tx) => {
+    // Firestore exige TODAS las lecturas antes de cualquier escritura.
+    const vehiculoSnap = await tx.get(vehiculoRef);
+    if (!vehiculoSnap.exists()) throw new Error("El vehículo ya no existe.");
+    const vehiculo = vehiculoSnap.data() as { gpsId: string | null };
+    if (!vehiculo.gpsId) throw new Error("Este vehículo no tiene un GPS instalado.");
+    if (vehiculo.gpsId === gpsNuevoId) throw new Error("El GPS nuevo es el mismo que ya está instalado.");
+
+    const gpsAnteriorRef = doc(db, COLLECTIONS.DISPOSITIVOS_GPS, vehiculo.gpsId);
+    const gpsAnteriorSnap = await tx.get(gpsAnteriorRef);
+    const gpsNuevoSnap = await tx.get(gpsNuevoRef);
+    if (!gpsAnteriorSnap.exists()) throw new Error("El GPS que trae el vehículo ya no existe.");
+    if (!gpsNuevoSnap.exists()) throw new Error("El dispositivo GPS nuevo ya no existe.");
+
+    const gpsAnterior = gpsAnteriorSnap.data() as DispositivoGps;
+    const gpsNuevo = gpsNuevoSnap.data() as DispositivoGps;
+    if (gpsNuevo.estatus !== "EN_STOCK") throw new Error("Ese GPS ya no está disponible en stock.");
+
+    tx.update(gpsAnteriorRef, {
+      estatus: opciones?.destinoGpsViejo ?? "EN_STOCK",
+      vehiculoId: null,
+      fechaInstalacion: null,
+    });
+    tx.update(gpsNuevoRef, {
+      estatus: "INSTALADO",
+      vehiculoId,
+      tecnicoResponsableId: opciones?.tecnicoId ?? null,
+      fechaInstalacion: serverTimestamp(),
+    });
+    tx.update(vehiculoRef, { gpsId: gpsNuevoId });
+
+    tx.set(historialDesmonteRef, {
+      gpsId: gpsAnteriorRef.id,
+      imei: gpsAnterior.imei,
+      tipoEvento: "CAMBIO_GPS_DESMONTE" satisfies TipoEventoGPS,
+      vehiculoAnteriorId: vehiculoId,
+      vehiculoNuevoId: null,
+      tecnicoId: opciones?.tecnicoId ?? null,
+      motivo: opciones?.motivo ?? "",
+      fechaEvento: serverTimestamp(),
+    });
+    tx.set(historialInstalacionRef, {
+      gpsId: gpsNuevoId,
+      imei: gpsNuevo.imei,
+      tipoEvento: "INSTALACION" satisfies TipoEventoGPS,
+      vehiculoAnteriorId: null,
+      vehiculoNuevoId: vehiculoId,
+      tecnicoId: opciones?.tecnicoId ?? null,
+      motivo: opciones?.motivo ?? "",
+      fechaEvento: serverTimestamp(),
+    });
+
+    return { gpsAnteriorId: gpsAnteriorRef.id };
+  });
+}
+
 export interface DatosCrearGps {
   imei: string;
   marcaModelo: string;

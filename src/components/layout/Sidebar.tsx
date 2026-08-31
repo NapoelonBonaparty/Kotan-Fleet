@@ -50,9 +50,9 @@ export function SidebarBrand({ className }: { className?: string }) {
         <img
           src={kotanLogo}
           alt="KOTAN Seguridad Digital"
-          className="h-9 w-9 object-contain rounded-full shadow-sm ring-2 ring-[#00C04B]/50"
+          className="h-9 w-9 object-contain rounded-full shadow-sm ring-2 ring-brand/50"
         />
-        <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-[#00C04B] ring-2 ring-sidebar" />
+        <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-brand ring-2 ring-sidebar" />
       </div>
       <div className="leading-tight flex-1 min-w-0">
         <p className="text-sm font-black text-sidebar-foreground tracking-tight truncate">KOTAN Fleet</p>
@@ -97,6 +97,7 @@ export function SidebarUserFooter({ onLogout }: { onLogout?: () => void }) {
           type="button"
           onClick={handleLogout}
           title="Cerrar sesión"
+          aria-label="Cerrar sesión"
           className="p-1.5 rounded-lg text-sidebar-foreground/60 hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
         >
           <LogOut className="h-4 w-4" />
@@ -124,7 +125,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
       {/* Sección Operaciones */}
       {operacionItems.length > 0 && (
         <div className="space-y-1">
-          <p className="px-3 text-[10px] font-bold tracking-wider uppercase text-sidebar-foreground/40">
+          <p className="px-3 text-[10px] font-bold tracking-wider uppercase text-sidebar-foreground/75">
             Monitoreo y Flota
           </p>
           {operacionItems.map((item) => (
@@ -136,7 +137,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
       {/* Sección Gestión */}
       {gestionItems.length > 0 && (
         <div className="space-y-1 pt-1">
-          <p className="px-3 text-[10px] font-bold tracking-wider uppercase text-sidebar-foreground/40">
+          <p className="px-3 text-[10px] font-bold tracking-wider uppercase text-sidebar-foreground/75">
             Servicios y Control
           </p>
           {gestionItems.map((item) => (
@@ -148,7 +149,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
       {/* Sección Sistema */}
       {sistemaItems.length > 0 && (
         <div className="space-y-1 pt-1">
-          <p className="px-3 text-[10px] font-bold tracking-wider uppercase text-sidebar-foreground/40">
+          <p className="px-3 text-[10px] font-bold tracking-wider uppercase text-sidebar-foreground/75">
             Administración
           </p>
           {sistemaItems.map((item) => (
@@ -194,7 +195,7 @@ function SidebarLink({ item, onNavigate }: { item: NavItem; onNavigate?: () => v
 
 export function Sidebar() {
   return (
-    <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex h-screen">
+    <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex h-pantalla">
       <SidebarBrand />
       <SidebarNav />
       <SidebarUserFooter />

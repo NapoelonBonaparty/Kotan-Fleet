@@ -14,6 +14,9 @@ import {
 import { toast } from "sonner";
 
 import { PageContainer } from "@/components/layout/PageContainer";
+import { useSearchParams } from "react-router-dom";
+
+import { useFiltroEnUrl } from "@/hooks/useUrlEstado";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,6 +31,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { FilaMostrarMas } from "@/components/common/FilaMostrarMas";
+import { usePaginacion } from "@/hooks/usePaginacion";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { PaymentFormDialog } from "@/modules/finance/PaymentFormDialog";
@@ -36,7 +41,7 @@ import { eliminarPago, subscribePagos } from "@/services/pagoService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
 import { CONCEPTO_PAGO_LABELS, CONCEPTOS_PAGO, METODO_PAGO_LABELS, type Cliente, type ConceptoPago, type Pago, type Vehiculo } from "@/types";
 import { calcularResumenFinanzas, etiquetaPeriodo, periodoDeFecha } from "@/utils/facturacion";
-import { formatFecha, formatMoneda } from "@/utils/format";
+import { formatFecha, formatMoneda, incluyeTexto, normalizarTexto } from "@/utils/format";
 
 type FiltroCuenta = "Todos" | "Atrasados" | "Al corriente";
 
@@ -46,6 +51,10 @@ type FiltroCuenta = "Todos" | "Atrasados" | "Al corriente";
  * — un vehículo solo "debe" si tiene cuotaMensual configurada (ver VehicleFormDialog).
  */
 export default function FinancePage() {
+  // La pestaña activa vive en la URL. Antes era `defaultValue` (no controlado): al ir a otro
+  // módulo y volver, o al recargar, siempre se regresaba a la primera pestaña.
+  const [pestana, setPestana] = useFiltroEnUrl<string>("tab", "cuenta");
+
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
   const [pagos, setPagos] = useState<Pago[]>([]);
@@ -64,14 +73,33 @@ export default function FinancePage() {
   const [dialogAbierto, setDialogAbierto] = useState(false);
   const [pagoEditando, setPagoEditando] = useState<Pago | null>(null);
   const [clienteParaNuevoPago, setClienteParaNuevoPago] = useState<string | undefined>(undefined);
+  /** `?nuevoPago=<clienteId>`: se llega desde el adeudo del expediente de un cliente, con el registro
+   *  de pago ya abierto y ese cliente puesto. Antes había que cambiar de módulo y volver a buscarlo
+   *  en una lista sin buscador. */
+  const [paramsUrl, setParamsUrl] = useSearchParams();
   const [pagoParaEliminar, setPagoParaEliminar] = useState<Pago | null>(null);
   const [eliminando, setEliminando] = useState(false);
 
   useEffect(() => {
-    let fuentesListas = 0;
-    function marcarLista() {
-      fuentesListas += 1;
-      if (fuentesListas >= 3) setCargando(false);
+    const clienteId = paramsUrl.get("nuevoPago");
+    if (!clienteId) return;
+    setPagoEditando(null);
+    setClienteParaNuevoPago(clienteId);
+    setDialogAbierto(true);
+    // Se quita el parámetro para que recargar o cerrar y reabrir no vuelva a lanzar el diálogo.
+    const siguiente = new URLSearchParams(window.location.search);
+    siguiente.delete("nuevoPago");
+    setParamsUrl(siguiente, { replace: true });
+  }, [paramsUrl, setParamsUrl]);
+
+  useEffect(() => {
+    // Mismo arreglo que en Dashboard: se marcaba una vez por INSTANTÁNEA y no por fuente, así que
+    // tres emisiones de `pagos` bastaban para dar Finanzas por cargada sin clientes ni vehículos —
+    // y con la tabla de estado de cuenta vacía, que en cobranza se lee como "nadie debe nada".
+    const fuentesListas = new Set<string>();
+    function marcarLista(fuente: string) {
+      fuentesListas.add(fuente);
+      if (fuentesListas.size >= 3) setCargando(false);
     }
     function manejarError(error: unknown) {
       console.error(error);
@@ -80,16 +108,16 @@ export default function FinancePage() {
 
     const unsubClientes = subscribeClientes((data) => {
       setClientes(data);
-      marcarLista();
+      marcarLista("clientes");
     }, manejarError);
     const unsubVehiculos = subscribeVehiculos((data) => {
       setVehiculos(data);
-      marcarLista();
+      marcarLista("vehiculos");
     }, manejarError);
     const unsubPagos = subscribePagos((data) => {
       setPagos(data);
       setPeriodoHoy(periodoDeFecha(new Date()));
-      marcarLista();
+      marcarLista("pagos");
     }, manejarError);
 
     return () => {
@@ -113,13 +141,13 @@ export default function FinancePage() {
   }, [pagos, periodoHoy]);
 
   const filasFiltradas = useMemo(() => {
-    const texto = busquedaCuenta.trim().toLowerCase();
+    const texto = normalizarTexto(busquedaCuenta);
     return (resumen?.filas ?? [])
       .filter((f) => {
         if (filtroCuenta === "Atrasados" && f.resumen.alCorriente) return false;
         if (filtroCuenta === "Al corriente" && !f.resumen.alCorriente) return false;
         if (!texto) return true;
-        return f.cliente.nombreCompleto.toLowerCase().includes(texto) || (f.cliente.empresaRazonSocial ?? "").toLowerCase().includes(texto);
+        return incluyeTexto(f.cliente.nombreCompleto, texto) || incluyeTexto((f.cliente.empresaRazonSocial ?? ""), texto);
       })
       .slice()
       .sort((a, b) => {
@@ -128,19 +156,25 @@ export default function FinancePage() {
       });
   }, [resumen, busquedaCuenta, filtroCuenta]);
 
+  /** Se pintan por tandas: la lista completa son decenas de miles de nodos DOM. */
+  const pagCuenta = usePaginacion(filasFiltradas);
+
   const pagosFiltrados = useMemo(() => {
-    const texto = busquedaPagos.trim().toLowerCase();
+    const texto = normalizarTexto(busquedaPagos);
     return pagos.filter((p) => {
       if (filtroConcepto !== "Todos" && p.concepto !== filtroConcepto) return false;
       if (!texto) return true;
       const cliente = clientesPorId.get(p.clienteId);
       return (
-        (cliente?.nombreCompleto ?? "").toLowerCase().includes(texto) ||
-        (p.referencia ?? "").toLowerCase().includes(texto) ||
-        p.vehiculoIds.some((id) => (vehiculosPorId.get(id)?.placas ?? "").toLowerCase().includes(texto))
+        incluyeTexto((cliente?.nombreCompleto ?? ""), texto) ||
+        incluyeTexto((p.referencia ?? ""), texto) ||
+        p.vehiculoIds.some((id) => incluyeTexto((vehiculosPorId.get(id)?.placas ?? ""), texto))
       );
     });
   }, [pagos, busquedaPagos, filtroConcepto, clientesPorId, vehiculosPorId]);
+
+  /** Se pintan por tandas: la lista completa son decenas de miles de nodos DOM. */
+  const pagPagos = usePaginacion(pagosFiltrados);
 
   function alternarExpandido(clienteId: string) {
     setExpandidos((prev) => {
@@ -228,7 +262,7 @@ export default function FinancePage() {
         </Card>
       </div>
 
-      <Tabs defaultValue="cuenta">
+      <Tabs value={pestana} onValueChange={setPestana}>
         <TabsList>
           <TabsTrigger value="cuenta">
             <Wallet className="h-3.5 w-3.5" />
@@ -265,7 +299,8 @@ export default function FinancePage() {
               </p>
 
               <div className="rounded-md border">
-                <Table>
+                {/* móvil: Cliente|Adeudo|Acciones */}
+                <Table className="col-movil-3 col-movil-4 col-tableta-2">
                   <TableHeader>
                     <TableRow>
                       <TableHead />
@@ -295,13 +330,13 @@ export default function FinancePage() {
                       </TableRow>
                     )}
                     {!cargando &&
-                      filasFiltradas.map((fila) => {
+                      pagCuenta.visibles.map((fila) => {
                         const expandido = expandidos.has(fila.cliente.id);
                         return (
                           <Fragment key={fila.cliente.id}>
                             <TableRow>
                               <TableCell className="w-8">
-                                <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => alternarExpandido(fila.cliente.id)}>
+                                <Button variant="ghost" size="icon" className="area-tactil h-6 w-6" onClick={() => alternarExpandido(fila.cliente.id)}>
                                   {expandido ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                                   <span className="sr-only">Ver detalle</span>
                                 </Button>
@@ -338,7 +373,7 @@ export default function FinancePage() {
                                         <span className="font-mono font-medium">{vehiculo.placas}</span>
                                         <span className="text-muted-foreground">{formatMoneda(estado.cuotaMensual)}/mes</span>
                                         {estado.mesesAtrasados > 0 ? (
-                                          <span className="text-warning-foreground">
+                                          <span className="text-warning">
                                             Debe {estado.periodosVencidos.map(etiquetaPeriodo).join(", ")} — {formatMoneda(estado.montoAdeudado)}
                                           </span>
                                         ) : (
@@ -353,6 +388,7 @@ export default function FinancePage() {
                           </Fragment>
                         );
                       })}
+                    <FilaMostrarMas columnas={6} paginacion={pagCuenta} que="clientes" />
                   </TableBody>
                 </Table>
               </div>
@@ -389,7 +425,8 @@ export default function FinancePage() {
               </div>
 
               <div className="overflow-x-auto rounded-md border">
-                <Table>
+                {/* móvil: Fecha|Cliente|Monto|Acciones */}
+                <Table className="col-movil-4 col-tableta-3 col-tableta-5 col-tableta-7">
                   <TableHeader>
                     <TableRow>
                       <TableHead>Fecha</TableHead>
@@ -418,7 +455,7 @@ export default function FinancePage() {
                       </TableRow>
                     )}
                     {!cargando &&
-                      pagosFiltrados.map((p) => {
+                      pagPagos.visibles.map((p) => {
                         const cliente = clientesPorId.get(p.clienteId);
                         const placas = p.vehiculoIds.map((id) => vehiculosPorId.get(id)?.placas ?? "—").join(", ");
                         return (
@@ -451,6 +488,7 @@ export default function FinancePage() {
                           </TableRow>
                         );
                       })}
+                    <FilaMostrarMas columnas={8} paginacion={pagPagos} que="pagos" />
                   </TableBody>
                 </Table>
               </div>

@@ -8,6 +8,7 @@ import {
   Gauge,
   IdCard,
   ImagePlus,
+  Loader2,
   MessageCircle,
   Navigation,
   Palette,
@@ -32,7 +33,13 @@ import { COLLECTIONS } from "@/lib/collections";
 import { EvidenciasSection, type GrupoEvidencia } from "@/modules/clients/EvidenciasSection";
 import { subscribeMantenimientos } from "@/services/mantenimientoService";
 import { subscribePagos } from "@/services/pagoService";
-import { formatFecha, formatMoneda } from "@/utils/format";
+import { etiquetaPeriodo } from "@/utils/facturacion";
+import { formatearTelefono, formatFecha, formatMoneda } from "@/utils/format";
+import {
+  ESTATUS_MANTENIMIENTO_LABELS,
+  TIPO_SERVICIO_MANTENIMIENTO_LABELS,
+  TIPO_VEHICULO_LABELS,
+} from "@/types";
 import type { Cliente, DispositivoGps, EstatusVehiculo, Mantenimiento, Pago, Vehiculo } from "@/types";
 
 const GRUPOS_EVIDENCIAS_VEHICULO: GrupoEvidencia[] = [
@@ -76,18 +83,39 @@ export function VehicleDetailDialog({
 
   const [mantenimientos, setMantenimientos] = useState<Mantenimiento[]>([]);
   const [pagos, setPagos] = useState<Pago[]>([]);
+  /** Sin esto, el expediente afirmaba «no hay órdenes de servicio» durante el hueco de carga —
+   *  información falsa presentada como hecho, y es la que la gente alcanza a leer. */
+  const [cargandoRelacionados, setCargandoRelacionados] = useState(true);
 
   useEffect(() => {
     if (!open || !vehiculo) return;
+    setCargandoRelacionados(true);
+    const listas = new Set<string>();
+    function marcar(fuente: string) {
+      listas.add(fuente);
+      if (listas.size >= 2) setCargandoRelacionados(false);
+    }
 
-    const unsubMant = subscribeMantenimientos(setMantenimientos, console.error);
-    const unsubPagos = subscribePagos(setPagos, console.error);
+    const unsubMant = subscribeMantenimientos((data) => {
+      setMantenimientos(data);
+      marcar("mantenimientos");
+    }, console.error);
+    const unsubPagos = subscribePagos((data) => {
+      setPagos(data);
+      marcar("pagos");
+    }, console.error);
 
     return () => {
       unsubMant();
       unsubPagos();
     };
   }, [open, vehiculo]);
+
+  /** La pestaña se quedaba pegada entre expedientes (mismo caso que en el del cliente): el diálogo
+   *  no se desmonta al cerrar, solo deja de pintar. */
+  useEffect(() => {
+    if (open) setActiveTab("mantenimientos");
+  }, [open, vehiculo?.id]);
 
   const mantenimientosVehiculo = useMemo(
     () => (vehiculo ? mantenimientos.filter((m) => m.vehiculoId === vehiculo.id) : []),
@@ -112,15 +140,15 @@ export function VehicleDetailDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-5xl max-h-[90vh] overflow-hidden flex flex-col p-0 gap-0 border shadow-2xl">
+      <DialogContent className="max-w-5xl max-h-pantalla overflow-hidden flex flex-col p-0 gap-0 border shadow-2xl">
         {/* Cabecera Principal del Modal */}
-        <DialogHeader className="p-4 sm:p-5 border-b bg-card/80 backdrop-blur-md flex flex-row items-center justify-between">
+        <DialogHeader className="p-4 pr-14 sm:p-5 sm:pr-16 border-b bg-card/80 backdrop-blur-md flex flex-row items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary border border-primary/20 shadow-sm">
               <Car className="h-5 w-5" />
             </div>
             <div>
-              <DialogTitle className="text-lg font-bold tracking-tight text-foreground flex items-center gap-2">
+              <DialogTitle className="text-base sm:text-lg font-bold tracking-tight text-foreground flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span>Expediente de Unidad Vehicular</span>
                 <span className="font-mono text-sm px-2.5 py-0.5 rounded-md font-black bg-primary text-primary-foreground tracking-wider shadow-sm">
                   {vehiculo.placas}
@@ -157,7 +185,7 @@ export function VehicleDetailDialog({
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap justify-center gap-1.5">
                     <Badge variant="secondary" className="px-2.5 py-0.5 text-xs font-semibold">
-                      {vehiculo.tipoVehiculo}
+                      {TIPO_VEHICULO_LABELS[vehiculo.tipoVehiculo]}
                     </Badge>
                     <Badge
                       variant={ESTATUS_BADGE[vehiculo.estatus]}
@@ -166,7 +194,7 @@ export function VehicleDetailDialog({
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
                           vehiculo.estatus === "Activo"
-                            ? "bg-emerald-500 animate-pulse"
+                            ? "bg-success"
                             : vehiculo.estatus === "En Taller"
                             ? "bg-amber-500"
                             : "bg-muted-foreground"
@@ -189,8 +217,9 @@ export function VehicleDetailDialog({
                       <button
                         type="button"
                         onClick={() => copiarTexto(vehiculo.numeroSerieVin!, "VIN")}
-                        className="text-muted-foreground hover:text-foreground p-0.5"
+                        className="area-tactil text-muted-foreground hover:text-foreground p-0.5"
                         title="Copiar VIN"
+                        aria-label="Copiar el número de serie (VIN)"
                       >
                         {copiadoCampo === "VIN" ? (
                           <Check className="h-3 w-3 text-emerald-600" />
@@ -222,13 +251,13 @@ export function VehicleDetailDialog({
                         <p className="text-xs text-primary font-medium">{cliente.empresaRazonSocial}</p>
                       )}
                       <div className="flex items-center justify-between pt-1 border-t text-xs">
-                        <span className="font-mono text-muted-foreground">{cliente.telefono}</span>
+                        <span className="font-mono text-muted-foreground">{formatearTelefono(cliente.telefono)}</span>
                         {cleanTel && (
                           <a
                             href={`https://wa.me/52${cleanTel}`}
                             target="_blank"
                             rel="noreferrer"
-                            className="text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 p-0.5 flex items-center gap-1 text-[11px] font-medium"
+                            className="area-tactil text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 p-0.5 flex items-center gap-1 text-[11px] font-medium"
                           >
                             <MessageCircle className="h-3 w-3" />
                             <span>WhatsApp</span>
@@ -279,8 +308,9 @@ export function VehicleDetailDialog({
                         <button
                           type="button"
                           onClick={() => copiarTexto(gps.imei, "IMEI")}
-                          className="text-muted-foreground hover:text-foreground"
+                          className="area-tactil text-muted-foreground hover:text-foreground"
                           title="Copiar IMEI"
+                          aria-label="Copiar el IMEI del GPS"
                         >
                           {copiadoCampo === "IMEI" ? (
                             <Check className="h-3 w-3 text-emerald-600" />
@@ -348,18 +378,22 @@ export function VehicleDetailDialog({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-8 text-xs gap-1.5 font-medium border-primary/30 hover:bg-primary/5"
-                      onClick={() => {
-                        onOpenChange(false);
-                        navigate("/mapa");
-                      }}
-                    >
-                      <Navigation className="h-3.5 w-3.5 text-primary" />
-                      <span>Rastrear en Mapa</span>
-                    </Button>
+                    {/* La posición del vehículo en el mapa es la del domicilio geocodificado de su
+                        cliente, así que solo tiene sentido si ese cliente está ubicado. */}
+                    {cliente?.lat != null && cliente?.lng != null && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 text-xs gap-1.5 font-medium border-primary/30 hover:bg-primary/5"
+                        onClick={() => {
+                          onOpenChange(false);
+                          navigate(`/mapa?cliente=${encodeURIComponent(cliente.id)}`);
+                        }}
+                      >
+                        <Navigation className="h-3.5 w-3.5 text-primary" />
+                        <span>Rastrear en Mapa</span>
+                      </Button>
+                    )}
                     <Button
                       variant="outline"
                       size="sm"
@@ -430,7 +464,7 @@ export function VehicleDetailDialog({
                         Tipo de Carrocería
                       </p>
                       <p className="text-sm font-medium text-foreground">
-                        {vehiculo.tipoVehiculo}
+                        {TIPO_VEHICULO_LABELS[vehiculo.tipoVehiculo]}
                       </p>
                     </div>
 
@@ -463,7 +497,8 @@ export function VehicleDetailDialog({
 
               {/* Pestañas Inferiores: Mantenimientos, Pagos, Evidencias */}
               <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-3">
-                <TabsList className="grid grid-cols-3 w-full">
+                <div className="overflow-x-auto">
+                <TabsList className="w-max min-w-full sm:grid sm:w-full sm:grid-cols-3">
                   <TabsTrigger value="mantenimientos" className="text-xs gap-1.5">
                     <Wrench className="h-3.5 w-3.5" />
                     <span>Mantenimientos ({mantenimientosVehiculo.length})</span>
@@ -477,12 +512,14 @@ export function VehicleDetailDialog({
                     <span>Pagos ({pagosVehiculo.length})</span>
                   </TabsTrigger>
                 </TabsList>
+                </div>
 
                 {/* TAB 1: MANTENIMIENTOS */}
                 <TabsContent value="mantenimientos">
                   <Card className="border bg-card shadow-sm">
                     <div className="p-0 overflow-hidden">
-                      <Table>
+                      {/* móvil: Fecha|Servicio|Estatus */}
+                      <Table className="col-movil-3">
                         <TableHeader>
                           <TableRow className="bg-muted/40">
                             <TableHead>Fecha</TableHead>
@@ -495,7 +532,14 @@ export function VehicleDetailDialog({
                           {mantenimientosVehiculo.length === 0 ? (
                             <TableRow>
                               <TableCell colSpan={4} className="py-8 text-center text-xs text-muted-foreground">
-                                No hay órdenes de servicio o mantenimientos registrados para este vehículo.
+                                {cargandoRelacionados ? (
+                                  <span className="inline-flex items-center gap-2">
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    Cargando órdenes de servicio…
+                                  </span>
+                                ) : (
+                                  "No hay órdenes de servicio o mantenimientos registrados para este vehículo."
+                                )}
                               </TableCell>
                             </TableRow>
                           ) : (
@@ -505,7 +549,7 @@ export function VehicleDetailDialog({
                                   {formatFecha(m.fechaProgramada || m.fechaRealizada)}
                                 </TableCell>
                                 <TableCell className="text-xs font-semibold">
-                                  {m.tipoServicio}
+                                  {TIPO_SERVICIO_MANTENIMIENTO_LABELS[m.tipoServicio]}
                                 </TableCell>
                                 <TableCell className="text-xs text-muted-foreground max-w-[200px] truncate">
                                   {m.observaciones || "—"}
@@ -521,7 +565,7 @@ export function VehicleDetailDialog({
                                     }
                                     className="text-[10px]"
                                   >
-                                    {m.estatus}
+                                    {ESTATUS_MANTENIMIENTO_LABELS[m.estatus]}
                                   </Badge>
                                 </TableCell>
                               </TableRow>
@@ -546,7 +590,8 @@ export function VehicleDetailDialog({
                 <TabsContent value="pagos">
                   <Card className="border bg-card shadow-sm">
                     <div className="p-0 overflow-hidden">
-                      <Table>
+                      {/* móvil: Fecha|Monto */}
+                      <Table className="col-movil-2 col-movil-3 col-tableta-4">
                         <TableHeader>
                           <TableRow className="bg-muted/40">
                             <TableHead>Fecha</TableHead>
@@ -560,7 +605,14 @@ export function VehicleDetailDialog({
                           {pagosVehiculo.length === 0 ? (
                             <TableRow>
                               <TableCell colSpan={5} className="py-8 text-center text-xs text-muted-foreground">
-                                No hay pagos asociados directamente a esta unidad.
+                                {cargandoRelacionados ? (
+                                  <span className="inline-flex items-center gap-2">
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    Cargando pagos…
+                                  </span>
+                                ) : (
+                                  "No hay pagos asociados directamente a esta unidad."
+                                )}
                               </TableCell>
                             </TableRow>
                           ) : (
@@ -573,7 +625,7 @@ export function VehicleDetailDialog({
                                   {p.concepto}
                                 </TableCell>
                                 <TableCell className="text-xs font-mono text-muted-foreground">
-                                  {p.periodos && p.periodos.length > 0 ? p.periodos.join(", ") : "—"}
+                                  {p.periodos && p.periodos.length > 0 ? p.periodos.map(etiquetaPeriodo).join(", ") : "—"}
                                 </TableCell>
                                 <TableCell className="text-xs">
                                   <Badge variant="outline" className="text-[10px]">
@@ -597,12 +649,12 @@ export function VehicleDetailDialog({
         </div>
 
         {/* Pie del Diálogo */}
-        <div className="p-3 sm:p-4 border-t bg-card/80 backdrop-blur-md flex items-center justify-between">
+        <div className="p-3 sm:p-4 border-t bg-card/80 backdrop-blur-md flex flex-wrap items-center justify-between gap-2">
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cerrar Expediente
           </Button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {onEliminar && (
               <Button
                 type="button"

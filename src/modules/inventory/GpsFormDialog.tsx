@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Loader2, Radio, Save } from "lucide-react";
 import { toast } from "sonner";
 
+import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -9,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { actualizarDispositivoGps, crearDispositivoGps, imeiExists } from "@/services/gpsService";
 import { listarStaffActivo } from "@/services/usuarioService";
+import { useCierreSeguro } from "@/hooks/useCierreSeguro";
 import { isValidImei } from "@/utils/validators";
 import { ESTATUS_GPS_LABELS, MARCAS_GPS, type DispositivoGps, type EstatusGPS, type SimCarrier, type Usuario } from "@/types";
 
@@ -38,9 +40,14 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
 
   const [staff, setStaff] = useState<Usuario[]>([]);
   const [guardando, setGuardando] = useState(false);
+  /** true en cuanto se escribe o se cambia un desplegable. `onInput` en el <form> cubre todos los
+   *  campos de texto de un golpe; los Select de Radix no emiten eventos nativos, así que esos se
+   *  marcan a mano en su onValueChange. */
+  const [tocado, setTocado] = useState(false);
 
   useEffect(() => {
     if (!open) return;
+    setTocado(false);
 
     listarStaffActivo().then(setStaff).catch(console.error);
 
@@ -142,8 +149,10 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
     }
   }
 
+  const guarda = useCierreSeguro(tocado && !guardando, onOpenChange);
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <div className="flex items-center gap-2">
@@ -159,7 +168,7 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
           </div>
         </DialogHeader>
 
-        <form onSubmit={handleGuardar} className="space-y-4 pt-2">
+        <form onSubmit={handleGuardar} onInput={() => setTocado(true)} className="space-y-4 pt-2">
           <div className="space-y-1.5">
             <Label htmlFor="gps-imei" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               IMEI / Identificador del GPS <span className="text-destructive">*</span>
@@ -170,16 +179,22 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
               onChange={(e) => setImei(e.target.value)}
               placeholder="Ej. 865123045678901 o serie"
               className="font-mono"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="characters"
+              spellCheck={false}
               required
               autoFocus
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Marca</Label>
-              <Select value={marcaSelect} onValueChange={setMarcaSelect}>
-                <SelectTrigger>
+              <Label htmlFor="gpsMarca" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Marca
+              </Label>
+              <Select value={marcaSelect} onValueChange={(v) => { setTocado(true); setMarcaSelect(v); }}>
+                <SelectTrigger id="gpsMarca">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -205,7 +220,7 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="gps-serie" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Número de Serie (S/N)
@@ -219,11 +234,11 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <Label htmlFor="gpsTecnico" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Técnico / Responsable
               </Label>
-              <Select value={tecnicoId || "NINGUNO"} onValueChange={(v) => setTecnicoId(v === "NINGUNO" ? "" : v)}>
-                <SelectTrigger>
+              <Select value={tecnicoId || "NINGUNO"} onValueChange={(v) => { setTocado(true); setTecnicoId(v === "NINGUNO" ? "" : v); }}>
+                <SelectTrigger id="gpsTecnico">
                   <SelectValue placeholder="Sin asignar" />
                 </SelectTrigger>
                 <SelectContent>
@@ -242,13 +257,15 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
           <div className="rounded-lg border bg-muted/30 p-3 space-y-3">
             <p className="text-xs font-bold text-foreground">Conectividad celular (SIM Card)</p>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="gps-sim" className="text-xs font-semibold text-muted-foreground">
                   Número de SIM (Línea)
                 </Label>
                 <Input
                   id="gps-sim"
+                  type="tel"
+                  inputMode="tel"
                   value={simCardNumero}
                   onChange={(e) => setSimCardNumero(e.target.value)}
                   placeholder="Ej. 9631234567"
@@ -256,9 +273,11 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs font-semibold text-muted-foreground">Compañía / Operador</Label>
-                <Select value={simCarrier} onValueChange={(v) => setSimCarrier(v as SimCarrier | "NINGUNO")}>
-                  <SelectTrigger>
+                <Label htmlFor="simCarrier" className="text-xs font-semibold text-muted-foreground">
+                  Compañía / Operador
+                </Label>
+                <Select value={simCarrier} onValueChange={(v) => { setTocado(true); setSimCarrier(v as SimCarrier | "NINGUNO"); }}>
+                  <SelectTrigger id="simCarrier">
                     <SelectValue placeholder="Sin operador" />
                   </SelectTrigger>
                   <SelectContent>
@@ -279,6 +298,9 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
               </Label>
               <Input
                 id="gps-iccid"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="off"
                 value={simIccid}
                 onChange={(e) => setSimIccid(e.target.value)}
                 placeholder="Ej. 89520200000000000000"
@@ -289,11 +311,11 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
 
           {isEditing && !gps.vehiculoId && (
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <Label htmlFor="gpsEstatus" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Estatus del GPS
               </Label>
-              <Select value={estatus} onValueChange={(v) => setEstatus(v as EstatusGPS)}>
-                <SelectTrigger>
+              <Select value={estatus} onValueChange={(v) => { setTocado(true); setEstatus(v as EstatusGPS); }}>
+                <SelectTrigger id="gpsEstatus">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -318,6 +340,13 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
           </DialogFooter>
         </form>
       </DialogContent>
+
+      <ConfirmarDescarte
+        open={guarda.confirmandoDescarte}
+        onOpenChange={guarda.setConfirmandoDescarte}
+        onDescartar={guarda.descartar}
+        que="los datos del equipo"
+      />
     </Dialog>
   );
 }

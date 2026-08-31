@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Loader2, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 
+import { CampoError, propsInvalido } from "@/components/common/CampoError";
+import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -10,10 +12,12 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/context/AuthContext";
+import { useCierreSeguro } from "@/hooks/useCierreSeguro";
+import { useErroresCampo } from "@/hooks/useErroresCampo";
 import { actualizarPago, registrarPago, type PagoFormData } from "@/services/pagoService";
 import { CONCEPTO_PAGO_LABELS, CONCEPTOS_PAGO, METODO_PAGO_LABELS, METODOS_PAGO, type Cliente, type ConceptoPago, type MetodoPago, type Pago, type Vehiculo } from "@/types";
 import { estadoCuentaVehiculo, etiquetaPeriodo, periodoDeFecha } from "@/utils/facturacion";
-import { formatMoneda } from "@/utils/format";
+import { formatMoneda, hoyISO, mesHoyISO } from "@/utils/format";
 
 const vacio = (clienteIdInicial?: string): PagoFormData => ({
   clienteId: clienteIdInicial ?? "",
@@ -22,10 +26,24 @@ const vacio = (clienteIdInicial?: string): PagoFormData => ({
   periodos: [periodoDeFecha(new Date())],
   monto: 0,
   metodoPago: "Efectivo",
-  fechaPagoStr: new Date().toISOString().slice(0, 10),
+  // hoyISO() y no toISOString(): este último trabaja en UTC y en Comitán (UTC-6) devuelve la
+  // fecha de MAÑANA a partir de las 6 de la tarde.
+  fechaPagoStr: hoyISO(),
   referencia: "",
   notas: "",
 });
+
+/** Los campos del pago que se pueden marcar en rojo. */
+type CampoPago = "clienteId" | "vehiculoIds" | "periodos" | "monto" | "fechaPago";
+
+/** Cómo se llama cada campo en el aviso, para poder nombrarlo en vez de decir «el marcado en rojo». */
+const ETIQUETAS_CAMPO: Record<CampoPago, string> = {
+  clienteId: "el cliente",
+  vehiculoIds: "los vehículos",
+  periodos: "los meses que cubre",
+  monto: "el monto",
+  fechaPago: "la fecha de pago",
+};
 
 interface PaymentFormDialogProps {
   open: boolean;
@@ -47,10 +65,19 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
   const [form, setForm] = useState<PagoFormData>(vacio());
   const [montoTocado, setMontoTocado] = useState(false);
   const [guardando, setGuardando] = useState(false);
+  /** true en cuanto la persona toca cualquier campo. Es lo que decide si preguntar al salir. */
+  const [tocado, setTocado] = useState(false);
+  /** Topes de fecha y de mes. Ninguno de los dos admitía futuro antes: se podía registrar un pago
+   *  con fecha de 2099 y cobrar el período 2099-12. */
+  const [topeFecha, setTopeFecha] = useState(hoyISO);
+  const [topeMes, setTopeMes] = useState(mesHoyISO);
   const esEdicion = !!pago;
 
   useEffect(() => {
     if (!open) return;
+    setTocado(false);
+    setTopeFecha(hoyISO());
+    setTopeMes(mesHoyISO());
     if (pago) {
       setForm({
         clienteId: pago.clienteId,
@@ -70,7 +97,11 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
     }
   }, [open, pago, clienteIdInicial]);
 
+  const { errores, mostrar, limpiar, limpiarTodos } = useErroresCampo<CampoPago>();
+
   function update<K extends keyof PagoFormData>(key: K, value: PagoFormData[K]) {
+    setTocado(true);
+    limpiar(key === "fechaPagoStr" ? "fechaPago" : (key as CampoPago));
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
@@ -137,24 +168,70 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
       .filter((r) => r.estado.mesesAtrasados > 0);
   }, [form.vehiculoIds, vehiculos, pagos, periodoHoy, pago]);
 
-  function validar(): string | null {
-    if (!form.clienteId) return "Selecciona el cliente.";
+  /**
+   * Meses que YA tienen un pago de mensualidad registrado, por vehículo (excluyendo el pago que se
+   * está editando). El componente ya recibía `pagos` completo y lo usaba para el adeudo sugerido;
+   * solo faltaba usarlo también para no cobrar dos veces.
+   */
+  const periodosYaCobrados = useMemo(() => {
+    const porVehiculo = new Map<string, Set<string>>();
+    pagos
+      .filter((p) => p.concepto === "Mensualidad" && p.id !== pago?.id)
+      .forEach((p) =>
+        p.vehiculoIds.forEach((vId) => {
+          const meses = porVehiculo.get(vId) ?? new Set<string>();
+          p.periodos.forEach((periodo) => meses.add(periodo));
+          porVehiculo.set(vId, meses);
+        }),
+      );
+    return porVehiculo;
+  }, [pagos, pago]);
+
+  /** Devuelve TODOS los problemas de una vez, no el primero. */
+  function validar(): Partial<Record<CampoPago, string>> {
+    const err: Partial<Record<CampoPago, string>> = {};
+    if (!form.clienteId) err.clienteId = "Selecciona el cliente.";
     if (form.concepto === "Mensualidad") {
-      if (form.periodos.length === 0 || form.periodos.some((p) => !p)) return "Elige el mes (o meses) que cubre este pago.";
-      if (new Set(form.periodos).size !== form.periodos.length) return "Hay un mes repetido en la lista.";
+      // El cálculo de cartera (facturacion.ts) indexa los pagos EXCLUSIVAMENTE por vehículo. Una
+      // mensualidad sin vehículos marcados se guardaba, se veía en el expediente… y no abonaba a
+      // ningún adeudo: el cliente seguía apareciendo como moroso de ese mes. Dinero cobrado que el
+      // sistema no reconocía.
+      if (form.vehiculoIds.length === 0) {
+        err.vehiculoIds = "Marca al menos un vehículo: el adeudo se lleva por unidad, así que una mensualidad sin vehículo no le abona a nadie.";
+      }
+      if (form.periodos.length === 0 || form.periodos.some((p) => !p)) err.periodos = "Elige el mes (o meses) que cubre este pago.";
+      else if (new Set(form.periodos).size !== form.periodos.length) err.periodos = "Hay un mes repetido en la lista.";
+
+      // Antes solo se revisaba que no hubiera un mes repetido DENTRO de este formulario, nunca
+      // contra los pagos ya registrados. El duplicado entraba al total cobrado del mes pero el
+      // adeudo no se movía, y nadie se enteraba.
+      const yaPagados: string[] = [];
+      form.vehiculoIds.forEach((vehiculoId) => {
+        const meses = periodosYaCobrados.get(vehiculoId);
+        if (!meses) return;
+        const placas = vehiculos.find((v) => v.id === vehiculoId)?.placas ?? vehiculoId;
+        form.periodos.filter((periodo) => meses.has(periodo)).forEach((periodo) => yaPagados.push(`${placas} · ${etiquetaPeriodo(periodo)}`));
+      });
+      if (!err.periodos && yaPagados.length > 0) {
+        err.periodos = `Estos meses ya están pagados: ${yaPagados.join(" — ")}. Quítalos de la lista o corrige el pago anterior.`;
+      }
     }
-    if (!form.monto || form.monto <= 0) return "El monto debe ser mayor a cero.";
-    if (!form.fechaPagoStr) return "Selecciona la fecha del pago.";
-    return null;
+    if (!form.monto || form.monto <= 0) err.monto = "El monto debe ser mayor a cero.";
+    if (!form.fechaPagoStr) err.fechaPago = "Selecciona la fecha del pago.";
+    return err;
   }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    const error = validar();
-    if (error) {
-      toast.error(error);
+    const err = validar();
+    if (mostrar(err)) {
+      const campos = Object.keys(err) as CampoPago[];
+      toast.error(
+        campos.length === 1 ? `Falta corregir: ${ETIQUETAS_CAMPO[campos[0]]}.` : `Faltan ${campos.length} campos por corregir.`,
+      );
       return;
     }
+    limpiarTodos();
     if (!firebaseUser) {
       toast.error("No se pudo identificar tu sesión — vuelve a iniciar sesión e intenta de nuevo.");
       return;
@@ -185,10 +262,18 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
     }
   }
 
+  const guarda = useCierreSeguro(tocado && !guardando, onOpenChange);
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <form onSubmit={handleSubmit}>
+    <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
+      <DialogContent className="sm:max-w-lg"
+        // Al abrir, el foco va al selector de cliente, que es por donde empieza el registro del pago.
+        onOpenAutoFocus={(evento) => {
+          evento.preventDefault();
+          document.getElementById("clienteId")?.focus();
+        }}
+      >
+        <form onSubmit={handleSubmit} noValidate>
           <DialogHeader>
             <DialogTitle>{esEdicion ? "Editar pago" : "Registrar pago"}</DialogTitle>
             <DialogDescription>
@@ -200,7 +285,7 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
             <div className="space-y-1.5 sm:col-span-2">
               <Label htmlFor="clienteId">Cliente *</Label>
               <Select value={form.clienteId} onValueChange={(v) => update("clienteId", v)}>
-                <SelectTrigger id="clienteId">
+                <SelectTrigger id="clienteId" {...propsInvalido("clienteId", errores.clienteId)}>
                   <SelectValue placeholder="Selecciona un cliente" />
                 </SelectTrigger>
                 <SelectContent>
@@ -212,10 +297,11 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
                   ))}
                 </SelectContent>
               </Select>
+              <CampoError campo="clienteId" mensaje={errores.clienteId} />
             </div>
 
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label>Vehículos que cubre (opcional)</Label>
+            <div className="space-y-1.5 sm:col-span-2" id="vehiculoIds" tabIndex={-1} role="group" aria-labelledby="vehiculoIds-label">
+              <Label id="vehiculoIds-label">Vehículos que cubre {form.concepto === "Mensualidad" ? "*" : "(opcional)"}</Label>
               {!form.clienteId && <p className="text-xs text-muted-foreground">Primero elige el cliente.</p>}
               {form.clienteId && vehiculosDelCliente.length === 0 && (
                 <p className="text-xs text-muted-foreground">Este cliente no tiene vehículos registrados.</p>
@@ -231,7 +317,12 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
                   ))}
                 </div>
               )}
-              <p className="text-xs text-muted-foreground">Déjalo vacío si es un pago general del cliente, no ligado a un vehículo en particular.</p>
+              <p className="text-xs text-muted-foreground">
+                {form.concepto === "Mensualidad"
+                  ? "Obligatorio en mensualidades: el adeudo se lleva por unidad, así que un pago sin vehículo marcado no descuenta de ningún mes."
+                  : "Déjalo vacío si es un pago general del cliente, no ligado a un vehículo en particular."}
+              </p>
+              <CampoError campo="vehiculoIds" mensaje={errores.vehiculoIds} />
             </div>
 
             {resumenAdeudo.length > 0 && (
@@ -278,12 +369,18 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
             </div>
 
             {form.concepto === "Mensualidad" && (
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label>Meses que cubre este pago *</Label>
+              <div className="space-y-1.5 sm:col-span-2" id="periodos" tabIndex={-1} role="group" aria-labelledby="periodos-label">
+                <Label id="periodos-label">Meses que cubre este pago *</Label>
                 <div className="space-y-2">
                   {form.periodos.map((periodo, i) => (
                     <div key={i} className="flex items-center gap-2">
-                      <Input type="month" value={periodo} onChange={(e) => actualizarPeriodo(i, e.target.value)} required />
+                      <Input
+                        type="month"
+                        value={periodo}
+                        max={topeMes}
+                        onChange={(e) => actualizarPeriodo(i, e.target.value)}
+                        {...propsInvalido("periodos", errores.periodos)}
+                      />
                       {form.periodos.length > 1 && (
                         <Button type="button" variant="ghost" size="icon" onClick={() => quitarPeriodo(i)}>
                           <X className="h-4 w-4" />
@@ -297,6 +394,7 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
                   <Plus className="h-3.5 w-3.5" />
                   Agregar otro mes
                 </Button>
+                <CampoError campo="periodos" mensaje={errores.periodos} />
               </div>
             )}
 
@@ -312,13 +410,22 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
                   setMontoTocado(true);
                   update("monto", Number(e.target.value));
                 }}
-                required
+                {...propsInvalido("monto", errores.monto)}
               />
+              <CampoError campo="monto" mensaje={errores.monto} />
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="fechaPago">Fecha de pago</Label>
-              <Input id="fechaPago" type="date" value={form.fechaPagoStr} onChange={(e) => update("fechaPagoStr", e.target.value)} required />
+              <Label htmlFor="fechaPago">Fecha de pago *</Label>
+              <Input
+                id="fechaPago"
+                type="date"
+                value={form.fechaPagoStr}
+                max={topeFecha}
+                onChange={(e) => update("fechaPagoStr", e.target.value)}
+                {...propsInvalido("fechaPago", errores.fechaPago)}
+              />
+              <CampoError campo="fechaPago" mensaje={errores.fechaPago} />
             </div>
 
             <div className="space-y-1.5 sm:col-span-2">
@@ -343,6 +450,13 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
           </DialogFooter>
         </form>
       </DialogContent>
+
+      <ConfirmarDescarte
+        open={guarda.confirmandoDescarte}
+        onOpenChange={guarda.setConfirmandoDescarte}
+        onDescartar={guarda.descartar}
+        que="el registro del pago"
+      />
     </Dialog>
   );
 }

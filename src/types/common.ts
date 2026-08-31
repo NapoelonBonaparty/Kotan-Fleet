@@ -6,6 +6,23 @@ export type TipoCliente = "Particular" | "Flotillero" | "Empresarial";
 export type EstatusCliente = "Activo" | "Inactivo";
 
 export type TipoVehiculo = "Taxi" | "Particular" | "Camion" | "Moto" | "Otro";
+
+/**
+ * Los cinco tipos, en un solo lugar. Antes cada pantalla tenía su propia lista: el formulario usaba
+ * los valores correctos, pero el filtro de VehiclesPage ofrecía "Sedán", "SUV", "Pickup", "Van",
+ * "Tractocamión" y "Remolque" — ocho opciones que no existen en los datos, así que vaciaban la
+ * tabla. Un `as FiltroTipo` había apagado el error que TypeScript sí habría atrapado.
+ */
+export const TIPOS_VEHICULO: TipoVehiculo[] = ["Taxi", "Particular", "Camion", "Moto", "Otro"];
+
+/** Cómo se escribe cada tipo en pantalla. El valor guardado en Firestore NO cambia. */
+export const TIPO_VEHICULO_LABELS: Record<TipoVehiculo, string> = {
+  Taxi: "Taxi",
+  Particular: "Particular",
+  Camion: "Camión",
+  Moto: "Motocicleta",
+  Otro: "Otro",
+};
 export type EstatusVehiculo = "Activo" | "Inactivo" | "En Taller";
 
 /** Estatus del ciclo de vida de un dispositivo GPS. */

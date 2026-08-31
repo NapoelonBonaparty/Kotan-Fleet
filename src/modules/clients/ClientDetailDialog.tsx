@@ -17,6 +17,7 @@ import {
   Radio,
   Trash2,
   UserRound,
+  Loader2,
   Wallet,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -29,11 +30,14 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { COLLECTIONS } from "@/lib/collections";
+import { cn } from "@/lib/utils";
 import { EvidenciasSection, type GrupoEvidencia } from "@/modules/clients/EvidenciasSection";
+import { avatarInmediato, obtenerFotoPerfilCliente } from "@/services/clienteService";
+import { estadoCuentaCliente, estadoCuentaVehiculo, etiquetaPeriodo, periodoDeFecha } from "@/utils/facturacion";
 import { subscribeDispositivosGps } from "@/services/gpsService";
 import { subscribePagos } from "@/services/pagoService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
-import { formatFecha, formatMoneda } from "@/utils/format";
+import { formatearTelefono, formatFecha, formatMoneda } from "@/utils/format";
 import type { Cliente, DispositivoGps, Pago, TipoCliente, Vehiculo } from "@/types";
 
 const GRUPOS_EVIDENCIAS_CLIENTE: GrupoEvidencia[] = [
@@ -53,6 +57,11 @@ interface ClientDetailDialogProps {
   onOpenChange: (open: boolean) => void;
   onEditar: (cliente: Cliente) => void;
   onEliminar?: (cliente: Cliente) => void;
+  /** Abrir el registro de un pago para este cliente, desde donde se ve el adeudo. */
+  onRegistrarPago?: (cliente: Cliente) => void;
+  /** Abrir el expediente de una de sus unidades. Sin esto el expediente era un callejón sin salida:
+   *  desde Vehículos se puede saltar al cliente, pero no al revés. */
+  onVerVehiculo?: (vehiculo: Vehiculo) => void;
 }
 
 function calcularEdad(fechaNacimiento?: { toDate?: () => Date } | null): string | null {
@@ -67,31 +76,50 @@ function calcularEdad(fechaNacimiento?: { toDate?: () => Date } | null): string 
   return edad > 0 ? `${edad} años` : null;
 }
 
-function formatearTelefono(tel?: string): string {
-  if (!tel) return "—";
-  const clean = tel.replace(/\D/g, "");
-  if (clean.length === 10) {
-    return `${clean.slice(0, 3)} ${clean.slice(3, 6)} ${clean.slice(6)}`;
-  }
-  return tel;
-}
-
-export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEliminar }: ClientDetailDialogProps) {
+export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEliminar, onRegistrarPago, onVerVehiculo }: ClientDetailDialogProps) {
   const navigate = useNavigate();
   const [copiadoCampo, setCopiadoCampo] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>("vehiculos");
+
+  /** Foto de perfil en tamaño completo. La lista solo trae la miniatura de 96 px (ver
+   *  types/cliente.ts); aquí el avatar se pinta a 112 px, así que se pide el original al abrir el
+   *  expediente — una lectura, y solo cuando alguien de verdad lo abre. Mientras llega se muestra
+   *  la miniatura, de modo que nunca hay un hueco. */
+  const [fotoCompleta, setFotoCompleta] = useState<string | null>(null);
 
   // Datos relacionados en tiempo real
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
   const [pagos, setPagos] = useState<Pago[]>([]);
   const [dispositivos, setDispositivos] = useState<DispositivoGps[]>([]);
+  /** Mientras las suscripciones no han traído nada, el expediente NO puede afirmar "no tiene
+   *  vehículos": eso es información falsa presentada como hecho, y es la que la gente lee. */
+  const [cargandoRelacionados, setCargandoRelacionados] = useState(true);
+  /** "YYYY-MM" de hoy. Se captura en el callback del listener y no en el render, por la regla de
+   *  pureza (misma nota que en Dashboard y en utils/facturacion.ts). */
+  const [periodoHoy, setPeriodoHoy] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open || !cliente) return;
+    setCargandoRelacionados(true);
+    const listas = new Set<string>();
+    function marcar(fuente: string) {
+      listas.add(fuente);
+      if (listas.size >= 3) setCargandoRelacionados(false);
+    }
 
-    const unsubVehiculos = subscribeVehiculos(setVehiculos, console.error);
-    const unsubPagos = subscribePagos(setPagos, console.error);
-    const unsubGps = subscribeDispositivosGps(setDispositivos, console.error);
+    const unsubVehiculos = subscribeVehiculos((data) => {
+      setVehiculos(data);
+      marcar("vehiculos");
+    }, console.error);
+    const unsubPagos = subscribePagos((data) => {
+      setPagos(data);
+      setPeriodoHoy(periodoDeFecha(new Date()));
+      marcar("pagos");
+    }, console.error);
+    const unsubGps = subscribeDispositivosGps((data) => {
+      setDispositivos(data);
+      marcar("gps");
+    }, console.error);
 
     return () => {
       unsubVehiculos();
@@ -99,6 +127,30 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
       unsubGps();
     };
   }, [open, cliente]);
+
+  /** La pestaña se quedaba pegada entre expedientes: abrir el cliente A, ir a «Pagos», cerrar, abrir
+   *  el cliente B — y B se abría en «Pagos». El diálogo no se desmonta al cerrar, solo deja de
+   *  pintar, así que `activeTab` sobrevivía. */
+  useEffect(() => {
+    if (open) setActiveTab("vehiculos");
+  }, [open, cliente?.id]);
+
+  useEffect(() => {
+    if (!open || !cliente) {
+      setFotoCompleta(null);
+      return;
+    }
+    let vigente = true;
+    void obtenerFotoPerfilCliente(cliente).then((url) => {
+      // El guardia evita pintar la foto de un cliente que ya se cerró o se cambió por otro.
+      if (vigente) setFotoCompleta(url);
+    });
+    return () => {
+      vigente = false;
+    };
+  }, [open, cliente]);
+
+  const avatarUrl = (cliente ? fotoCompleta ?? avatarInmediato(cliente) : undefined) ?? undefined;
 
   const vehiculosCliente = useMemo(
     () => (cliente ? vehiculos.filter((v) => v.clienteId === cliente.id) : []),
@@ -118,6 +170,42 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
     [vehiculosCliente]
   );
 
+  /** Cuántas unidades están de verdad activas. El rótulo de abajo decía "Vehículos Activos" pero
+   *  mostraba el total sin filtrar: un cliente con dos unidades dadas de baja leía "2". */
+  const vehiculosActivos = useMemo(
+    () => vehiculosCliente.filter((v) => v.estatus === "Activo").length,
+    [vehiculosCliente]
+  );
+
+  /**
+   * ESTADO DE CUENTA — la pregunta más frecuente de una oficina de cobranza: «¿este cliente debe?».
+   * El expediente nunca importaba facturacion.ts, aunque ya estaba suscrito a vehículos y a pagos,
+   * que es exactamente lo que piden estadoCuentaVehiculo y estadoCuentaCliente. Había que cerrar el
+   * expediente, ir a Finanzas y buscar otra vez por nombre para responderla.
+   */
+  const estadoCuenta = useMemo(() => {
+    if (!cliente || !periodoHoy) return null;
+    const porVehiculo = vehiculosCliente.map((v) => ({
+      vehiculo: v,
+      estado: estadoCuentaVehiculo(
+        v,
+        pagos.filter((p) => p.vehiculoIds.includes(v.id)),
+        periodoHoy,
+      ),
+    }));
+    return {
+      resumen: estadoCuentaCliente(cliente.id, porVehiculo.map((x) => x.estado)),
+      porVehiculo: porVehiculo.filter((x) => x.estado.facturable),
+    };
+  }, [cliente, vehiculosCliente, pagos, periodoHoy]);
+
+  /** Cuántas unidades aportan de verdad al importe mensual. El rótulo decía "Total acumulado de N
+   *  unidades" usando el total de vehículos, cuando la suma solo incluye las que tienen cuota. */
+  const unidadesConCuota = useMemo(
+    () => vehiculosCliente.filter((v) => (v.cuotaMensual ?? 0) > 0).length,
+    [vehiculosCliente]
+  );
+
   function copiarTexto(texto: string, campo: string) {
     navigator.clipboard.writeText(texto);
     setCopiadoCampo(campo);
@@ -132,15 +220,15 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-5xl max-h-[90vh] overflow-hidden flex flex-col p-0 gap-0 border shadow-2xl">
+      <DialogContent className="max-w-5xl max-h-pantalla overflow-hidden flex flex-col p-0 gap-0 border shadow-2xl">
         {/* Cabecera Principal del Modal */}
-        <DialogHeader className="p-4 sm:p-5 border-b bg-card/80 backdrop-blur-md flex flex-row items-center justify-between">
+        <DialogHeader className="p-4 pr-14 sm:p-5 sm:pr-16 border-b bg-card/80 backdrop-blur-md flex flex-row items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary border border-primary/20 shadow-sm">
               <FolderOpen className="h-5 w-5" />
             </div>
             <div>
-              <DialogTitle className="text-lg font-bold tracking-tight text-foreground flex items-center gap-2">
+              <DialogTitle className="text-base sm:text-lg font-bold tracking-tight text-foreground flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span>Expediente Oficial de Cliente</span>
                 <span className="text-xs px-2 py-0.5 rounded-full font-mono bg-muted font-normal text-muted-foreground">
                   ID: {cliente.id.slice(0, 8)}…
@@ -159,13 +247,13 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
             {/* ======================================================== */}
             {/* COLUMNA IZQUIERDA: PERFIL Y ESTADO OPERATIVO */}
             {/* ======================================================== */}
-            <div className="animate-in fade-in slide-in-from-bottom-1 duration-300 space-y-4">
+            <div className="animate-in fade-in slide-in-from-bottom-1 duration-200 space-y-4 ease-out">
               {/* Tarjeta de Avatar y Badges */}
               <Card className="border bg-card shadow-sm text-center p-5 space-y-3 relative overflow-hidden">
                 <div className="mx-auto h-28 w-28 rounded-full border-4 border-background shadow-md overflow-hidden bg-muted flex items-center justify-center">
-                  {cliente.fotoPerfilDataUrl ? (
+                  {avatarUrl ? (
                     <img
-                      src={cliente.fotoPerfilDataUrl}
+                      src={avatarUrl}
                       alt={cliente.nombreCompleto}
                       className="h-full w-full object-cover"
                     />
@@ -183,7 +271,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                       variant={cliente.estatus === "Activo" ? "success" : "secondary"}
                       className="px-2.5 py-0.5 text-xs gap-1"
                     >
-                      <span className={`h-1.5 w-1.5 rounded-full ${cliente.estatus === "Activo" ? "bg-emerald-500 animate-pulse" : "bg-muted-foreground"}`} />
+                      <span className={`h-1.5 w-1.5 rounded-full ${cliente.estatus === "Activo" ? "bg-success" : "bg-muted-foreground"}`} />
                       <span>{cliente.estatus}</span>
                     </Badge>
                   </div>
@@ -198,7 +286,8 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                     <button
                       type="button"
                       onClick={() => copiarTexto(cliente.id, "ID de cliente")}
-                      className="text-muted-foreground transition-colors hover:text-foreground p-0.5"
+                      aria-label="Copiar el ID del expediente"
+                      className="area-tactil text-muted-foreground transition-colors hover:text-foreground p-0.5"
                       title="Copiar ID"
                     >
                       {copiadoCampo === "ID de cliente" ? (
@@ -214,16 +303,26 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
               {/* Relación operativa — una sola tarjeta agrupada (estilo "lista" de Ajustes) en vez de
                   tres tarjetas apiladas, para que la columna se sienta como un solo panel y no como
                   una pila de cajas repetidas. */}
-              <Card className="animate-in fade-in slide-in-from-bottom-1 duration-300 delay-75 divide-y divide-border overflow-hidden">
+              <Card className="animate-in fade-in slide-in-from-bottom-1 duration-200 delay-75 divide-y divide-border overflow-hidden ease-out">
                 {/* 1. Parque Vehicular */}
                 <div className="space-y-1.5 p-3.5">
                   <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                     <span className="flex items-center gap-1.5">
                       <Car className="h-3.5 w-3.5 text-primary" />
-                      Vehículos Activos
+                      Parque Vehicular
                     </span>
-                    <Badge variant="outline" className="font-mono text-[11px] h-5 px-1.5">
-                      {vehiculosCliente.length}
+                    <Badge
+                      variant="outline"
+                      className="font-mono text-[11px] h-5 px-1.5"
+                      title={
+                        vehiculosActivos === vehiculosCliente.length
+                          ? `${vehiculosCliente.length} unidad(es), todas activas`
+                          : `${vehiculosActivos} activa(s) de ${vehiculosCliente.length} unidad(es)`
+                      }
+                    >
+                      {vehiculosActivos === vehiculosCliente.length
+                        ? vehiculosCliente.length
+                        : `${vehiculosActivos}/${vehiculosCliente.length}`}
                     </Badge>
                   </div>
                   {vehiculosCliente.length > 0 ? (
@@ -255,11 +354,61 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                       {cuotaMensualTotal > 0 ? formatMoneda(cuotaMensualTotal) : "—"}
                     </p>
                     <p className="text-[11px] text-muted-foreground">
-                      {vehiculosCliente.length > 0
-                        ? `Total acumulado de ${vehiculosCliente.length} unidad(es)`
+                      {unidadesConCuota > 0
+                        ? `Total acumulado de ${unidadesConCuota} unidad(es) con cuota`
                         : "Sin cuota mensual fija"}
                     </p>
                   </div>
+
+                  {/* ADEUDO — la pregunta que traía a esta pantalla y que obligaba a irse a Finanzas. */}
+                  {cargandoRelacionados || !estadoCuenta ? (
+                    <div className="flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <span>Calculando adeudo…</span>
+                    </div>
+                  ) : estadoCuenta.resumen.vehiculosFacturables === 0 ? (
+                    <p className="pt-1 text-[11px] text-muted-foreground">
+                      No genera adeudo: ninguna unidad tiene cuota configurada.
+                    </p>
+                  ) : estadoCuenta.resumen.alCorriente ? (
+                    <div className="flex items-center gap-1.5 pt-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>Al corriente</span>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 pt-1">
+                      <div className="rounded-lg border border-destructive/25 bg-destructive/5 p-2.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-destructive">Adeudo</p>
+                        <p className="text-lg font-bold text-destructive">
+                          {formatMoneda(estadoCuenta.resumen.montoAdeudado)}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          {estadoCuenta.resumen.mesesAtrasoMax} mes
+                          {estadoCuenta.resumen.mesesAtrasoMax === 1 ? "" : "es"} de atraso
+                        </p>
+                        <div className="space-y-0.5 pt-1.5">
+                          {estadoCuenta.porVehiculo
+                            .filter((x) => !x.estado.alCorriente)
+                            .map(({ vehiculo, estado }) => (
+                              <p key={vehiculo.id} className="text-[11px] leading-snug text-muted-foreground">
+                                <span className="font-mono font-semibold text-foreground">{vehiculo.placas}</span>{" "}
+                                debe {estado.periodosVencidos.map(etiquetaPeriodo).join(", ")}
+                              </p>
+                            ))}
+                        </div>
+                      </div>
+                      {onRegistrarPago && cliente && (
+                        <Button
+                          size="sm"
+                          className="h-8 w-full gap-1.5 text-xs"
+                          onClick={() => onRegistrarPago(cliente)}
+                        >
+                          <Wallet className="h-3.5 w-3.5" />
+                          <span>Registrar pago</span>
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* 3. Geolocalización / Ficha Territorial */}
@@ -280,18 +429,27 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                       </span>
                     )}
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="w-full text-xs h-8 gap-1.5 font-medium transition-transform active:scale-[0.98]"
-                    onClick={() => {
-                      onOpenChange(false);
-                      navigate("/mapa");
-                    }}
-                  >
-                    <Navigation className="h-3.5 w-3.5 text-primary" />
-                    <span>Ver en mapa de flota</span>
-                  </Button>
+                  {/* El botón solo aparece si el cliente ESTÁ ubicado: antes se ofrecía incluso
+                      cuando decía «Pendiente», o sea justo cuando no está en el mapa. Y ahora lleva
+                      al cliente, no al mapa genérico. */}
+                  {cliente.lat != null && cliente.lng != null ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full text-xs h-8 gap-1.5 font-medium transition-transform active:scale-[0.98]"
+                      onClick={() => {
+                        onOpenChange(false);
+                        navigate(`/mapa?cliente=${encodeURIComponent(cliente.id)}`);
+                      }}
+                    >
+                      <Navigation className="h-3.5 w-3.5 text-primary" />
+                      <span>Ver en mapa de flota</span>
+                    </Button>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">
+                      Todavía no aparece en el mapa: falta ubicar su dirección.
+                    </p>
+                  )}
                 </div>
               </Card>
             </div>
@@ -299,7 +457,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
             {/* ======================================================== */}
             {/* COLUMNA DERECHA: DATOS DEL PADRÓN Y PESTAÑAS */}
             {/* ======================================================== */}
-            <div className="animate-in fade-in slide-in-from-bottom-1 duration-300 delay-100 space-y-4">
+            <div className="animate-in fade-in slide-in-from-bottom-1 duration-200 delay-100 space-y-4 ease-out">
               {/* Card Superior: Barra de Acciones y Datos del Padrón */}
               <Card className="border bg-card shadow-sm">
                 <div className="p-4 sm:p-5 border-b flex flex-wrap items-center justify-between gap-3 bg-muted/20">
@@ -359,8 +517,9 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                             href={`https://wa.me/52${cleanTel}`}
                             target="_blank"
                             rel="noreferrer"
-                            className="text-emerald-600 transition-colors hover:text-emerald-700 dark:text-emerald-400 p-0.5"
+                            className="area-tactil text-emerald-600 transition-colors hover:text-emerald-700 dark:text-emerald-400 p-0.5"
                             title="Enviar WhatsApp"
+                            aria-label={`Enviar WhatsApp a ${cliente.nombreCompleto}`}
                           >
                             <MessageCircle className="h-3.5 w-3.5" />
                           </a>
@@ -399,7 +558,8 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                           <button
                             type="button"
                             onClick={() => copiarTexto(cliente.rfc!, "RFC")}
-                            className="text-muted-foreground transition-colors hover:text-foreground"
+                            aria-label="Copiar el RFC"
+                            className="area-tactil text-muted-foreground transition-colors hover:text-foreground"
                           >
                             {copiadoCampo === "RFC" ? (
                               <Check className="h-3 w-3 text-emerald-600" />
@@ -425,7 +585,8 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                           <button
                             type="button"
                             onClick={() => copiarTexto(cliente.curp!, "CURP")}
-                            className="text-muted-foreground transition-colors hover:text-foreground"
+                            aria-label="Copiar la CURP"
+                            className="area-tactil text-muted-foreground transition-colors hover:text-foreground"
                           >
                             {copiadoCampo === "CURP" ? (
                               <Check className="h-3 w-3 text-emerald-600" />
@@ -488,9 +649,10 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
               <Tabs
                 value={activeTab}
                 onValueChange={setActiveTab}
-                className="animate-in fade-in slide-in-from-bottom-1 duration-300 delay-150 space-y-3"
+                className="animate-in fade-in slide-in-from-bottom-1 duration-200 delay-150 space-y-3 ease-out"
               >
-                <TabsList className="grid grid-cols-3 w-full">
+                <div className="overflow-x-auto">
+                <TabsList className="w-max min-w-full sm:grid sm:w-full sm:grid-cols-3">
                   <TabsTrigger value="vehiculos" className="text-xs gap-1.5">
                     <Car className="h-3.5 w-3.5" />
                     <span>Vehículos ({vehiculosCliente.length})</span>
@@ -504,12 +666,14 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                     <span>Pagos ({pagosCliente.length})</span>
                   </TabsTrigger>
                 </TabsList>
+                </div>
 
                 {/* TAB 1: VEHÍCULOS */}
-                <TabsContent value="vehiculos" className="animate-in fade-in duration-200">
+                <TabsContent value="vehiculos" className="animate-in fade-in duration-200 ease-out">
                   <Card className="border bg-card shadow-sm">
                     <div className="p-0 overflow-hidden">
-                      <Table>
+                      {/* móvil: Placas|Estatus */}
+                      <Table className="col-movil-2 col-movil-4 col-movil-5 col-tableta-3">
                         <TableHeader>
                           <TableRow className="bg-muted/40">
                             <TableHead>Placas</TableHead>
@@ -521,7 +685,16 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {vehiculosCliente.length === 0 ? (
+                          {cargandoRelacionados ? (
+                            <TableRow>
+                              <TableCell colSpan={6} className="py-8 text-center text-xs text-muted-foreground">
+                                <span className="inline-flex items-center gap-2">
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  Cargando unidades…
+                                </span>
+                              </TableCell>
+                            </TableRow>
+                          ) : vehiculosCliente.length === 0 ? (
                             <TableRow>
                               <TableCell colSpan={6} className="py-8 text-center text-xs text-muted-foreground">
                                 Este cliente aún no tiene vehículos registrados.
@@ -531,7 +704,12 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                             vehiculosCliente.map((v) => {
                               const gps = v.gpsId ? gpsPorId.get(v.gpsId) : null;
                               return (
-                                <TableRow key={v.id} className="hover:bg-muted/30">
+                                <TableRow
+                                  key={v.id}
+                                  className={cn("hover:bg-muted/30", onVerVehiculo && "cursor-pointer")}
+                                  onClick={onVerVehiculo ? () => onVerVehiculo(v) : undefined}
+                                  title={onVerVehiculo ? "Abrir el expediente de esta unidad" : undefined}
+                                >
                                   <TableCell className="font-mono font-bold text-xs">
                                     <span className="bg-muted px-1.5 py-0.5 rounded border">
                                       {v.placas}
@@ -586,7 +764,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                 </TabsContent>
 
                 {/* TAB 2: EVIDENCIAS */}
-                <TabsContent value="evidencias" className="animate-in fade-in duration-200">
+                <TabsContent value="evidencias" className="animate-in fade-in duration-200 ease-out">
                   <EvidenciasSection
                     parentCollection={COLLECTIONS.CLIENTES}
                     parentId={cliente.id}
@@ -595,10 +773,11 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                 </TabsContent>
 
                 {/* TAB 3: PAGOS */}
-                <TabsContent value="pagos" className="animate-in fade-in duration-200">
+                <TabsContent value="pagos" className="animate-in fade-in duration-200 ease-out">
                   <Card className="border bg-card shadow-sm">
                     <div className="p-0 overflow-hidden">
-                      <Table>
+                      {/* móvil: Fecha|Monto */}
+                      <Table className="col-movil-2 col-movil-3 col-tableta-4">
                         <TableHeader>
                           <TableRow className="bg-muted/40">
                             <TableHead>Fecha</TableHead>
@@ -625,7 +804,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                                   {p.concepto}
                                 </TableCell>
                                 <TableCell className="text-xs font-mono text-muted-foreground">
-                                  {p.periodos && p.periodos.length > 0 ? p.periodos.join(", ") : "—"}
+                                  {p.periodos && p.periodos.length > 0 ? p.periodos.map(etiquetaPeriodo).join(", ") : "—"}
                                 </TableCell>
                                 <TableCell className="text-xs">
                                   <Badge variant="outline" className="text-[10px]">
@@ -649,7 +828,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
         </div>
 
         {/* Pie del Diálogo */}
-        <div className="p-3 sm:p-4 border-t bg-card/80 backdrop-blur-md flex items-center justify-between">
+        <div className="p-3 sm:p-4 border-t bg-card/80 backdrop-blur-md flex flex-wrap items-center justify-between gap-2">
           <Button
             type="button"
             variant="outline"
@@ -660,7 +839,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
             Cerrar Expediente
           </Button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {onEliminar && (
               <Button
                 type="button"

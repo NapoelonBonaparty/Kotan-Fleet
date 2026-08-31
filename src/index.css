@@ -13,8 +13,22 @@
     --popover: 0 0% 100%;
     --popover-foreground: 222.2 84% 4.9%;
 
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
+    /* VERDE KOTAN COMO COLOR PRIMARIO
+       Hasta ahora --primary seguía siendo el azul marino casi negro del scaffold original de
+       shadcn, así que el botón principal, el link activo del sidebar y la barra del dashboard
+       salían negros: la marca no aparecía por ningún lado del sistema. El verde vivía fuera, como
+       --success, como #00C04B literal y como la paleta emerald de Tailwind.
+
+       No se usa el #00C04B exacto aquí a propósito: sobre blanco da 2.43:1 y con texto blanco
+       encima también, así que reprobaba AA en los dos sentidos — como fondo de botón y como color
+       de texto. Este verde es el mismo tono (143.4°) bajado a 26% de luminosidad: 4.76:1 contra
+       blanco, que pasa AA en ambos usos. El #00C04B exacto sigue disponible como --brand para lo
+       decorativo (halos, bordes, el logo), donde el contraste no es un requisito. */
+    --primary: 143.4 100% 26%;
+    --primary-foreground: 0 0% 100%;
+
+    /* Verde KOTAN oficial exacto (#00C04B). Solo decorativo — no poner texto encima. */
+    --brand: 143.4 100% 37.6%;
 
     --secondary: 210 40% 96.1%;
     --secondary-foreground: 222.2 47.4% 11.2%;
@@ -25,20 +39,26 @@
     --accent: 143.4 35% 95%;
     --accent-foreground: 143.4 70% 20%;
 
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 72% 45%; /* 5.83:1 con blanco, como fondo y como texto */
+    --destructive-foreground: 0 0% 100%;
 
-    /* Color Verde KOTAN Oficial (#00C04B) */
-    --success: 143.4 100% 37.6%;
+    /* SEMÁFORO CON CONTRASTE MEDIDO (fase 10)
+       Los tres colores de estado se usaban vivos con texto blanco encima y ninguno llegaba a AA:
+       success daba 2.44:1, warning 3.00:1 y destructive 3.59:1 — badges «Activo», «Atrasado» y el
+       botón «Eliminar definitivamente». En tema claro la regla es fondo oscuro + texto blanco, que
+       además hace que el mismo token sirva como color de TEXTO sobre la página. */
+    --success: 143.4 100% 26%; /* 4.77:1 con blanco */
     --success-foreground: 0 0% 100%;
 
-    --warning: 38 92% 42%;
+    --warning: 38 92% 33%; /* 4.61:1 con blanco */
     --warning-foreground: 0 0% 100%;
 
-    /* Contorno muy sutil verde KOTAN (#00C04B / rgb(0, 192, 75)) en recuadros y elementos */
-    --border: 143.4 45% 85%;
-    --input: 143.4 45% 85%;
-    --ring: 143.4 100% 37.6%;
+    /* `--border` es decorativo (tarjetas, separadores) y puede ser sutil; `--input` NO: es el
+       único indicio de dónde termina un campo, y WCAG 1.4.11 le exige 3:1. Antes los dos valían
+       1.30:1 y un input vacío era un rectángulo verde pálido casi imperceptible. */
+    --border: 143.4 45% 80%; /* 1.42:1 — decorativo */
+    --input: 143.4 30% 48%; /* 3.18:1 — límite de control */
+    --ring: 143.4 100% 26%; /* 4.77:1 — antes 2.44:1, por debajo del mínimo de 3:1 */
 
     --radius: 0.6rem;
 
@@ -59,8 +79,12 @@
     --popover: 222.2 84% 4.9%;
     --popover-foreground: 210 40% 98%;
 
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
+    /* En oscuro el verde puede ir brillante: sobre el fondo casi negro pasa AA de sobra, y el
+       texto del botón se pone oscuro. */
+    --primary: 143.4 100% 42%;
+    --primary-foreground: 222.2 84% 4.9%;
+
+    --brand: 143.4 100% 42%;
 
     --secondary: 217.2 32.6% 17.5%;
     --secondary-foreground: 210 40% 98%;
@@ -71,19 +95,19 @@
     --accent: 143.4 30% 15%;
     --accent-foreground: 210 40% 98%;
 
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
+    /* En oscuro la regla se invierte: color vivo + texto oscuro encima. Con `--destructive` a
+       30.6% los títulos de todos los diálogos de borrado daban 2.00:1 contra el fondo. */
+    --destructive: 0 72% 58%; /* 4.95:1 contra el fondo oscuro, como fondo y como texto */
+    --destructive-foreground: 222.2 84% 4.9%;
 
-    /* Color Verde KOTAN Oficial (#00C04B) */
-    --success: 143.4 100% 42%;
-    --success-foreground: 0 0% 100%;
+    --success: 143.4 100% 42%; /* 10.24:1 con el texto oscuro */
+    --success-foreground: 222.2 84% 4.9%;
 
-    --warning: 38 92% 50%;
-    --warning-foreground: 0 0% 100%;
+    --warning: 38 92% 50%; /* 9.38:1 con el texto oscuro */
+    --warning-foreground: 222.2 84% 4.9%;
 
-    /* Contorno muy sutil verde KOTAN (#00C04B) en modo oscuro */
-    --border: 143.4 55% 18%;
-    --input: 143.4 50% 20%;
+    --border: 143.4 45% 22%; /* decorativo */
+    --input: 143.4 35% 35%; /* 3.80:1 — límite de control */
     --ring: 143.4 100% 42%;
 
     --sidebar-background: 222.2 47.4% 7.5%;
@@ -105,10 +129,183 @@
   }
 }
 
-/* Efecto de contorno sutil y profundidad con verde KOTAN (#00C04B) */
-.card,
-[class*="rounded-xl border"],
-[class*="rounded-2xl border"],
-[class*="rounded-lg border"] {
-  box-shadow: 0 1px 3px 0 rgba(0, 192, 75, 0.04), 0 1px 2px -1px rgba(0, 192, 75, 0.04);
+/* El tinte verde de las sombras ya NO vive aquí: era una regla fuera de @layer que ganaba por
+   orden a todas las utilidades shadow-* y las dejaba sin efecto, y su selector por subcadena
+   ([class*="rounded-xl border"]) dependía del orden en que se hubieran escrito las clases, así
+   que dos tarjetas equivalentes recibían sombras distintas y los cuadros de alerta y de borrado
+   salían con halo verde de marca. Ahora el tinte es el VALOR de la escala boxShadow en
+   tailwind.config.js — ver PROJECT_SPEC §9.22. */
+
+@layer utilities {
+  /* Alto real de la ventana. `100vh` en iOS cuenta con la barra de URL escondida, así que con la
+     barra a la vista sobra alto y el contenedor raíz (overflow-hidden) dejaba los últimos
+     ~60-100px fuera de alcance. Se declara vh primero como reserva: un navegador sin `dvh`
+     simplemente descarta la segunda línea. */
+  .h-pantalla {
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  .min-h-pantalla {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+
+  /* Alto máximo de un diálogo. Igual que arriba: en iOS `90vh` se mide contra una ventana más
+     alta que la visible, así que el pie del modal caía fuera de pantalla. */
+  .max-h-pantalla {
+    max-height: 90vh;
+    max-height: 90dvh;
+  }
+
+  /* `safe-area-pb` ya se usaba en MobileBottomNav, pero nunca estuvo definida en ningún lado:
+     era una clase inexistente. En iPhone los ~34px de la barra de gestos quedaban encima de la
+     navegación. Necesita `viewport-fit=cover` en el <meta viewport> para valer algo. */
+  .safe-area-pb {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  /* Hueco que el contenido tiene que dejar abajo para no quedar tapado por la barra móvil
+     (h-14 = 3.5rem) más el área de gestos del sistema. */
+  .pb-barra-movil {
+    padding-bottom: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* ──────────────────────────────────────────────────────────────────────────
+   TABLAS EN PANTALLA CHICA
+   Ninguna de las 14 tablas escondía columnas: en 390px se veía columna y media
+   de siete y «Acciones» quedaba a ~700px de arrastre. En vez de tocar celda por
+   celda (y arriesgar que el <th> y el <td> se desalineen), se oculta la columna
+   N completa desde el <table>: nth-child cuenta las celdas reales, y las filas
+   de «cargando»/«sin datos» (una sola celda con colSpan) no se ven afectadas.
+
+   .col-movil-N   → esa columna no se ve por debajo de 640px
+   .col-tableta-N → no se ve por debajo de 1024px (incluye móvil)
+   ────────────────────────────────────────────────────────────────────────── */
+
+@media (max-width: 639.98px) {
+  .col-movil-1 > thead > tr > th:nth-child(1),
+  .col-movil-1 > tbody > tr > td:nth-child(1) { display: none; }
+  .col-movil-2 > thead > tr > th:nth-child(2),
+  .col-movil-2 > tbody > tr > td:nth-child(2) { display: none; }
+  .col-movil-3 > thead > tr > th:nth-child(3),
+  .col-movil-3 > tbody > tr > td:nth-child(3) { display: none; }
+  .col-movil-4 > thead > tr > th:nth-child(4),
+  .col-movil-4 > tbody > tr > td:nth-child(4) { display: none; }
+  .col-movil-5 > thead > tr > th:nth-child(5),
+  .col-movil-5 > tbody > tr > td:nth-child(5) { display: none; }
+  .col-movil-6 > thead > tr > th:nth-child(6),
+  .col-movil-6 > tbody > tr > td:nth-child(6) { display: none; }
+  .col-movil-7 > thead > tr > th:nth-child(7),
+  .col-movil-7 > tbody > tr > td:nth-child(7) { display: none; }
+  .col-movil-8 > thead > tr > th:nth-child(8),
+  .col-movil-8 > tbody > tr > td:nth-child(8) { display: none; }
+}
+
+@media (max-width: 1023.98px) {
+  .col-tableta-1 > thead > tr > th:nth-child(1),
+  .col-tableta-1 > tbody > tr > td:nth-child(1) { display: none; }
+  .col-tableta-2 > thead > tr > th:nth-child(2),
+  .col-tableta-2 > tbody > tr > td:nth-child(2) { display: none; }
+  .col-tableta-3 > thead > tr > th:nth-child(3),
+  .col-tableta-3 > tbody > tr > td:nth-child(3) { display: none; }
+  .col-tableta-4 > thead > tr > th:nth-child(4),
+  .col-tableta-4 > tbody > tr > td:nth-child(4) { display: none; }
+  .col-tableta-5 > thead > tr > th:nth-child(5),
+  .col-tableta-5 > tbody > tr > td:nth-child(5) { display: none; }
+  .col-tableta-6 > thead > tr > th:nth-child(6),
+  .col-tableta-6 > tbody > tr > td:nth-child(6) { display: none; }
+  .col-tableta-7 > thead > tr > th:nth-child(7),
+  .col-tableta-7 > tbody > tr > td:nth-child(7) { display: none; }
+  .col-tableta-8 > thead > tr > th:nth-child(8),
+  .col-tableta-8 > tbody > tr > td:nth-child(8) { display: none; }
+}
+
+/* Sombra que aparece solo cuando queda contenido fuera de la vista, para que se
+   note que la tabla se puede arrastrar. Las dos capas «tapa» viajan con el
+   contenido (background-attachment: local) y esconden la sombra al llegar al
+   borde; las dos capas de sombra quedan fijas a la caja. Sin JavaScript. */
+.tabla-desplazable {
+  background-image:
+    linear-gradient(to right, hsl(var(--background)) 30%, hsl(var(--background) / 0)),
+    linear-gradient(to left, hsl(var(--background)) 30%, hsl(var(--background) / 0)),
+    linear-gradient(to right, rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0)),
+    linear-gradient(to left, rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0));
+  background-position:
+    left center,
+    right center,
+    left center,
+    right center;
+  background-repeat: no-repeat;
+  background-size:
+    28px 100%,
+    28px 100%,
+    12px 100%,
+    12px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+
+/* ──────────────────────────────────────────────────────────────────────────
+   ÁREA TÁCTIL
+   Ocho controles del proyecto miden 20-24px: copiar ID/RFC/CURP/VIN/IMEI, el
+   enlace de WhatsApp y limpiar la búsqueda. Agrandarlos cambiaría el diseño,
+   así que se amplía solo la zona que responde al dedo, con un pseudo-elemento
+   invisible. En pantallas con puntero fino (ratón) no cambia absolutamente
+   nada: la regla vive dentro de `hover: none`.
+   ────────────────────────────────────────────────────────────────────────── */
+.area-tactil {
+  position: relative;
+}
+
+@media (hover: none) {
+  .area-tactil::after {
+    content: "";
+    position: absolute;
+    inset: -11px;
+  }
+}
+
+/* ──────────────────────────────────────────────────────────────────────────
+   EL PARPADEO DE LA CASCADA DE ENTRADA
+   `animate-in` de tailwindcss-animate NO fija `animation-fill-mode`. Durante el
+   `delay-*` el elemento se queda en su estado natural —opaco y en su sitio—, al
+   cumplirse el retraso salta al fotograma 0 (opacity:0, desplazado) y recién ahí
+   anima: el contenido se ve, desaparece y vuelve a entrar. Era el defecto de
+   movimiento más visible del proyecto — el alta de clientes destellaba entera y
+   luego se reconstruía por partes.
+   Se arregla una vez aquí y no en cada uso, para que no vuelva con el próximo
+   `animate-in` que alguien escriba. Solo agrega una propiedad que el plugin
+   nunca declara: no compite con nada.
+   ────────────────────────────────────────────────────────────────────────── */
+@layer utilities {
+  .animate-in {
+    animation-fill-mode: both;
+  }
+}
+
+/* ──────────────────────────────────────────────────────────────────────────
+   REDUCIR MOVIMIENTO
+   El proyecto no tenía ni una coincidencia de `prefers-reduced-motion`: quien
+   activa «Reducir movimiento» en su sistema —normalmente por mareo, migraña o
+   vértigo— recibía igual las órbitas infinitas del login, los pulsos permanentes
+   y el menú lateral de 500 ms.
+   ────────────────────────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* Excepción deliberada: el spinner es la única señal de que algo está
+     trabajando. Congelarlo sería mentir. Se conserva, más lento. */
+  .animate-spin {
+    animation: spin 1.6s linear infinite !important;
+  }
 }

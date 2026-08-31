@@ -31,10 +31,10 @@ export function LiveClock() {
 
   return (
     <div
-      className="inline-flex items-center gap-1.5 sm:gap-2 rounded-full border border-[#00C04B]/35 bg-[#00C04B]/10 px-2.5 sm:px-3.5 py-1 text-xs sm:text-sm font-bold text-[#00C04B] shadow-xs select-none tracking-tight transition-all hover:bg-[#00C04B]/15 hover:border-[#00C04B]/50"
+      className="inline-flex items-center gap-1.5 sm:gap-2 rounded-full border border-brand/35 bg-brand/10 px-2.5 sm:px-3.5 py-1 text-xs sm:text-sm font-bold text-primary shadow-xs select-none tracking-tight transition-all hover:bg-brand/15 hover:border-brand/50"
       title="Hora en tiempo real"
     >
-      <Clock className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-[#00C04B]" />
+      <Clock className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-primary" />
       <span className="tabular-nums font-bold">
         <span className="hidden min-[480px]:inline">{fechaStr} | </span>
         {horaStr}

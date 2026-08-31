@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { QuickScanBar } from "@/components/scanner/QuickScanBar";
 import { Badge } from "@/components/ui/badge";
@@ -33,6 +34,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { FilaMostrarMas } from "@/components/common/FilaMostrarMas";
+import { usePaginacion } from "@/hooks/usePaginacion";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GpsFormDialog } from "@/modules/inventory/GpsFormDialog";
 import { GpsHistoryDialog } from "@/modules/inventory/GpsHistoryDialog";
@@ -42,7 +45,7 @@ import { eliminarDispositivoGps, imeiExists, registrarIngresoLote, subscribeDisp
 import { subscribeUsuarios } from "@/services/usuarioService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
 import { playBeep } from "@/utils/beep";
-import { formatFecha } from "@/utils/format";
+import { formatFecha, incluyeTexto, normalizarTexto } from "@/utils/format";
 import { isStandard15DigitImei, isValidImei } from "@/utils/validators";
 import {
   ESTATUS_GPS_LABELS,
@@ -111,6 +114,26 @@ export default function InventoryIntakePage() {
   const [rowParaEditar, setRowParaEditar] = useState<{ id: number; imei: string; marca: string } | null>(null);
   const [editRowOpen, setEditRowOpen] = useState(false);
   const idCounter = useRef(0);
+  const [confirmarVaciar, setConfirmarVaciar] = useState(false);
+  /**
+   * Códigos ya tomados en este lote. Es un ref y NO estado, a propósito: handleScan lo consulta y lo
+   * reserva de forma SÍNCRONA, antes de cualquier await. Con `rows` (estado) la comprobación leía la
+   * foto del render actual, así que dos disparos seguidos de la pistola con el mismo código pasaban
+   * los dos el filtro y terminaban escribiéndose dos veces en el mismo lote — justo lo que la
+   * comprobación existe para evitar. `liberarCodigos` lo mantiene en sincronía al quitar filas.
+   */
+  const codigosEnLote = useRef<Set<string>>(new Set());
+
+  function reservarCodigo(codigo: string): boolean {
+    const clave = codigo.trim().toLowerCase();
+    if (codigosEnLote.current.has(clave)) return false;
+    codigosEnLote.current.add(clave);
+    return true;
+  }
+
+  function liberarCodigos(imeis: string[]) {
+    imeis.forEach((imei) => codigosEnLote.current.delete(imei.trim().toLowerCase()));
+  }
 
   // Copiado al portapapeles
   const [copiadoId, setCopiadoId] = useState<string | null>(null);
@@ -152,26 +175,29 @@ export default function InventoryIntakePage() {
 
   // Filtrado de la tabla principal
   const dispositivosFiltrados = useMemo(() => {
-    const queryText = busqueda.trim().toLowerCase();
+    const queryText = normalizarTexto(busqueda);
     return dispositivos.filter((d) => {
       if (filtroEstatus !== "Todos" && d.estatus !== filtroEstatus) return false;
-      if (filtroMarca !== "Todas" && !d.marcaModelo.toLowerCase().includes(filtroMarca.toLowerCase())) return false;
+      if (filtroMarca !== "Todas" && !incluyeTexto(d.marcaModelo, normalizarTexto(filtroMarca))) return false;
       if (!queryText) return true;
 
       const vehiculo = d.vehiculoId ? vehiculosPorId.get(d.vehiculoId) : null;
       const tecnico = d.tecnicoResponsableId ? usuariosPorId.get(d.tecnicoResponsableId) : null;
 
       return (
-        d.imei.toLowerCase().includes(queryText) ||
-        d.marcaModelo.toLowerCase().includes(queryText) ||
-        (d.numeroSerie ?? "").toLowerCase().includes(queryText) ||
-        (d.simCardNumero ?? "").toLowerCase().includes(queryText) ||
-        (d.simCarrier ?? "").toLowerCase().includes(queryText) ||
-        (vehiculo?.placas.toLowerCase().includes(queryText) ?? false) ||
-        (tecnico?.nombre.toLowerCase().includes(queryText) ?? false)
+        incluyeTexto(d.imei, queryText) ||
+        incluyeTexto(d.marcaModelo, queryText) ||
+        incluyeTexto((d.numeroSerie ?? ""), queryText) ||
+        incluyeTexto((d.simCardNumero ?? ""), queryText) ||
+        incluyeTexto((d.simCarrier ?? ""), queryText) ||
+        incluyeTexto(vehiculo?.placas, queryText) ||
+        incluyeTexto(tecnico?.nombre, queryText)
       );
     });
   }, [dispositivos, busqueda, filtroEstatus, filtroMarca, vehiculosPorId, usuariosPorId]);
+
+  /** Se pintan por tandas: la lista completa son decenas de miles de nodos DOM. */
+  const pagInventario = usePaginacion(dispositivosFiltrados);
 
   // Marcas únicas presentes en el inventario para el filtro
   const marcasDisponibles = useMemo(() => {
@@ -202,9 +228,9 @@ export default function InventoryIntakePage() {
     const id = ++idCounter.current;
     const marcaActual = getMarcaLoteActual();
 
-    // 1. Validar si ya está presente en el lote actual (evita duplicados inmediatos)
-    const yaEnLote = rows.some((r) => r.imei.toLowerCase() === code.toLowerCase());
-    if (yaEnLote) {
+    // 1. Reservar el código en el lote actual. Síncrono y antes de cualquier await: es lo que hace
+    //    que dos disparos seguidos del mismo código no puedan colarse los dos.
+    if (!reservarCodigo(code)) {
       playBeep(false);
       toast.warning(`El código "${code}" ya fue escaneado en este lote.`);
       return;
@@ -252,6 +278,7 @@ export default function InventoryIntakePage() {
       );
       toast.success(`${nuevosEnLote.length} dispositivo(s) agregados correctamente al stock.`);
       // Conservar únicamente filas que tenían error o limpiar si todas eran válidas
+      liberarCodigos(nuevosEnLote.map((r) => r.imei));
       setRows((prev) => prev.filter((r) => r.status !== "nuevo"));
     } catch (error) {
       console.error(error);
@@ -261,18 +288,38 @@ export default function InventoryIntakePage() {
     }
   }
 
+  /** Vaciar la lista destruye un lote que puede llevar 50 lecturas sin guardar. Antes lo hacía de
+   *  un clic, sin preguntar y sin siquiera un toast. */
+  function vaciarLote() {
+    codigosEnLote.current.clear();
+    setRows([]);
+    setConfirmarVaciar(false);
+    toast.info("Se vació la lista de lecturas.");
+  }
+
   function handleEliminarFila(id: number) {
-    setRows((prev) => prev.filter((r) => r.id !== id));
+    setRows((prev) => {
+      liberarCodigos(prev.filter((r) => r.id === id).map((r) => r.imei));
+      return prev.filter((r) => r.id !== id);
+    });
     toast.info("Elemento retirado de la lista.");
   }
 
   function handleLimpiarErrores() {
-    setRows((prev) => prev.filter((r) => r.status === "nuevo" || r.status === "verificando"));
+    setRows((prev) => {
+      const seVan = prev.filter((r) => r.status !== "nuevo" && r.status !== "verificando");
+      liberarCodigos(seVan.map((r) => r.imei));
+      return prev.filter((r) => r.status === "nuevo" || r.status === "verificando");
+    });
     toast.success("Se eliminaron las lecturas con error o duplicadas.");
   }
 
   async function handleGuardarEdicionFila(id: number, newImei: string, newMarca: string) {
+    const imeiAnterior = rows.find((r) => r.id === id)?.imei ?? "";
+
     if (!isValidImei(newImei)) {
+      liberarCodigos([imeiAnterior]);
+      reservarCodigo(newImei);
       setRows((prev) =>
         prev.map((r) => (r.id === id ? { ...r, imei: newImei, marca: newMarca, status: "invalido" } : r))
       );
@@ -289,6 +336,9 @@ export default function InventoryIntakePage() {
       return;
     }
 
+    liberarCodigos([imeiAnterior]);
+    reservarCodigo(newImei);
+
     try {
       const existeEnBD = await imeiExists(newImei);
       setRows((prev) =>
@@ -298,11 +348,18 @@ export default function InventoryIntakePage() {
             : r
         )
       );
-      toast.success("Fila actualizada correctamente.");
-    } catch {
+      if (existeEnBD) toast.error(`El IMEI "${newImei}" ya se encuentra registrado en el inventario.`);
+      else toast.success("Fila actualizada correctamente.");
+    } catch (error) {
+      // ANTES: este catch dejaba la fila en "nuevo" y en silencio, o sea, marcaba como lista para
+      // guardar una fila cuyo IMEI NO se pudo verificar — y podía ya existir en el inventario. La
+      // misma falla en handleScan se maneja al revés. Ahora se comportan igual: la fila NO entra al
+      // lote y la persona se entera.
+      console.error(error);
       setRows((prev) =>
-        prev.map((r) => (r.id === id ? { ...r, imei: newImei, marca: newMarca, status: "nuevo" } : r))
+        prev.map((r) => (r.id === id ? { ...r, imei: newImei, marca: newMarca, status: "duplicado_bd" } : r))
       );
+      toast.error("No se pudo validar el IMEI contra Firestore. La fila queda fuera del lote.");
     }
   }
 
@@ -364,7 +421,11 @@ export default function InventoryIntakePage() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setRows([])}
+                onClick={() => {
+                  // Si no hay nada capturado que se pueda perder, no vale la pena la fricción.
+                  if (nuevosEnLote.length === 0) vaciarLote();
+                  else setConfirmarVaciar(true);
+                }}
                 disabled={rows.length === 0 || guardandoLote}
                 className="gap-1.5"
               >
@@ -478,7 +539,7 @@ export default function InventoryIntakePage() {
                       variant="ghost"
                       size="sm"
                       onClick={() => setBusqueda("")}
-                      className="absolute right-1 top-1/2 -translate-y-1/2 h-7 px-2 text-xs"
+                      className="area-tactil absolute right-1 top-1/2 -translate-y-1/2 h-7 px-2 text-xs"
                     >
                       Limpiar
                     </Button>
@@ -486,7 +547,7 @@ export default function InventoryIntakePage() {
                 </div>
 
                 <Select value={filtroEstatus} onValueChange={(v) => setFiltroEstatus(v as "Todos" | EstatusGPS)}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="Filtrar por estatus">
                     <SelectValue placeholder="Estatus" />
                   </SelectTrigger>
                   <SelectContent>
@@ -500,7 +561,7 @@ export default function InventoryIntakePage() {
                 </Select>
 
                 <Select value={filtroMarca} onValueChange={setFiltroMarca}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="Filtrar por marca">
                     <SelectValue placeholder="Marca" />
                   </SelectTrigger>
                   <SelectContent>
@@ -516,7 +577,8 @@ export default function InventoryIntakePage() {
 
               {/* Tabla de Dispositivos */}
               <div className="rounded-md border overflow-hidden">
-                <Table>
+                {/* móvil: IMEI|Estatus|Acciones */}
+                <Table className="col-movil-2 col-movil-4 col-tableta-5 col-tableta-6">
                   <TableHeader>
                     <TableRow className="bg-muted/40">
                       <TableHead>IMEI / Identificador</TableHead>
@@ -561,7 +623,7 @@ export default function InventoryIntakePage() {
                         </TableCell>
                       </TableRow>
                     ) : (
-                      dispositivosFiltrados.map((gps) => {
+                      pagInventario.visibles.map((gps) => {
                         const vehiculo = gps.vehiculoId ? vehiculosPorId.get(gps.vehiculoId) : null;
                         const esStandard = isStandard15DigitImei(gps.imei);
 
@@ -573,7 +635,7 @@ export default function InventoryIntakePage() {
                                 <Button
                                   variant="ghost"
                                   size="icon"
-                                  className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                                  className="area-tactil h-6 w-6 text-muted-foreground hover:text-foreground"
                                   onClick={() => handleCopiarImei(gps.imei)}
                                   title="Copiar IMEI"
                                 >
@@ -706,6 +768,7 @@ export default function InventoryIntakePage() {
                         );
                       })
                     )}
+                    <FilaMostrarMas columnas={7} paginacion={pagInventario} que="dispositivos" />
                   </TableBody>
                 </Table>
               </div>
@@ -727,7 +790,7 @@ export default function InventoryIntakePage() {
                   </CardDescription>
                 </div>
                 <div className="flex items-center gap-2 rounded-full border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
-                  <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-ping" />
+                  <span className="flex h-2 w-2 rounded-full bg-success" />
                   <span className="font-medium text-foreground">Escáner activo</span>
                 </div>
               </div>
@@ -737,11 +800,11 @@ export default function InventoryIntakePage() {
               {/* Controles de marca y barra de captura */}
               <div className="grid gap-3 sm:grid-cols-[220px_1fr_1fr] sm:items-end bg-muted/20 p-3 rounded-lg border">
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  <Label htmlFor="marcaMasiva" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     Marca predeterminada
                   </Label>
                   <Select value={marcaMasiva} onValueChange={(v) => setMarcaMasiva(v as MarcaGPS)}>
-                    <SelectTrigger>
+                    <SelectTrigger id="marcaMasiva">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -755,21 +818,22 @@ export default function InventoryIntakePage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  <Label htmlFor="modeloDetalleMasivo" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     Modelo / Detalle para el lote
                   </Label>
                   <Input
+                    id="modeloDetalleMasivo"
                     placeholder="Ej. TK-303G / FMB920 (opcional)"
                     value={modeloDetalleMasivo}
                     onChange={(e) => setModeloDetalleMasivo(e.target.value)}
                   />
                 </div>
 
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                <div className="space-y-1.5 order-first sm:order-none">
+                  <Label htmlFor="lectorImei" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     Lector de Código de Barras / IMEI
                   </Label>
-                  <QuickScanBar onScan={handleScan} />
+                  <QuickScanBar id="lectorImei" onScan={handleScan} />
                 </div>
               </div>
 
@@ -811,7 +875,8 @@ export default function InventoryIntakePage() {
 
               {/* Tabla de Lecturas Masivas */}
               <div className="rounded-md border overflow-hidden">
-                <Table>
+                {/* móvil: IMEI leído|Estatus de Verificación|Acciones */}
+                <Table className="col-movil-1 col-movil-3">
                   <TableHeader>
                     <TableRow className="bg-muted/40">
                       <TableHead className="w-12 text-center">#</TableHead>
@@ -871,6 +936,7 @@ export default function InventoryIntakePage() {
                                   setEditRowOpen(true);
                                 }}
                                 title="Editar fila (corregir IMEI o marca)"
+                                aria-label="Editar esta lectura del lote"
                               >
                                 <Edit3 className="h-4 w-4" />
                               </Button>
@@ -880,6 +946,7 @@ export default function InventoryIntakePage() {
                                 className="h-8 w-8 text-destructive hover:bg-destructive/10"
                                 onClick={() => handleEliminarFila(row.id)}
                                 title="Quitar del lote"
+                                aria-label="Quitar esta lectura del lote"
                               >
                                 <Trash2 className="h-4 w-4" />
                               </Button>
@@ -1002,6 +1069,23 @@ export default function InventoryIntakePage() {
           })()}
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={confirmarVaciar}
+        onOpenChange={setConfirmarVaciar}
+        peligro
+        titulo="Vaciar la lista de lecturas"
+        descripcion={
+          <>
+            Se van a descartar <span className="font-semibold">{nuevosEnLote.length}</span> lectura(s) válida(s) que
+            todavía no se han guardado en el inventario.
+          </>
+        }
+        aviso="No hay forma de recuperarlas: habría que volver a escanear cada equipo. Si lo que quieres es quitar solo las lecturas con error, usa «Limpiar errores»."
+        textoConfirmar="Sí, vaciar la lista"
+        textoCancelar="Mejor no"
+        onConfirmar={vaciarLote}
+      />
     </PageContainer>
   );
 }

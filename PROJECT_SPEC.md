@@ -199,6 +199,16 @@ src/
 | 12 | Auditoría UX del módulo de Clientes, estilo Apple: alta de cliente (formulario) y expediente (vista de detalle) | ✅ Hecho — ver sección 9.11. **Nota:** entre el paso 11 y este paso, otra herramienta hizo desarrollo en paralelo sobre este mismo repo (ver 9.11) — las secciones 9.1 a 9.10 describen el código como estaba *antes* de eso, así que algunos archivos que mencionan (sobre todo `ClientDetailDialog.tsx`) ya no coinciden al pie de la letra con lo que hay hoy. |
 | 13 | Rediseño de `Login.tsx` inspirado en la marca real de KOTAN (GPS/seguridad vehicular) | ✅ Hecho — ver sección 9.12 |
 | 14 | Modo oscuro (modo noche) para toda la app, con toggle persistente | ✅ Hecho — ver sección 9.13 |
+| 15 | **Overhaul FASE 1 — Fundaciones:** claves fuera del código, caché persistente, `strict`, reglas de Firestore endurecidas y **publicadas** | ✅ Hecho — ver sección 9.14 |
+| 16 | **Overhaul FASE 2 — Modelo de datos:** fotos fuera de los documentos que listan, miniaturas reales, presupuesto de compresión corregido, exenciones de índice, y **bucket de Storage cerrado** (estaba abierto a internet) | ✅ Hecho y **publicado** — ver sección 9.15 |
+| 17 | **Overhaul FASE 3 — Bugs funcionales:** filtro de tipo de vehículo, `catch` que mentía y carrera del escáner, validación de pagos, topes de fecha, rótulos que contaban mal, enums crudos, cambio de GPS atómico y contadores de carga | ✅ Hecho — ver sección 9.16 |
+| 18 | **Overhaul FASE 4 — Red de seguridad:** guarda de cambios sin guardar en 8 diálogos, confirmación en las acciones que destruyen trabajo o mueven un equipo físico, y aviso de cliente duplicado | ✅ Hecho — ver sección 9.17 |
+| 19 | **Overhaul FASE 5 — Navegación y contexto:** expedientes en la URL (compartibles, recargables, y el botón atrás los cierra), botón «Editar cliente» reparado, filtros y pestañas que sobreviven, «Ver en mapa» que lleva al cliente | ✅ Hecho — ver sección 9.18 |
+| 20 | **Overhaul FASE 6 — El expediente como centro:** adeudo y períodos vencidos en el expediente, estado de carga, pestaña que ya no se queda pegada, filas de vehículos clicables, y búsqueda que ignora acentos y encuentra el teléfono como se muestra | ✅ Hecho — ver sección 9.19 |
+| 21 | **Overhaul FASE 7 — Formularios:** errores por campo (todos a la vez, no el primero en un toast), foco inicial en el primer campo, ENTER que envía, mensajes de RFC/CURP que describen la estructura, IMEI de lote que ya no se guarda vacío, y 14 etiquetas emparejadas con su control | ✅ Hecho — ver sección 9.20 |
+| 22 | **Overhaul FASE 8 — Móvil de verdad:** las 14 tablas ocultan columnas en pantalla chica y avisan que hay más, botón de cerrar de 44px, pie de los expedientes alcanzable, teclado de marcación en teléfonos, escáner de lote que no tapa la tabla con el teclado, área táctil ampliada y área segura de iPhone | ✅ Hecho — ver sección 9.21 |
+| 23 | **Overhaul FASE 9 — Sistema de diseño y rendimiento:** la descarga inicial a la mitad (644 → ~326 kB gzip) con rutas diferidas y exportadores bajo demanda, listas por tandas de 100, mapa que reconcilia marcadores en vez de recrearlos, geocodificación en lote con freno, el verde KOTAN como color primario con 4.77:1, y tokens de elevación, movimiento y capas | ✅ Hecho — ver sección 9.22 |
+| 24 | **Overhaul FASE 10 — Accesibilidad, animación y pulido:** borrar una evidencia ya es posible con el dedo, los 11 pares de contraste que reprobaban AA corregidos con números medidos, de 0 a 19 nombres accesibles, el parpadeo de la cascada de entrada, `prefers-reduced-motion` respetado, enlace de salto y foco al cambiar de módulo | ✅ Hecho — ver sección 9.23 |
 
 ### 9.1 Mapa de flota: solo direcciones, no rastreo en tiempo real
 
@@ -991,3 +1001,1172 @@ El usuario pidió llevar el modo oscuro que ya se había activado solo en `Login
   que ya tiene `AuthContext.tsx` desde siempre por exportar Provider + hook del mismo archivo — no
   es un problema nuevo). Cero dependencias nuevas — todo con `lucide-react` (ya instalado) y la
   infraestructura de `.dark` que ya existía en `index.css` desde el Paso 13.
+
+### 9.14 Overhaul — FASE 1: Fundaciones (Paso 15)
+
+Primera fase del plan de overhaul que salió de la auditoría completa del 2026-08-30 (92 archivos,
+13 frentes). El criterio de orden es: **funcionalidad → estabilidad → UX → rendimiento → UI →
+animaciones → detalles**, así que esta fase solo toca lo que hoy sangra: seguridad, integridad de
+datos y el modelo de lectura de Firestore. Cero cambios visuales.
+
+**1. Claves de Google fuera del código (5 archivos).** El patrón
+`import.meta.env.VITE_X || "AIzaSy..."` estaba en `lib/firebase.ts`, `lib/googleMaps.ts`,
+`geocodingService.ts`, `plateOcrService.ts` e `ineOcrService.ts`, y el valor literal terminaba
+dentro de `dist/`, que es justo lo que `firebase.json` publica. Matiz que importa: la clave **de
+Firebase** es pública por diseño y no era el problema; la de **Google Maps Platform / Cloud
+Vision** sí, porque son APIs facturadas por llamada (Geocoding ~$5 USD/1000, Vision ~$1.50–3.50
+USD/1000) contra la tarjeta de KOTAN.
+- Efecto secundario que el respaldo causaba y nadie había notado: los cinco avisos
+  `if (!apiKey)` eran **inalcanzables**, porque el `||` garantizaba que nunca faltara la clave.
+  Ahora sí se disparan.
+- El aviso de `lib/firebase.ts` pasó de `console.warn` solo en DEV a `console.error` en cualquier
+  entorno, y menciona explícitamente los dos lugares donde puede faltar: el `.env` local y los
+  *secrets* del repositorio en GitHub.
+- Verificado: `grep AIzaSy` da **0 en `src/` y 0 en el bundle compilado**.
+- **Requisito operativo nuevo:** `.github/workflows/deploy.yml` ya inyecta las 7 variables desde
+  `secrets.*`. Si esos secrets no están configurados en GitHub, el sitio de GitHub Pages dejará de
+  funcionar en el siguiente push (antes "funcionaba" gracias al respaldo quemado). Hay que
+  confirmarlos en Settings → Secrets and variables → Actions.
+
+**2. Caché persistente de Firestore.** `initializeFirestore` no declaraba `localCache`, así que el
+SDK usaba caché **en memoria**: cada F5 volvía a descargar (y a facturar) todas las colecciones.
+Ahora usa `persistentLocalCache({ tabManager: persistentMultipleTabManager() })` — IndexedDB, con
+soporte de varias pestañas abiertas a la vez. Si IndexedDB no está disponible (incógnito,
+navegador viejo) el SDK avisa y sigue con caché en memoria: se pierde la optimización, nunca los
+datos. **Costo:** el bundle creció de 1,984 KB a 2,058 KB (+74 KB) por la capa de persistencia —
+se recupera con creces en la fase 9 al partir el bundle (`xlsx` + `jspdf` son ~1.2 MB del total).
+
+**3. `strict` de TypeScript activado.** `tsconfig.app.json` declaraba `noUnusedLocals` y compañía
+pero no `strict`. Se activó y **compila con 0 errores** — el código ya estaba escrito con ese
+rigor, solo faltaba exigirlo. A partir de ahora cualquier `null`/`undefined` mal manejado se
+detiene en el build.
+
+**4. `firestore.rules` reescrito.** Era el hallazgo crítico #1 de la auditoría.
+
+- **El agujero:** `/vehiculos` tenía `allow write: if isStaff()`, e `isStaff()` incluye a
+  `TECNICO`. Como `cuotaMensual` y `fechaInicioCobro` viven en el documento del vehículo y son los
+  únicos insumos de `utils/facturacion.ts`, cualquier técnico podía —desde la consola del
+  navegador— poner la cartera vencida completa en $0, o borrar unidades. El comentario de la regla
+  decía que la intención era permitirle solo `gpsId`/`estatus`/`kilometrajeActual`; la regla no
+  implementaba esa intención. **Ahora sí**, con
+  `diff(resource.data).affectedKeys().hasOnly([...])`.
+- **`create`/`update`/`delete` separados** en todas las colecciones (antes todo era `allow write`,
+  que agrupa las tres).
+- **Validación de contenido**, que antes no existía en ninguna regla (ninguna miraba
+  `request.resource.data`): tipos, rangos y enums para vehículos, clientes, pagos, GPS,
+  mantenimientos y usuarios. Cierra los casos alcanzables que documentó la auditoría:
+  `cuotaMensual: "gratis"` propagando `NaN` a toda la cartera, `monto: -50000`, un vehículo `{}`
+  sin campos, y —importante— un `rol` inválido en `/usuarios`, que hacía que `modulosDeUsuario()`
+  devolviera `undefined` y `ProtectedRoute` reventara con **pantalla en blanco permanente** para
+  esa persona, sin forma de recuperarse desde la interfaz.
+- **Criterio de validación, deliberado:** estricto al **crear**, solo lo crítico al **actualizar**.
+  Si se validara el documento completo en cada update, cualquier registro viejo con un campo fuera
+  de forma quedaría congelado para siempre — un técnico no podría ni instalarle un GPS. Se probó
+  explícitamente con un vehículo con `anio: 0` (posible por el bug de `Number("")` documentado en
+  la auditoría).
+- **Bitácora inmutable:** `historial_gps_traspasos` pasó de `update, delete: if isAdmin()` a
+  `if false`. Una bitácora que el interesado puede reescribir no sirve como evidencia. Verificado
+  en el código antes de cerrarla: la app **solo crea** eventos (`tx.set`/`addDoc` en
+  `gpsService.ts` y `vehiculoService.ts`), nunca los edita ni los borra.
+- **Borrado de perfiles de usuario cerrado** (`allow delete: if false`): no existe en la UI (solo
+  desactivar) y borrar el perfil dejaría una identidad en Auth sin forma de gestionarla.
+
+**Dos restricciones que se revirtieron a propósito, y por qué.** El primer borrador restringía el
+borrado de `dispositivos_gps` y de `mantenimientos` a oficina. **Eso habría roto a los técnicos:**
+"Inventario GPS" y "Mantenimientos" son justo sus dos módulos por defecto
+(`MODULOS_POR_DEFECTO_ROL` en `types/common.ts`) y los botones de eliminar viven en
+`InventoryIntakePage` y `MaintenancePage`. Al verificarlo salió un dato que conviene recordar
+para cualquier cambio futuro de permisos:
+
+> **Ninguna página de la app filtra acciones por rol.** El único gate por rol en todo el proyecto
+> es `/usuarios` (`allowedRoles={["ADMIN"]}` en `App.tsx:95`). Quien tiene el módulo ve **todos**
+> sus botones, incluido el de eliminar. Así que endurecer una regla sin ocultar el botón
+> correspondiente produce un "permiso denegado" en un botón visible — peor experiencia que el
+> problema que se quería resolver.
+
+El borrado de `/vehiculos` sí se restringió a oficina (es parte del agujero crítico, y los
+técnicos no tienen ese módulo por defecto).
+
+**Verificación.** `tsc -b` con `strict`, `vite build` y `oxlint` limpios; captura real de
+Playwright confirmando que la app arranca sin errores de página con la caché persistente activa.
+
+**Las reglas SE PUBLICARON** el 2026-08-30 a la 1:41 p.m. (versión activa en el historial de la
+consola; la anterior queda a un clic para revertir). Antes de publicar se cargaron en el editor
+por portapapeles —no tecleadas— para conservar comentarios y acentos: 288 líneas, 42 llaves
+balanceadas, 13,270 caracteres, idéntico al archivo del repo.
+
+**Verificación en la Zona de pruebas de la consola (evaluador real de Firestore):**
+- ✅ **Lectura sin sesión → RECHAZADA.** El panel de evaluación recorrió `isSignedIn()` →
+  `hasRole(...)`, lo que confirma que las reglas compilan y evalúan de verdad.
+- ✅ **LA PRUEBA QUE MOTIVÓ TODA LA FASE: un TECNICO intentando cambiar `cuotaMensual` de un
+  vehículo → "Se rechazó la operación de escritura simulada".** El agujero crítico está cerrado,
+  confirmado contra el motor real y no por inferencia. Para poder correrla se crearon dos
+  documentos temporales (`/usuarios/zzz-QA-TEMPORAL-tecnico` y
+  `/vehiculos/zzz-QA-TEMPORAL-vehiculo`) y **se borraron ambos al terminar** — la base quedó
+  exactamente como estaba.
+- **Tropiezo que vale documentar:** las simulaciones autenticadas fallaban con "error desconocido"
+  hasta recargar la página. La causa real, leída en la consola del navegador, era
+  `BatchGetDocuments failed: Request had invalid authentication credentials` — la sesión de la
+  consola de Firebase pierde su token OAuth y deja de poder resolver el `get()` de
+  `/usuarios/{uid}`. No tiene relación con las reglas y afectaría igual a las anteriores.
+  **Si vuelve a pasar: recargar la página de Reglas y reintentar.**
+- **Lo que NO se pudo verificar aquí:** las reglas no se probaron contra el emulador de Firestore.
+  Se instaló `firebase-tools` y se escribió una batería de 45 pruebas con
+  `@firebase/rules-unit-testing` (técnico no cambia cuota, técnico sí instala GPS, vehículo viejo
+  irregular no queda congelado, bitácora inmutable, cuenta desactivada sin acceso, etc.), pero la
+  descarga del emulador (`storage.googleapis.com`) está bloqueada por la red del sandbox. En su
+  lugar se hizo una **traza estática exhaustiva**: se enumeraron las 41 escrituras a Firestore de
+  toda la app y se verificó cada una contra las reglas nuevas, incluyendo los valores exactos de
+  cada enum (ahí se detectó y corrigió un error propio: se había incluido `CANCELADO` en
+  mantenimientos, estado que `EstatusMantenimiento` no tiene).
+
+**Lo que queda fuera del alcance de esta fase, a propósito:** poner `limit` a las suscripciones.
+La auditoría lo listaba aquí, pero un `limit` a ciegas cambia la semántica (el Dashboard contaría
+mal), y hacerlo bien exige consultas por cliente/estatus con sus **índices compuestos** — sin
+declararlos, esas consultas fallan en producción aunque funcionen en desarrollo. Va con la fase 2,
+junto con la reestructuración de las fotos.
+
+**Roles asignados (mismo día).** Hasta este punto las tres cuentas de Auth eran **ADMIN**, así que
+el modelo de dos capas nunca se había ejercido de verdad y el hueco de `/vehiculos` no afectaba a
+nadie todavía. Se repartieron los roles que faltaban:
+
+| Cuenta | Antes | Ahora | Nota |
+|---|---|---|---|
+| `proland@gmail.com` (Rodrigo) | ADMIN | **ADMIN** | Sin cambios |
+| `jose@kotan.com` (Jose Gordillo) | ADMIN | **OPERADOR_CABINA** | Conserva sus módulos: coinciden con el default del rol |
+| `carlos@kotan.com` (Carlos Antonio) | ADMIN | **TECNICO** | Se **borró** su `modulosPermitidos` para que caiga en el default del rol |
+
+Sobre lo último: en vez de editar el arreglo a mano se eliminó el campo, porque
+`modulosDeUsuario()` (`utils/permisos.ts:10`) ya cae a `MODULOS_POR_DEFECTO_ROL[rol]` cuando no
+existe — para TECNICO eso es `["inventario", "mantenimientos"]`. Así el menú que ve Carlos coincide
+con lo que las reglas le permiten escribir, y no se topa con "permiso denegado" en un botón
+visible (ver el recuadro de arriba sobre que ninguna página filtra acciones por rol).
+
+**El reparto de personas es reversible en segundos** desde el módulo Usuarios de la app (Editar →
+Rol + casillas de módulos), que es justo para lo que existe.
+
+---
+
+## 9.15 · Overhaul FASE 2 — El modelo de datos (Paso 16)
+
+> **Estado: TODO PUBLICADO** (2026-08-30). Reglas de Firestore a las **3:21 p.m.**, las 6
+> exenciones de índice, y las reglas de Storage — estas últimas destaparon un hallazgo grave que se
+> detalla al final de esta sección. El código igual quedó escrito para funcionar **antes y después**
+> de la publicación (ver "Degradación deliberada"), así que el camino alterno sigue ahí como red.
+
+### El problema, medido
+
+Todo lo de esta fase sale de un mismo patrón: **imágenes grandes viviendo dentro de los documentos
+que las listas descargan enteros.**
+
+| Dónde | Qué guardaba | Cuánto pesa (medido) | Para pintar |
+|---|---|---|---|
+| `clientes/{id}.fotoPerfilDataUrl` | recorte del rostro 320×320 q85 | 46 KB – 98 KB de base64 | un avatar de **36 px** |
+| `clientes/{id}/evidencias/{id}.dataUrl` | la foto completa | hasta 933 KB de base64 | un cuadro de **64 px** |
+
+`subscribeClientes()` es un `onSnapshot` sobre **toda** la colección ordenada por nombre: no hay
+paginación en la consulta. Con 1,500 clientes eso son **70–148 MB** bajados cada vez que se
+sincroniza la lista, para pintar avatares de 36 píxeles. Un expediente con seis evidencias bajaba
+hasta 5.6 MB para pintar seis cuadritos.
+
+### La forma nueva
+
+```
+clientes/{id}                        ← miniatura 96×96 (~4 KB) + tieneFoto: bool
+clientes/{id}/perfil/foto            ← el recorte completo 320×320        [reglas: oficina]
+clientes/{id}/evidencias/{eid}       ← miniatura 192×192 (~10 KB) + metadatos
+clientes/{id}/evidencias/{eid}/original/imagen   ← la imagen completa     [reglas: oficina]
+vehiculos|mantenimientos/{id}/evidencias/{eid}/original/imagen            [reglas: staff]
+```
+
+La miniatura del avatar se queda **a propósito** en el documento padre: traerla de la subcolección
+costaría una lectura de Firestore **por fila** de la tabla, que es peor que el problema que
+resuelve. Lo que sí sale del padre es el recorte de 320 px — y con eso el dato sensible (el rostro
+sacado de la INE) queda restringido a oficina, mientras el documento que sí leen los técnicos
+conserva solo la miniatura.
+
+Resultado medido en navegador, con la peor imagen posible (ruido puro, entropía máxima):
+**148 MB → 6.4 MB** para 1,500 clientes; la miniatura de una evidencia es **152× más ligera** que
+su original.
+
+### El bug de los bytes (por qué el margen no era "amplio")
+
+`imageCompression.ts` medía el presupuesto con `base64.length * 3 / 4`, es decir en **bytes
+decodificados**. Firestore no guarda la imagen binaria: guarda **el string base64**, que infla 4/3.
+El presupuesto de 700,000 "bytes" eran en realidad **933,336 bytes dentro del documento — el 89%
+del límite de 1,048,576**, no el margen amplio que decía el comentario. Peor: cuando el bucle
+agotaba sus intentos, **devolvía la imagen igual**, y el error salía después como un fallo críptico
+de Firestore al escribir.
+
+Ahora el presupuesto se mide sobre la longitud del base64 (700,000 base64 ≈ 525 KB de imagen real,
+~33% de margen), `CompressedImage` expone `bytes` (real) y `bytesBase64` (el que importa), y si tras
+8 intentos la imagen sigue sin caber **se falla aquí**, con un mensaje accionable.
+
+### Degradación deliberada (por qué nada se rompe si aún no se publican las reglas)
+
+Las reglas de Firestore **no se heredan** a las subcolecciones: sin publicar los bloques nuevos,
+escribir en `perfil/foto` o en `evidencias/{id}/original/imagen` da `permission-denied`. En vez de
+dejar que eso reviente un flujo que la gente usa a diario, `setFotoPerfilCliente()` y
+`guardarEvidencia()` intentan la escritura nueva **en un batch** (atómica: nunca queda un
+`tieneFoto: true` sin foto) y, si el error es exactamente `permission-denied`, **guardan con la
+forma vieja** y avisan por consola. Al publicar las reglas, el siguiente guardado de cada registro
+lo migra solo. La lectura entiende las dos formas para siempre, así que los documentos anteriores a
+esta fase siguen funcionando sin tocarlos.
+
+Mismo criterio en la lectura: si `obtenerFotoPerfilCliente()` no puede leer la subcolección, la
+vista se queda con la miniatura en vez de mostrar un hueco.
+
+### Borrado en cascada (que Firestore no hace)
+
+Firestore **no borra subcolecciones** al borrar el documento padre. Se agregó la limpieza explícita
+en `eliminarCliente()` (borra `perfil/foto`) y en `eliminarEvidencia()` (borra `original/imagen`).
+En ambos casos, si la limpieza falla se sigue con el borrado principal: dejar un huérfano invisible
+es mucho menos grave que un botón de eliminar que no elimina.
+
+### `storage.rules` — reescrito
+
+Storage **sigue sin usarse** (las fotos van en Firestore), pero `firebase.json` lo declara, así que
+el archivo gobierna el bucket. El borrador anterior decía `allow read, write: if request.auth != null`:
+cualquier cuenta autenticada del proyecto —**incluida una dada de baja**, que conserva credenciales
+válidas en Authentication— podía leer y escribir todo el bucket. Ahora exige el mismo perfil de
+staff activo que Firestore (vía `firestore.get()`), separa evidencias de campo (staff) de documentos
+de clientes (oficina), acota a 5 MB y a tipos de imagen reales, y cierra todo lo demás
+explícitamente.
+
+### Exenciones de índice
+
+`firestore.indexes.json` declara `fieldOverrides` con `"indexes": []` para los seis campos de
+imagen (`fotoPerfilDataUrl`, `fotoPerfilThumbUrl`, y `dataUrl`/`thumbDataUrl` en los grupos
+`evidencias`, `perfil` y `original`). Firestore indexa **todos** los campos por omisión; indexar un
+string de cientos de KB que nunca se filtra ni se ordena es costo puro de almacenamiento y de
+escritura.
+
+### Verificación
+
+- `tsc -b` con `strict` en la máquina del usuario: **0 errores**. `npm run build` completo en el
+  contenedor: **✓ built**, 2,198 módulos.
+- **11 aserciones en navegador real** (Playwright + Chromium) sobre `imageCompression`: una foto de
+  entrada de 14.59 MB queda en 455,728 bytes de base64 (**43.5%** del límite), `bytesBase64`
+  coincide con la longitud real del data URL y es exactamente 4/3 de `bytes`, las miniaturas salen
+  96×96 y 192×192 con el peso esperado, y el recorte de una imagen rectangular sale cuadrado.
+- **Prueba de humo de interfaz** con tres clientes falsos (legado / forma nueva / sin foto) y dos
+  evidencias falsas (legado / forma nueva): la tabla pinta el avatar de 320 px del documento legado
+  y el de 96 px del nuevo; el expediente sube solo a 320 px al cargar el original; la galería pinta
+  la miniatura de 192 px y **solo al ampliar** pide el original de 600 px, con su spinner. Cero
+  errores de página. Los parches de prueba vivieron **solo en la copia del contenedor** y se
+  revirtieron; verificado que no queda rastro.
+
+### Publicación (2026-08-30) y un hallazgo grave de camino
+
+**`firestore.rules` → publicado a las 3:21 p.m.** 315 líneas, pegadas por portapapeles (ver el
+método en la sección 9.14). El editor no marcó ningún error de sintaxis.
+
+**Las 6 exenciones de índice → creadas** desde Índices → Automáticos → Exenciones, todas con
+alcance de **Colección** y los tres tipos (Ascendente, Descendente, Matrices) **inhabilitados**:
+`clientes/fotoPerfilDataUrl`, `clientes/fotoPerfilThumbUrl`, `evidencias/dataUrl`,
+`evidencias/thumbDataUrl`, `perfil/dataUrl`, `original/dataUrl`. Nota de método: la consola se
+colgó a mitad de la cuarta y hubo que recargar; las ya guardadas persisten del lado del servidor,
+solo se pierde la que está a medias.
+
+#### ⚠️ HALLAZGO: las reglas de Storage publicadas NO eran las del repositorio
+
+Al abrir el editor de reglas de Storage para publicar, lo que estaba **realmente vigente** no era
+`storage.rules` del proyecto, sino el **andamiaje por defecto de Firebase**:
+
+```
+match /{allPaths=**} {
+  allow read, write: if request.time < timestamp.date(2026, 9, 24);
+}
+```
+
+Es decir: **el bucket estaba abierto a cualquiera en internet, sin sesión, hasta el 24 de
+septiembre de 2026** — 25 días más. Con el bucket vacío no había información expuesta, pero sí era
+un destino de escritura libre en un proyecto **Blaze**: cualquiera podía subir lo que quisiera y
+generar egreso facturable. La auditoría había revisado el archivo del repositorio y lo había
+marcado como "borrador flojo"; el archivo nunca se había desplegado, así que **lo flojo no era el
+borrador sino lo que estaba en producción**. Lección de método: para reglas, la fuente de verdad es
+la consola, no el repositorio.
+
+**Cerrado y verificado.** Se publicó una versión que exige sesión iniciada, valida tipo y tamaño de
+imagen (5 MB, jpeg/png/webp/heic/heif) y cierra explícitamente todo lo demás. Prueba contra el
+evaluador real: `get` sin autenticar sobre `evidencias/prueba/foto.jpg` →
+**"Se rechazó la operación de lectura simulada"** ✅
+
+**Por qué la versión publicada NO distingue por rol** (y la del repositorio sí lo intentaba): leer
+`/usuarios/{uid}` desde las reglas de Storage exige otorgar un **rol de IAM adicional** a la cuenta
+de servicio de Storage — la consola lo pide con "Aprovisionar reglas entre servicios" → "Adjuntar
+permisos". Eso es un cambio de permisos del proyecto y lo decide el dueño, no el código, así que se
+canceló ese diálogo y se publicó la versión sin dependencia de IAM. Quita el peligro real (acceso
+anónimo) sin escalar permisos. Cuando de verdad se migre a Storage conviene otorgar ese rol y
+volver a la versión por rol (`isStaff` / `isOficina`), que quedó descrita en los comentarios de
+`storage.rules`.
+
+### Lo que sigue pendiente, y solo lo puede hacer el usuario
+
+1. **Rotar la clave de Google Maps/Vision** en GCP, restringirla por API y por referrer, y poner
+   alerta de presupuesto. Sigue expuesta en el bundle ya publicado. (Viene de la fase 1.)
+2. **Confirmar los 7 secrets del repositorio en GitHub** (Settings → Secrets and variables →
+   Actions). Sin los respaldos quemados en el código, el deploy depende de ellos. (Fase 1.)
+3. **Decidir si se otorga el rol de IAM** para que las reglas de Storage puedan leer Firestore.
+   No corre prisa: Storage no se usa todavía y el bucket ya está cerrado.
+
+### Detalle menor detectado, no corregido (va a la fase de UI)
+
+En `EvidenciasSection`, el botón de eliminar es un overlay que cubre **la miniatura entera** al
+pasar el mouse: quien quiera ampliar una foto tiene el botón de borrar justo debajo del cursor. Se
+detectó porque la prueba automatizada no podía hacer clic en la miniatura sin toparse con él. No se
+tocó en esta fase (la regla de orden es funcionalidad antes que UI), pero conviene arreglarlo
+cuando toque la pasada de interfaz.
+
+---
+
+## 9.16 · Overhaul FASE 3 — Bugs funcionales (Paso 17)
+
+> Diez cosas que daban un resultado **incorrecto en silencio**. Nada de esto se veía roto: la app no
+> tronaba, no marcaba error, simplemente contestaba mal. Cero cambios de diseño.
+
+### 1. El filtro «Tipo de vehículo» no filtraba: ocho de nueve opciones vaciaban la tabla
+
+El desplegable ofrecía Sedán, SUV, Pickup, Camión, Motocicleta, Van, Tractocamión y Remolque. El
+tipo real es `"Taxi" | "Particular" | "Camion" | "Moto" | "Otro"`. Solo «Otro» coincidía; las demás
+no devolvían nada. Un `as FiltroTipo` había apagado el error que TypeScript sí habría atrapado.
+
+Se creó **`TIPOS_VEHICULO` + `TIPO_VEHICULO_LABELS` en `types/common.ts`** como fuente única, y
+tanto el filtro como el formulario se generan desde ahí — así no puede volver a divergir. Las
+etiquetas son solo de pantalla ("Camion" se lee "Camión", "Moto" se lee "Motocicleta"); **el valor
+guardado en Firestore no cambia**, así que no hay migración ni ajuste de reglas.
+
+### 2 y 3. Inventario por escáner: un `catch` que mentía y una condición de carrera
+
+**El catch:** al editar una fila del lote, si la consulta a Firestore fallaba, la fila quedaba en
+`"nuevo"` —lista para guardar— **y sin ningún aviso**. Se habría dado de alta como nuevo un GPS que
+podía ya existir. La misma falla, dos funciones más arriba, se manejaba al revés. Ahora se
+comportan igual: la fila queda fuera del lote y sale un toast.
+
+**La carrera:** la comprobación de duplicado leía `rows` del closure del render actual y la
+verificación contra Firestore es asíncrona, así que dos disparos seguidos de la pistola con el
+mismo código pasaban los dos filtros y terminaban escribiéndose **dos veces en el mismo
+`writeBatch`** — justo lo que la comprobación existía para evitar. Se cambió por un
+`useRef<Set<string>>` que se consulta y **reserva de forma síncrona**, antes de cualquier `await`.
+Se libera al quitar una fila, al limpiar errores, al vaciar la lista y al guardar el lote.
+
+### 4. Una mensualidad sin vehículo marcado no le abonaba a nadie
+
+El formulario invitaba explícitamente a dejarlo vacío, la validación no lo exigía, y
+`facturacion.ts` indexa los pagos **exclusivamente por vehículo**. El cobrador registraba la
+mensualidad, la veía listada en el expediente, y el cliente seguía apareciendo como moroso de ese
+mes: dinero cobrado que el sistema no reconocía. Ahora, **solo para concepto "Mensualidad"**, se
+exige al menos un vehículo, y el texto de ayuda lo explica en vez de invitar a lo contrario. Los
+demás conceptos (Instalación, Reparación, Otro) siguen pudiendo ser pagos generales del cliente.
+
+### 5. Nada impedía cobrar dos veces el mismo mes al mismo vehículo
+
+La validación solo revisaba que no hubiera un mes repetido **dentro del mismo formulario**, nunca
+contra los pagos ya registrados — aunque el componente ya recibía el arreglo completo y ya lo usaba
+para calcular el adeudo sugerido. El duplicado entraba al total cobrado del mes pero el adeudo no
+se movía, y nadie se enteraba. Ahora avisa con placas y mes: *«Estos meses ya están pagados:
+AAA-111 · ago 2026»*.
+
+### 6. Ninguna fecha tenía tope (y una fecha futura apagaba la facturación en silencio)
+
+Ningún `type="date"` del proyecto tenía `max`. Una fecha de nacimiento futura hacía desaparecer la
+edad sin explicación — de hecho el único cliente de la base tiene `fechaNacimiento: 1 de enero de 1`.
+Un `fechaInicioCobro` futuro hacía que el vehículo **nunca generara adeudo**, o sea, dejaba de
+facturarse sin ningún aviso. Y los períodos admitían `2099-12`.
+
+Se pusieron topes en nacimiento, inicio de cobro, fecha de pago y mes del período. **NO** se le puso
+tope a `fechaProgramada` de Mantenimientos: ahí una fecha futura es justamente el caso de uso
+(programar un servicio).
+
+**De pasada, un bug de zona horaria:** el valor por defecto de la fecha de pago se calculaba con
+`toISOString()`, que trabaja en **UTC**. En Comitán (UTC-6) eso devuelve la fecha de **mañana** a
+partir de las 6 de la tarde. Se cambió por `hoyISO()` (`utils/format.ts`), que usa los getters
+locales. Cualquier fecha nueva del proyecto debería usar ese helper.
+
+### 7. Dos rótulos del expediente que contaban mal
+
+«Vehículos Activos» mostraba el total del cliente **sin filtrar por estatus**: un cliente con dos
+unidades dadas de baja leía «Vehículos Activos: 2». Ahora el rótulo dice «Parque Vehicular» (que es
+lo que de verdad lista) y el contador muestra `activos/total` cuando no coinciden. Y debajo del
+importe, «Total acumulado de N unidades» usaba el total de vehículos cuando la suma solo incluye
+**los que tienen cuota configurada**; ahora cuenta esos.
+
+### 8. Enums crudos de base de datos en pantalla
+
+El expediente del vehículo imprimía `FALLA_CABLEADO_CORTE` y `EN_PROCESO` teniendo los diccionarios
+de etiquetas en `common.ts`, y los períodos salían como `2026-08` en ambos expedientes existiendo
+`etiquetaPeriodo()`, que sí se usa en Finanzas para el mismo dato. Corregido en los cuatro lugares.
+
+### 9. La transacción atómica que nadie usaba — con un matiz
+
+La auditoría decía «usar la transacción atómica que ya existe». **Ese diagnóstico era impreciso y
+conviene dejarlo asentado:** `traspasarGpsAVehiculo` resuelve un caso DISTINTO (el mismo GPS pasando
+a otro vehículo), no el de Mantenimientos, que es el mismo vehículo cambiando de GPS. No se podía
+simplemente llamar.
+
+Lo que sí era cierto es el problema: Mantenimientos hacía `desinstalarGpsDeVehiculo` y luego
+`instalarGpsEnVehiculo` en dos llamadas seguidas. Cada una era atómica por separado, pero **la
+pareja no**, y el propio código lo admitía en su mensaje de error: *«Se quitó el GPS anterior, pero
+no se pudo instalar el nuevo… El vehículo quedó sin GPS»*. Se escribió
+**`cambiarGpsDeVehiculo()`** en `gpsService.ts`: un solo `runTransaction` con las mismas escrituras
+y validaciones, y los mismos dos eventos de bitácora. O se hacen las dos cosas o no se hace ninguna.
+Las funciones viejas se conservan intactas para sus propios usos.
+
+### 10. Dos contadores de «cargando» que daban la pantalla por lista estando vacía
+
+Dashboard y Finanzas incrementaban un contador en **cada instantánea** en vez de una vez por fuente.
+Como `onSnapshot` emite varias veces por fuente (caché primero, servidor después, y otra vez con
+cada cambio), bastaba con que `pagos` emitiera seis veces antes de que llegaran clientes y vehículos
+para que la pantalla se diera por cargada — en Finanzas eso significa una tabla de estado de cuenta
+vacía, que en cobranza se lee como «nadie debe nada». Ahora se marca con un `Set` de fuentes, el
+patrón que `ReportsPage` ya usaba bien.
+
+### Verificación
+
+- `tsc -b` con `strict` en la máquina del usuario: **0 errores**. `npm run build`: **✓ built**.
+  `oxlint`: **0 errores** (20 avisos, exactamente los que el proyecto ya traía).
+- **Prueba de humo en navegador real** (Playwright + Chromium) con datos falsos: el filtro ofrece
+  ahora seis opciones —todas existentes— y filtrar por «Taxi» devuelve **1 fila** en vez de vaciar
+  la tabla; el diálogo de pago **rechaza** una mensualidad sin vehículo y **rechaza** cobrar un mes
+  ya pagado, con el mensaje correcto; `max` de la fecha de pago = hoy y del mes = mes actual. Cero
+  errores de página. Los parches de prueba vivieron solo en la copia del contenedor y se revirtieron
+  (verificado: no queda rastro).
+
+---
+
+## 9.17 · Overhaul FASE 4 — Red de seguridad para el usuario (Paso 18)
+
+> Que nadie pierda trabajo ni mueva algo del mundo real sin querer. A diferencia de la fase 3, aquí
+> **no había ningún bug**: todo funcionaba exactamente como estaba escrito. El problema era que
+> estaba escrito sin red.
+
+### Dos piezas compartidas, y una decisión sobre qué NO tocar
+
+- **`components/common/ConfirmDialog.tsx`** — confirmación reutilizable: título, descripción, caja de
+  aviso, variante de peligro y estado `cargando`. Ese `cargando` no es cosmético: deshabilita el
+  botón y bloquea el cierre, que es lo que evita el doble clic en operaciones que no son idempotentes.
+- **`hooks/useCierreSeguro.ts`** + **`components/common/ConfirmarDescarte.tsx`** — la guarda de
+  cambios sin guardar, con el mismo texto en todos lados.
+
+**Lo que se dejó igual a propósito:** el proyecto ya tenía **cinco copias** casi idénticas del
+diálogo de borrado, cada una con su estado y su handler (~350 líneas duplicadas). Unificarlas es un
+refactor sin necesidad funcional —esos diálogos funcionan— y con riesgo real de regresión, así que
+va a la fase de pulido. El componente nuevo se usó **solo donde no había nada**.
+
+### La guarda de cambios sin guardar (8 diálogos)
+
+Radix llama a `onOpenChange(false)` para las **tres** formas de salir: la tecla ESC, un clic fuera
+del recuadro y la ✕ del encabezado. Los formularios la tenían conectada directo al `onOpenChange`
+del padre, así que media alta de cliente capturada + un clic de más = todo perdido, sin una sola
+pregunta y sin rastro de qué pasó. Es el accidente más fácil de tener en toda la app.
+
+Cubiertos: Cliente, Vehículo, Pago, Mantenimiento, Usuario, GPS, Cambio de estatus de GPS y
+Corrección de fila del lote. **La pregunta solo aparece si de verdad se tocó algo** — salir de un
+formulario intacto sigue siendo instantáneo, que es lo que evita que la gente aprenda a ignorar el
+aviso.
+
+Cómo se detecta "hay cambios", según el diálogo:
+- Los cinco formularios grandes tienen un `update()` central: se marca `tocado` ahí.
+- `GpsFormDialog` tiene ocho `useState` sueltos: `onInput` en el `<form>` cubre todo lo que se
+  escribe, y los `Select` de Radix —que no emiten eventos nativos— se marcan en su `onValueChange`.
+- `GpsStatusDialog` y `BatchRowEditDialog` **no necesitan bandera**: su estado inicial es una
+  función pura de la prop, así que se compara contra el original. Es exacto y no se puede desfasar.
+
+### Confirmación donde no había ninguna
+
+| Acción | Por qué ahora pregunta |
+|---|---|
+| **Quitar un GPS de un vehículo** | Mueve inventario físico y deja un evento en la bitácora, que es **inmutable**: no se puede deshacer desde la interfaz, solo agregar el movimiento contrario. |
+| **Vaciar el lote de escaneo** | Un técnico con 50 IMEIs escaneados los perdía todos de un clic. Si no hay lecturas válidas pendientes, no pregunta: la fricción se pone solo donde hay algo que perder. |
+| **Borrar una evidencia** | La foto vive únicamente en Firestore: no hay papelera ni respaldo. Y el botón de borrar es un overlay que cubre la miniatura entera, el mismo cuadro que uno pulsa para ampliarla. |
+| **Cambiar el estatus de un vehículo** | El botón **cicla** entre tres estados (Activo → Inactivo → En Taller → Activo). Un doble clic te dejaba dos estados adelante, en uno que no querías. El diálogo dice a dónde va y explica el ciclo. |
+| **Desactivar un usuario** | Deja a alguien fuera del sistema al instante. |
+| **Desactivar un cliente** | Sale de los listados activos. |
+
+**Criterio deliberado: la fricción se pone donde está la consecuencia, no en el par de acciones.**
+Desactivar pregunta; **reactivar no**, porque reactivar no le hace daño a nadie. Preguntar en ambos
+lados sería el doble de fricción por la mitad de valor, y así es como la gente aprende a darle
+"Aceptar" sin leer. Las cuatro mutaciones ganaron además estado de carga, que es lo que de verdad
+mata el doble clic.
+
+### Cliente duplicado detectado antes de crear
+
+Había validación de duplicados para placas y para IMEI, pero para clientes ninguna. Ahora
+`buscarClientesSimilares()` consulta por **teléfono** (ya normalizado) y por **CURP** antes de crear.
+
+**Avisa, no bloquea** — y esa diferencia es el diseño, no una concesión: una placa repetida es
+imposible, pero dos personas sí pueden compartir el teléfono de la casa o del negocio. El diálogo
+nombra a quién se parece, con su teléfono y su CURP, y ofrece «Crear de todas formas».
+**El nombre no se usa como criterio a propósito:** los homónimos son comunes y avisar por nombre
+generaría tanto ruido que la gente aprendería a ignorar el aviso — que es peor que no tenerlo.
+Si la consulta falla, se sigue de largo: no poder revisar duplicados no puede impedir dar de alta.
+
+### Verificación
+
+- `tsc -b` con `strict`: **0 errores**. `npm run build`: **✓ built**. `oxlint`: **0 errores**
+  (20 avisos, los mismos de antes).
+- **13 aserciones en navegador real** (Playwright + Chromium): ESC **sin** cambios cierra directo;
+  ESC **con** cambios pregunta y el formulario sigue vivo detrás; «Seguir editando» lo conserva con
+  los datos intactos; un clic fuera también pregunta; «Salir y descartar» cierra todo; el aviso de
+  cliente duplicado aparece y **nombra al registro existente**; el cambio de estatus anuncia
+  «AAA-111 pasará de Activo a Inactivo» y explica el ciclo; cancelar no cambia nada. Cero errores de
+  página. Los parches de prueba vivieron solo en la copia del contenedor y se revirtieron
+  (verificado byte a byte contra los archivos del usuario).
+
+---
+
+## 9.18 · Overhaul FASE 5 — Navegación y contexto (Paso 19)
+
+> «Sé dónde estoy, cómo llegué y cómo regreso.» Todo el detalle de KOTAN Fleet vivía en modales que
+> son estado de React y **nunca tocaban el historial**. De ahí salían casi todos los problemas de
+> esta sección.
+
+### La decisión de fondo: parámetro de búsqueda, no ruta propia
+
+La auditoría pedía «rutas con parámetro para expedientes». **No se hizo así, a propósito.** Convertir
+los expedientes en rutas (`/clientes/:id`) obliga a rehacer las páginas y la carga de datos de los
+diálogos —con riesgo real de regresión— para llegar exactamente al mismo lugar. Sincronizarlos con
+un parámetro de búsqueda (`/clientes?expediente=<id>`) da lo mismo que se pedía:
+
+- **URL compartible y recargable.** Se puede copiar y mandar por WhatsApp el expediente de un
+  cliente, y al abrirlo aparece ese expediente.
+- **El botón «atrás» cierra el modal** en vez de abandonar el módulo. En Android, el botón físico de
+  retroceso —el gesto universal de «cerrar esto»— ya no tira a la persona fuera del sistema.
+- **Cero cambios en los diálogos.**
+
+Todo vive en `src/hooks/useUrlEstado.ts`, con dos piezas: `useExpedienteEnUrl` y `useFiltroEnUrl`.
+
+**La regla de historial es lo que hace que se sienta bien:** abrir un expediente **empuja** una
+entrada (por eso «atrás» lo cierra); cambiar un filtro **reemplaza** (por eso «atrás» desde una lista
+filtrada sale del módulo, en vez de deshacer veinte teclas de búsqueda una por una).
+
+### Beneficio que no estaba en el plan
+
+Como el expediente ahora se resuelve **contra la lista viva** (`items.find(...)`) en vez de guardarse
+como objeto en estado, se cerró de paso otro hallazgo Alto de la auditoría: *«Los datos del cliente
+son una foto congelada; las pestañas están en vivo»*. Antes, con el expediente abierto, si alguien
+corregía el teléfono, el encabezado seguía mostrando lo viejo mientras la tabla de abajo se
+actualizaba sola — **y el formulario de edición recibía ese mismo objeto rancio, así que «Guardar
+cambios» reescribía con datos viejos.** Eso ya no pasa.
+
+### El botón muerto
+
+Desde Vehículos, `onEditar={() => { setClienteViendoDetalle(null); }}` — los dos botones que
+alimentaba, «Editar Datos» arriba y «Editar cliente» en el pie, **cerraban el expediente y no abrían
+nada**. Se pulsaba Editar, todo desaparecía, y parecía que la app se había colgado.
+
+Ahora `ClientFormDialog` también se monta en Vehículos, así que editar al cliente **no obliga a
+cambiar de módulo**, y al cerrar el formulario se regresa al expediente del cliente. Mismo criterio
+en Clientes: editar desde un expediente devuelve al expediente, no a la tabla.
+
+### Filtros, búsqueda y pestañas que sobreviven
+
+Clientes y Vehículos guardan búsqueda y filtros en la URL (`?q=&estatus=&tipo=&doc=` / `&gps=`).
+Las pestañas de Finanzas, Mantenimientos y Reportes eran `defaultValue` **no controlado**, así que al
+ir a otro módulo y volver siempre se regresaba a la primera; ahora son controladas y viven en `?tab=`.
+
+Detalle deliberado: al cambiar un filtro se cierra cualquier expediente abierto. La fila que se
+estaba viendo podría ya no estar en la lista filtrada, y quedaría un modal huérfano encima de otros
+resultados.
+
+### «Ver en mapa» que sí lleva a alguien
+
+Antes cerraba el expediente y navegaba a `/mapa` a secas, que hace `fitBounds` sobre **todos** los
+clientes: la persona aterrizaba en un mapa con N pines sin saber cuál era el suyo. Ahora va a
+`/mapa?cliente=<id>`, y el mapa centra y abre el globo de ese cliente.
+
+Y **el botón desaparece cuando el cliente no está geolocalizado** — antes se ofrecía incluso con la
+etiqueta «Pendiente» al lado, o sea justo cuando garantizadamente no estaba en el mapa. En su lugar
+se explica por qué no aparece. En el expediente del vehículo pasa lo mismo: su posición en el mapa es
+la del domicilio de su cliente, así que sin cliente ubicado no hay nada que rastrear.
+
+### Dos detalles de ubicación
+
+- **`<title>` por ruta.** Era fijo en `index.html`, así que con varias pestañas abiertas —normal en
+  una oficina: una en Clientes, otra en Finanzas— todas se llamaban igual. Las nueve páginas pasan
+  por `PageContainer`, así que se resolvió en un solo lugar.
+- **La barra móvil marca «Más».** En móvil el Sidebar está oculto y la barra inferior solo muestra 4
+  de los 9 módulos: estando en Finanzas, Inventario, Mantenimientos, Reportes o Usuarios **nada
+  aparecía seleccionado**. Ahora se marca «Más», que es por donde se llegó.
+
+**Migas de pan: no se pusieron, a propósito.** La auditoría las listaba como «donde aporten», y con
+una jerarquía de dos niveles (módulo → expediente) una miga diría «Clientes › Ana López» — que es
+exactamente lo que ya dicen el `<h1>` y el encabezado del expediente. Sería decorado, no orientación.
+
+### Verificación
+
+- `tsc -b` con `strict`: **0 errores**. `npm run build`: **✓ built**. `oxlint`: **0 errores**
+  (20 avisos, los mismos de siempre).
+- **13 aserciones en navegador real:** el título de la pestaña dice «Clientes · KOTAN Fleet»; abrir
+  un expediente pone `?expediente=c1`; **«atrás» cierra el expediente y NO abandona `/clientes`**;
+  una URL pegada abre el expediente correcto; cerrar un expediente abierto por enlace no saca de la
+  app; la búsqueda queda en la URL, filtra la tabla, **no crece el historial** (3 → 3) y sobrevive a
+  recargar; abrir el cliente desde Vehículos usa `?cliente=c1`; y **«Editar cliente» abre de verdad
+  el formulario** con los datos del cliente cargados. Cero errores de página. Parches de prueba
+  revertidos y verificados con `diff`.
+
+---
+
+## 9.19 · Overhaul FASE 6 — El expediente como centro de información (Paso 20)
+
+> «Todo lo que hace falta ya está cargado; solo hay que mostrarlo.» El expediente del cliente estaba
+> bien hecho en lo que mostraba, pero no respondía la pregunta principal del negocio.
+
+### El adeudo, donde se necesita
+
+El expediente **nunca importaba `utils/facturacion.ts`**. Lo único financiero que calculaba era la
+suma de cuotas mensuales. Pero ya estaba suscrito a vehículos y a pagos — que es **exactamente** lo
+que piden `estadoCuentaVehiculo` y `estadoCuentaCliente` para devolver monto adeudado, meses de
+atraso y períodos vencidos. Responder «¿este cliente debe?» obligaba a cerrar el expediente, ir a
+Finanzas y buscarlo otra vez por nombre.
+
+Ahora la tarjeta financiera del expediente muestra, según el caso:
+
+- **Al corriente**, en verde, cuando no debe nada;
+- **«No genera adeudo»** cuando ninguna unidad tiene cuota configurada — que es distinto de estar al
+  corriente y conviene no confundirlos;
+- o el **adeudo**: monto, meses de atraso, y **qué placas deben qué meses**
+  («AAA-111 debe may 2026, jun 2026, jul 2026, ago 2026»), con un botón **Registrar pago** al lado.
+
+Ese botón lleva a `/finanzas?nuevoPago=<clienteId>`, que abre el registro de pago **con el cliente ya
+puesto**. Antes había que cambiar de módulo y volver a buscarlo en un desplegable sin buscador.
+
+### Los expedientes dejan de mentir mientras cargan
+
+Ninguno de los dos diálogos de detalle tenía estado de carga. Durante el hueco, el expediente decía
+«Este cliente aún no tiene vehículos registrados» y la pestaña decía «Vehículos (0)»: **información
+falsa presentada como hecho**, y justo la que la gente alcanza a leer. Ahora ambos distinguen
+«cargando» de «no hay», en las tres tablas y en el cálculo del adeudo.
+
+### La pestaña que se quedaba pegada
+
+Reproducible: abrir el cliente A, ir a «Pagos», cerrar, abrir el cliente B — se abría en «Pagos». El
+diálogo no se desmonta al cerrar (solo deja de pintar), así que `activeTab` sobrevivía. Ahora se
+reinicia al abrir y al cambiar de registro, en los dos expedientes.
+
+### El callejón sin salida
+
+Desde Vehículos se podía saltar al expediente del cliente, pero **no al revés**: las filas de
+vehículos del expediente del cliente no eran clicables. Ahora abren el expediente de esa unidad — y
+dentro de Vehículos el salto es interno, sin cambiar de módulo.
+
+### Búsqueda: acentos y teléfono
+
+Dos hallazgos Alto que rompían el uso real, ambos en el mismo flujo de cobranza.
+
+**Los trece filtros usaban solo `.toLowerCase()`.** En un padrón mexicano eso significa que «munoz»
+no encuentra a Muñoz, «garcia» no encuentra a García y «rodriguez» no encuentra a Rodríguez — y quien
+captura casi nunca escribe los acentos. La normalización NFD **ya existía en el proyecto**
+(`plateOcrService.ts`) pero no había llegado a las búsquedas. Se agregaron `normalizarTexto()` e
+`incluyeTexto()` a `utils/format.ts` y se aplicaron a los **54 sitios de comparación** de los siete
+módulos con buscador.
+
+**El teléfono se pintaba formateado y se buscaba sin formato.** El expediente muestra
+«961 123 4567» y el buscador comparaba contra el valor guardado, que no tiene espacios: copiar lo que
+la propia app muestra y pegarlo en el buscador **no encontraba nada**. `coincideTelefono()` compara
+solo dígitos, así que da igual cómo se escriba.
+
+De paso, `formatearTelefono` era una función local del expediente del cliente, así que el expediente
+del vehículo pintaba el mismo teléfono crudo. Se movió a `utils/format.ts` y ahora los dos coinciden.
+
+### Lo que NO se hizo, y por qué
+
+**«Unificar los dos expedientes sobre el mismo esqueleto»** queda fuera. Es un refactor de código que
+funciona, la propia auditoría lo clasifica como Medio/pulido, y el riesgo de regresión no se paga con
+ninguna mejora que el usuario note. Sí se arreglaron las divergencias **visibles** (el teléfono
+crudo, el estado de carga, la pestaña pegada); la unificación estructural va a la fase de pulido.
+
+**«Datos en vivo en vez de foto congelada»** ya había quedado resuelto en la fase 5 como efecto
+secundario de resolver el expediente contra la lista viva (ver §9.18).
+
+### Verificación
+
+- `tsc -b` con `strict`: **0 errores**. `npm run build`: **✓ built**. `oxlint`: **0 errores**
+  (25 avisos, 5 más que antes, todos de las dos categorías que el proyecto ya tenía —
+  `set-state-in-effect` en los efectos que sincronizan con las suscripciones).
+- **14 aserciones en navegador real:** «munoz» encuentra a Muñoz, «garcia» encuentra a García y
+  escribirlo **con** acento también funciona; el teléfono se encuentra con espacios («961 123 4567»)
+  y sin ellos; el expediente muestra **Adeudo $1,200.00 · 4 meses de atraso · AAA-111 debe may, jun,
+  jul, ago 2026**; la fila del vehículo abre `/vehiculos?expediente=v1`; y «Registrar pago» llega a
+  Finanzas con el diálogo abierto y el cliente puesto. Cero errores de página.
+- Nota de la prueba: la primera corrida marcó falla porque **mi aritmética estaba mal**, no el
+  código — `mesesEntre()` incluye ambos extremos, así que un cobro que inició hace 3 meses lleva 4
+  períodos vencidos. La app tenía razón.
+
+---
+
+## 9.20 · Overhaul FASE 7 — Formularios que dicen todo lo que está mal (Paso 21)
+
+> Quien captura pasa el día en cinco diálogos. Todos validaban igual: se llenaba, se enviaba, y un
+> toast decía **el primer** problema. Se corregía, se reenviaba, y aparecía el segundo. Con seis
+> campos obligatorios eso son seis viajes de ida y vuelta para una sola alta.
+
+### El patrón: errores por campo, todos a la vez
+
+Dos piezas nuevas, sin dependencias:
+
+- **`src/hooks/useErroresCampo.ts`** — guarda un objeto `{ campo: mensaje }`. `mostrar(errores)`
+  devuelve `true` si hay al menos uno y, en el mismo golpe, hace `scrollIntoView` + `focus` sobre el
+  **primero** (dentro de un `requestAnimationFrame`, para que el DOM ya tenga pintados los
+  mensajes). `limpiar(campo)` borra solo el de ese campo; `limpiarTodos()` al abrir el diálogo.
+- **`src/components/common/CampoError.tsx`** — pinta `<p id="{campo}-error" role="alert">` con
+  ícono. Junto viene `propsInvalido(campo, mensaje)`, que devuelve `aria-invalid` y
+  `aria-describedby` **solo cuando hay error** — así el lector de pantalla lee el mensaje al llegar
+  al campo, y no hay atributos sobrantes cuando todo está bien.
+
+La forma vieja `validar(): string | null` (que devolvía el primer problema y cortaba) pasó a
+`validar(): Partial<Record<Campo, string>>` (que los junta todos) en los cinco diálogos:
+**Vehículo, Cliente, Usuario, Pago y Mantenimiento**. El `toast` ya no repite el mensaje: ahora
+**nombra el campo** («Falta corregir: el monto.») o cuenta («Faltan 3 campos por corregir.»), porque
+el detalle ya está escrito debajo de cada control.
+
+Los cinco `<form>` llevan `noValidate` y se les quitó el `required` nativo: con las dos validaciones
+encendidas, el navegador mostraba su propio globo — en su idioma, en su estilo, y solo del primer
+campo — y bloqueaba la nuestra antes de que corriera.
+
+### Detalles que costaban capturas
+
+- **Foco inicial.** Radix enfoca el primer elemento enfocable, que en estos diálogos era el botón de
+  cerrar o (en Clientes) **«Escanear INE»**: un ENTER reflejo abría la cámara. Los cinco diálogos
+  ahora hacen `onOpenAutoFocus` sobre su primer campo real (`placas`, `nombreCompleto`, `nombre`,
+  `clienteId`, `vehiculoId`).
+- **Año del vehículo.** El campo mostraba `0` y había que borrarlo antes de escribir. Ahora
+  `value={form.anio || ""}`.
+- **RFC y CURP.** Los mensajes decían «debe tener 13 caracteres». Ahora describen la estructura
+  esperada, que es lo que permite encontrar el error sin contar letras.
+- **IMEI del lote (`BatchRowEditDialog`).** Se podía «Aplicar a la fila» con el campo vacío y la
+  lectura del lote se quedaba **sin IMEI**. Ahora el botón se deshabilita y, si se fuerza el envío,
+  el campo lo dice.
+- **`GpsAssignDialog` no era un `<form>`**: ENTER no hacía nada. Ahora sí, y **solo asigna** —
+  quitar un GPS mueve inventario físico y deja bitácora inmutable, así que sigue exigiendo su clic y
+  su confirmación.
+
+### Etiquetas que no etiquetaban nada
+
+Catorce `<Label>` no tenían `htmlFor` y veintisiete `SelectTrigger` no tenían `id`: al hacer clic en
+el rótulo no pasaba nada, y un lector de pantalla anunciaba el control sin nombre.
+
+- Se emparejaron los que rotulan **un** control: `gpsMarca`, `gpsTecnico`, `simCarrier`,
+  `gpsEstatus` (GpsFormDialog), `nuevoEstatus` (GpsStatusDialog), `loteMarca` (BatchRowEditDialog),
+  `marcaMasiva`, `modeloDetalleMasivo` y `lectorImei` (InventoryIntakePage), `gpsStock`
+  (GpsAssignDialog), `vehiculoId`/`tipoServicio`/`gpsNuevo` (Mantenimiento) y `clienteId`/`monto`/
+  `fechaPago` (Pago).
+- `QuickScanBar` recibió una prop **`id`** opcional que pasa a su `<input>` interno — no tenía forma
+  de ser etiquetado desde fuera.
+- Los que rotulan un **grupo** (módulos de un usuario, opciones de contraseña, lista de vehículos,
+  lista de meses) no podían usar `htmlFor` porque no apuntan a un solo control: llevan
+  `role="group"` + `aria-labelledby`.
+- «GPS actualmente instalado», en Mantenimiento, rotulaba un párrafo informativo: era `<Label>` por
+  error. Pasó a ser un `<p>` con el mismo aspecto, para no prometer un control que no existe.
+- Los dos filtros sueltos de Inventario (estatus y marca), que no tienen rótulo visible por diseño,
+  recibieron `aria-label`.
+
+### Lo que NO se tocó
+
+- Ninguna regla de validación se relajó. Los mensajes cambian de forma y de lugar; las condiciones
+  son las mismas, incluida la de mensualidad-sin-vehículo y la de mes ya cobrado de la Fase 3.
+- «Agrupar el alta de Vehículos por secciones» se deja para la fase de diseño (9): es un cambio
+  visual de un formulario largo y no arregla ningún error de captura.
+
+### Verificación
+
+- `tsc -b` con `strict`: **0 errores**. `npm run build`: **✓ built in 3.56s**. `oxlint`: **0
+  errores** y **0 avisos nuevos** — los dos `exhaustive-deps` que introdujo `limpiarTodos` se
+  cerraron agregándolo a la lista de dependencias (es un `useCallback` estable).
+- **13 aserciones en navegador real** (Chromium, diálogos montados en aislamiento): el foco inicial
+  cae en el primer campo en Vehículo y en Pago; enviar vacío produce **4 mensajes a la vez** en
+  Vehículo y **3** en Pago (antes: 1); los controles quedan `aria-invalid` y su
+  `aria-describedby` apunta al mensaje; el foco salta al primer campo con error; escribir en un
+  campo limpia **solo** su error (4 → 3); ENTER envía; salir con cambios sigue preguntando; el grupo
+  de vehículos del pago está rotulado con `role="group"`; y el botón «Asignar» de GPS ya es
+  `type="submit"`. Cero errores de página.
+
+---
+
+## 9.21 · Overhaul FASE 8 — Móvil de verdad (Paso 22)
+
+> Era la dimensión más débil del proyecto y la que más importa: los técnicos trabajan en celular,
+> junto al vehículo. La app **se veía** en 390px; operarla era otra cosa.
+
+### Las 14 tablas: de una columna y media a lo que hace falta
+
+Ninguna de las 14 tablas ocultaba columnas. El único mecanismo era `overflow-auto`: en 390px se
+veían **una columna y media de siete**, sin sombra ni gradiente que insinuara que había más, y con
+«Acciones» siempre al final — editar o eliminar exigía arrastrar ~700px en cada fila.
+
+Editar celda por celda (siete `<th>` y siete `<td>` por tabla, con filas condicionales de
+«cargando» y «sin datos» en medio) era la forma más fácil de desalinear un encabezado de su
+columna. En vez de eso, la columna se oculta **desde el `<table>`**, con dos familias de clases
+nuevas en `index.css`:
+
+- `.col-movil-N` — esa columna no se ve por debajo de 640px;
+- `.col-tableta-N` — no se ve por debajo de 1024px.
+
+`nth-child` cuenta las celdas reales, así que el `<th>` y el `<td>` **no se pueden desalinear**, y
+las filas de una sola celda con `colSpan` (cargando / sin datos) no se ven afectadas. Una edición
+por tabla, catorce en total, cada una con un comentario que dice qué queda a la vista:
+
+| Listado | En 390px queda |
+|---|---|
+| Clientes | Nombre / Padrón · Estatus · Acciones |
+| Vehículos | Placa · Estatus · Acciones |
+| Usuarios | Nombre · Estatus · Acciones |
+| Finanzas — estado de cuenta | Cliente · **Adeudo** · Acciones |
+| Finanzas — pagos | Fecha · Cliente · Monto · Acciones |
+| Inventario GPS | IMEI · Estatus · Acciones |
+| Inventario — lote escaneado | IMEI leído · **Estatus de Verificación** · Acciones |
+| Mantenimientos | Vehículo · Estatus · Acciones |
+| Traspasos de GPS | Evento · IMEI · Vehículo nuevo |
+| Expedientes (4 tablas) | lo que identifica y el dato que se busca |
+
+El contenedor de toda tabla gana además una **sombra de desplazamiento** en CSS puro: dos capas
+«tapa» que viajan con el contenido (`background-attachment: local`) esconden la sombra al llegar al
+borde, y dos capas fijas la muestran mientras quede algo fuera. Sin JavaScript y sin librerías.
+
+`ReportTable` forzaba `whitespace-nowrap` en **cada celda**, así que nada envolvía nunca y la tabla
+crecía sin límite; ahora solo los rótulos del encabezado lo conservan.
+
+### El botón de cerrar medía 16×16
+
+El `Close` base de `dialog.tsx` y `sheet.tsx` no llevaba ninguna clase de tamaño: su único contenido
+era un icono de 16px, pegado al borde derecho, donde el pulgar tiene menos precisión. Y es la forma
+principal de cerrar un modal en móvil, donde no hay tecla Escape. Ahora mide **44×44 en móvil** y
+36×36 de `sm` en adelante, con el icono del mismo tamaño de siempre.
+
+### El pie de los expedientes quedaba fuera de alcance
+
+`overflow-hidden` en el contenedor anula el scroll del diálogo base, y ni la cabecera ni el pie eran
+responsivos: el pie sumaba ~396px de botones **sin `flex-wrap`** dentro de un modal de 390px, así
+que «Editar vehículo» quedaba cortado y no se podía tocar. Ahora el pie envuelve, el título del
+expediente envuelve junto a su badge de ID, y la cabecera reserva el espacio de la ✕ (`pr-14`).
+
+### Teclados
+
+No había **ni un** `type="tel"` en todo el proyecto. Ahora:
+
+- teléfono del cliente y número de la SIM → `type="tel"` (teclado de marcación);
+- ICCID, que son 19-20 dígitos y nunca letras → `inputMode="numeric"`;
+- IMEI **no** lleva teclado numérico a propósito: ese campo acepta también un número de serie
+  alfanumérico («Ej. 865123045678901 o serie») y en iOS el teclado numérico no deja escribir letras
+  — habría cambiado un fastidio por una función perdida. Lo que sí se le quitó fue la autocorrección
+  y la mayúscula automática, que era lo que de verdad estorbaba.
+
+### El escáner de lote
+
+Tres cosas a la vez, y las tres en el flujo que más se usa en campo:
+
+1. La barra de escaneo era la **tercera** celda del grid, así que en móvil aparecía al final de una
+   tarjeta larga, después de dos campos que casi nunca se cambian. Ahora va `order-first` en móvil.
+2. Hacía `autoFocus` al montar y **volvía a enfocar tras cada lectura**: en celular eso abre y
+   reabre el teclado encima de la tabla que el técnico necesita verificar. Ahora solo toma el foco
+   si el dispositivo apunta con precisión (`(hover: hover) and (pointer: fine)`) — con pistola
+   lectora en escritorio se comporta igual que antes; en celular hay que tocar el campo una vez.
+3. La columna «Estatus de Verificación» —el único lugar donde se ve «duplicado»— quedaba fuera de
+   pantalla. Ahora es una de las tres que sobreviven en 390px.
+
+### Objetivos táctiles y área segura
+
+Ocho controles medían 20-24px: copiar ID / RFC / CURP / VIN / IMEI, el enlace de WhatsApp y limpiar
+la búsqueda. Agrandarlos habría cambiado el diseño, así que se amplía **solo la zona que responde al
+dedo** con un pseudo-elemento invisible de `inset: -11px`, dentro de `@media (hover: none)`: en
+escritorio con ratón no cambia absolutamente nada.
+
+`safe-area-pb` **se usaba en `MobileBottomNav` pero nunca estuvo definida en ningún lado** — era una
+clase inexistente, y los ~34px de la barra de gestos del iPhone caían encima de la navegación. Ahora
+existe, y el `<meta viewport>` lleva `viewport-fit=cover`, sin el cual `env(safe-area-inset-*)` vale
+cero. `h-screen` pasó a `.h-pantalla` (`100vh` como reserva y `100dvh` encima), y el hueco inferior
+del contenido a `.pb-barra-movil`, que suma la barra más el área de gestos.
+
+Las pestañas siguen el patrón que ya existía en Reportes: contenedor con `overflow-x-auto` y, de
+`sm` en adelante, la rejilla de tres columnas iguales de siempre. Y las cuatro rejillas
+`grid-cols-2` sin punto de quiebre dentro de diálogos ahora son `sm:grid-cols-2`.
+
+### Verificación
+
+- `tsc -b` con `strict`: **0 errores**. `npm run build`: **✓ built in 3.52s** (el CSS pasa de 52.30
+  a 54.70 kB, 10.40 kB comprimido). `oxlint`: **0 errores, 0 avisos nuevos**.
+- **12 aserciones a 390×844** (Chromium, iPhone 12, con táctil): la tabla de clientes deja
+  exactamente Nombre · Estatus · Acciones, las celdas de datos ocultan las mismas columnas que el
+  encabezado, la fila de «sin datos» sigue completa, la tabla **cabe sin arrastrar** (366px de 366
+  disponibles, antes ~1100), la caja lleva las 4 capas de la sombra de desplazamiento, la ✕ mide
+  44×44, «Editar cliente» del expediente queda **dentro** de la pantalla y se puede tocar, la página
+  no se desplaza en horizontal, las pestañas no se montan una sobre otra y su fila se puede
+  arrastrar, y el área táctil ampliada está activa.
+- **5 aserciones a 1280×900** para comprobar que el escritorio no cambió: la tabla conserva sus 7
+  columnas, la ✕ vuelve a 36px, las pestañas del expediente siguen en rejilla de 3 iguales (229px
+  cada una), los 3 botones del pie siguen en una sola fila, y el área táctil ampliada **no** se
+  activa con ratón.
+- Nota de la prueba: una aserción marcó falla y era mía — tomaba los «últimos 3 botones» del
+  diálogo, y uno de ellos era la ✕ de la cabecera. El pie siempre estuvo en una sola fila.
+
+---
+
+## 9.22 · Overhaul FASE 9 — Sistema de diseño y rendimiento (Paso 23)
+
+> «Hoy nadie lo nota porque la base está casi vacía. El costo de este diseño es exactamente
+> proporcional al éxito de la migración.» Y en paralelo: el proyecto se construyó a cuatro manos y
+> se notaba — había tres formas de dibujar la misma tarjeta y cinco de pintar «Activo».
+
+### Lo que se descarga al abrir la app: la mitad
+
+Las nueve páginas se importaban de forma estática y no había **ni un** `React.lazy` ni un `import()`
+dinámico en todo el proyecto. Todo el que abría el login se bajaba `xlsx` (882 KB) y `jspdf`
+(344 KB) aunque nunca fuera a exportar nada.
+
+- `reportService.ts` se partió en dos: la **cara pública** (que no importa jspdf ni xlsx) y
+  `reportExporters.ts`, el motor, que se trae con `import()` **en el momento del clic**.
+- Las nueve páginas pasan a `lazy()`. Login se queda estático a propósito: es la primera pantalla
+  y pedirla en un segundo viaje solo retrasaría lo único que se va a ver.
+- `vite.config.ts` gana `manualChunks`: Firebase y React viajan en archivos propios, que no
+  cambian cuando cambia el código de KOTAN y por tanto se quedan en la caché del navegador.
+
+| | Antes | Después |
+|---|---|---|
+| Descarga inicial | 2,149 kB · **644 kB gzip** | 1,101 kB · **~326 kB gzip** |
+| Chunk principal | 2,096 kB (todo junto) | 145 kB de app + 626 firebase + 245 react |
+| jspdf + xlsx | en el bundle inicial | 712 kB en un archivo aparte, solo al exportar |
+
+El piso que queda es Firebase (626 kB): `AuthContext` necesita auth y firestore desde el primer
+render, así que diferirlo exigiría un refactor de todos los servicios. Queda anotado, no hecho.
+
+### Listas por tandas
+
+~57 nodos DOM por fila × 1,500 vehículos = ~85,000 nodos, cuando Lighthouse ya marca error a
+partir de 1,400. Sin librería de virtualización (el proyecto no agrega dependencias): el hook
+**`usePaginacion`** pinta 100 filas y el componente **`FilaMostrarMas`** ofrece la siguiente tanda
+o la lista completa. Aplicado a las siete listas largas (Clientes, Vehículos, Finanzas ×2,
+Inventario, Mantenimientos y Reportes).
+
+Lo importante: **filtros y búsqueda siguen trabajando sobre el total**, no sobre lo pintado — se
+verificó con una lista de 250 donde el filtro «1» encuentra las 133 que lo contienen aunque solo
+100 estuvieran en pantalla. «Mostrar todos» existe a propósito, para poder buscar con Ctrl+F o
+imprimir. Nota conocida: una escritura de cualquier usuario reinicia el «mostrar más», porque el
+snapshot cambia la identidad del arreglo.
+
+### El mapa dejó de parpadear
+
+El efecto dependía de arreglos cuya identidad cambia con **cada** snapshot de Firestore: cualquier
+escritura a cualquier cliente disparaba 500 destrucciones, 500 creaciones y un `fitBounds` que
+devolvía el mapa a su encuadre original mientras la persona lo estaba navegando.
+
+Ahora los marcadores se **reconcilian** por id de cliente: se quitan solo los que ya no están, se
+actualizan en sitio los que cambiaron (comparando una firma: posición, nombre, número de unidades)
+y se crean solo los nuevos. El listener del clic se crea **una vez** y lee los datos frescos del
+`Map`, no de un closure viejo. Y el encuadre automático corre una sola vez.
+
+`src/types/google-maps.d.ts` creció con `setPosition`, `setTitle`, `setLabel` y
+`event.clearInstanceListeners` — se sigue sin instalar `@types/google.maps`.
+
+### Geocodificación: de 100-200 s en serie a un lote con freno
+
+`for…of` con `await` uno por uno, sin backoff, sin memoria de los fallos, y nada impedía volver a
+pulsar el botón. Ahora corre de 4 en 4, muestra el avance («Ubicando… 37 de 122»), y **se detiene
+sola** si Google responde `OVER_QUERY_LIMIT` / `REQUEST_DENIED` en vez de seguir gastando llamadas.
+
+El arreglo de fondo está en `clienteService`: `resolverCoordenadas` marcaba `geocodeFallido`
+**tanto** cuando la dirección no existía como cuando fallaba la llamada. Eran dos cosas distintas
+metidas en una sola marca, y por eso el reintento masivo no podía saltarse nada. Ahora un fallo de
+red o de cuota se propaga (y no escribe nada), y solo la dirección irresoluble se marca. La
+pantalla lo aprovecha: reintenta primero las que nunca se intentaron.
+
+Al guardar un cliente se sigue tragando todo, como siempre: que no se pueda geocodificar jamás
+debe impedir dar de alta a alguien.
+
+### La compresión ya no congela la pestaña
+
+El bucle no tenía ningún `await`, así que corría entero en una sola tarea (~100-200 ms normalmente,
+hasta ~900 ms si agotaba los ocho intentos) y el spinner —que es CSS— seguía girando disimulando el
+bloqueo. Ahora cede el hilo entre intento e intento.
+
+### La regla de sombra que anulaba todas las sombras
+
+La sombra verde de `index.css` se emitía **fuera de `@layer`**, así que en el CSS compilado quedaba
+después de `.shadow-sm`, `.shadow-md`, `.shadow-lg` y `.shadow-2xl`, y a igual especificidad gana
+la última: el `shadow-sm` de `Card` no se pintaba nunca y la píldora KPI seleccionada había perdido
+su señal de elevación. Su selector, además, era por subcadena (`[class*="rounded-xl border"]`), así
+que dependía del orden en que se hubieran escrito las clases y le ponía halo verde de marca a los
+cuadros de alerta y de borrado.
+
+La regla se retiró. El tinte verde pasó a ser el **valor** de la escala `boxShadow` en
+`tailwind.config.js`, así que cada utilidad vuelve a funcionar y a distinguirse de las demás.
+De paso, `shadow-xs` —que el proyecto usaba en 6 sitios y **no existe en Tailwind v3**, o sea que
+no hacía nada— ahora existe.
+
+### El verde KOTAN es por fin el color primario
+
+`--primary` seguía siendo el azul marino casi negro del scaffold de shadcn: el botón principal, el
+link activo del sidebar y la barra del dashboard salían negros, y la marca vivía fuera del sistema
+(como `--success`, como `#00C04B` literal en 18 sitios y como la paleta `emerald-*`).
+
+No se usó el `#00C04B` exacto para `--primary`, y la razón es medible: sobre blanco da **2.43:1**,
+tanto como color de texto como de fondo con texto blanco — reprueba AA en los dos sentidos. El
+primario es el **mismo tono (143.4°) al 26% de luminosidad**: 4.77:1, verificado en navegador. El
+`#00C04B` exacto sigue disponible como token **`brand`** para lo decorativo (halos, bordes, el
+logo), donde el contraste no es un requisito. En tema oscuro el primario sí va brillante, con el
+texto del botón en oscuro.
+
+### Tokens de capas, movimiento y elevación
+
+`index.css` tokenizaba los colores y `--radius`, y nada más. Se agregaron a `tailwind.config.js`
+la escala de elevación (arriba), tres duraciones (`rapida` / `normal` / `lenta`), una curva
+(`kotan`) y una **escala de capas**: `nav` 40 · `overlay` 50 · `modal` 60 · `popover` 70 ·
+`toast` 80. Antes el fondo oscuro del modal y el modal compartían `z-50` y solo funcionaba por el
+orden del DOM: cualquier reordenamiento habría puesto el fondo negro encima del modal sin aviso.
+Verificado: modal 60 > fondo 50, y el desplegable dentro del modal 70 > 60.
+
+### Una sola altura de campo y un solo badge de estatus
+
+El alta de clientes definía su propio `CAMPO_CLS` con altura propia y el resto de la app usaba el
+`Input` por defecto, 4px más bajo. Ahora la altura vive en `input.tsx` y `select.tsx` —**44px en
+móvil, 40 en escritorio**, coherente con los objetivos táctiles de la fase 8— y los seis filtros
+que fijaban `h-9` a mano la heredan.
+
+`BadgeEstatus` reemplaza tres de las cinco maneras de pintar «Activo» (Clientes, Vehículos,
+Usuarios), con tres tonos semánticos —`activo` / `atencion` / `inactivo`— y el punto pintado con
+tokens del sistema en vez de `emerald-500` y `amber-500` sueltos.
+
+### Lo que NO se hizo, a propósito
+
+- **Unificar las tres tarjetas KPI** y las ~103 apariciones de `emerald-*`: es un refactor visual
+  ancho, sin ningún error detrás, y el riesgo de romper contrastes puntuales supera la ganancia.
+  Queda para el pulido de la fase 10.
+- **Los doce niveles de tamaño de texto** (88 arbitrarios): mismo criterio.
+- **Diferir Firebase**: exigiría cambiar todos los servicios.
+
+### Verificación
+
+- `tsc -b` con `strict`: **0 errores**. `npm run build`: **✓ built in 2.65s**. `oxlint`: **0
+  errores**, 26 avisos, **ninguno nuevo de esta fase** (todos de las dos categorías que el proyecto
+  ya arrastraba).
+- **15 aserciones en navegador real:** `shadow-sm` de `Card` vuelve a pintarse y ya se distingue de
+  `shadow-lg`, conservando el tinte verde; el botón primario es `rgb(0, 133, 52)` y da **4.77:1**
+  con texto blanco; el campo compartido mide 40px; de 250 filas se pintan 100 más la fila de
+  control; «Mostrar 100 más» lleva a 200 y «Mostrar los 250» pinta todo y quita el control; al
+  filtrar se vuelve a la primera tanda y **el filtro encuentra las 133 filas con «1» aunque solo
+  100 estuvieran pintadas**; cuando el resultado cabe (89) el control desaparece; el modal (60) va
+  sobre su fondo (50) y el desplegable (70) sobre el modal. Cero errores de página.
+- Nota de la prueba, **tercera vez**: dos aserciones marcaron falla y las dos eran aritmética mía
+  (supuse 137 filas con «1» y esperaba el control donde el resultado ya cabía). El código estaba
+  bien. Antes de tocar código hay que recalcular lo que la prueba espera.
+
+---
+
+## 9.23 · Overhaul FASE 10 — Accesibilidad, animación y pulido (Paso 24)
+
+> «Los cimientos semánticos están bien; falta casi toda la capa ARIA y el contraste no aguanta en
+> tema claro.» Esta fase cierra el overhaul de diez pasos.
+
+### Borrar una evidencia era imposible con el dedo
+
+El botón cubría la miniatura entera con `pointer-events-none` + `opacity-0` y solo aparecía al
+pasar el ratón. En celular **no existía**: el técnico no podía borrar una foto mal tomada ni
+enterarse de que se podía. Con teclado sí recibía foco y ENTER sí lo activaba — o sea, se estaba a
+una tecla de borrar una evidencia sin ver absolutamente nada.
+
+Ahora es una insignia de 28px en la esquina, **siempre visible**, con `aria-label` que nombra la
+evidencia («Eliminar INE frente»). De paso arregla el problema inverso: la miniatura vuelve a ser
+clicable en toda su superficie, que era una molestia detectada en la fase 8.
+
+### Contraste: se calculó, no se estimó
+
+Once pares no pasaban AA. El peor, y el más caro: `text-warning-foreground` es **blanco puro** y
+está pensado para ir sobre `bg-warning`, no sobre el fondo de la página — así que **los períodos
+vencidos por vehículo se pintaban en blanco sobre blanco** (1.02:1). Es el único lugar de toda la
+app donde se listan, y al desplegar el estado de cuenta la fila quedaba en blanco.
+
+La regla que se adoptó, la misma del verde primario de la fase 9: **en tema claro, color oscuro con
+texto blanco; en tema oscuro, color vivo con texto oscuro**. Así el mismo token sirve como fondo
+*y* como color de texto, que es exactamente donde estaba el enredo.
+
+| Par | Antes | Ahora |
+|---|---|---|
+| Badge «Activo» (claro) | 2.44:1 | **4.77:1** |
+| Badge «Atrasado» (claro) | 3.00:1 | **4.61:1** |
+| Períodos vencidos por vehículo | **1.02:1** | **4.61:1** |
+| Botón «Eliminar definitivamente» (claro) | 3.59:1 | **5.83:1** |
+| Títulos de diálogos de borrado (oscuro) | 2.00:1 | **4.85:1** |
+| Badges «Activo» (oscuro) | 1.95:1 | **10.24:1** |
+| Borde de campo (claro) | 1.30:1 | **3.18:1** |
+| Anillo de foco (claro) | 2.44:1 | **4.77:1** |
+| Rótulos de sección del menú | 2.09:1 | **4.86:1** |
+
+`--border` (decorativo: tarjetas, separadores) y `--input` (el único indicio de dónde termina un
+campo, al que WCAG 1.4.11 sí le exige 3:1) se separaron: antes eran el mismo valor y un campo vacío
+era un rectángulo verde pálido casi imperceptible. El anillo de foco además pasó de 1px a 2px con
+separación: con 2.44:1 y un pixel, en la pantalla de una oficina no se veía nada.
+
+El elemento resaltado de un menú se distinguía a **1.10:1** — al navegar con flechas no se veía cuál
+estaba seleccionado. Ahora lleva un anillo interior con el color de foco del sistema.
+
+### Nombres accesibles: de 0 a 19
+
+`aria-label` = **0** en todo el proyecto. Cuatro botones no tenían nombre de ninguna clase (copiar
+RFC, copiar CURP, limpiar búsqueda ×2) y otros nueve dependían solo de `title`, que en móvil no se
+muestra nunca.
+
+Un detalle que vale la pena: los botones «Expediente» usaban `<span className="hidden sm:inline">`,
+que es `display:none` en celular — o sea que **en el teléfono el botón se quedaba literalmente sin
+nombre**. Ahora es `sr-only sm:not-sr-only`: se ve igual y se anuncia siempre.
+
+### El parpadeo más visible del proyecto
+
+`animate-in` de tailwindcss-animate **no fija `animation-fill-mode`**. Durante el `delay-*` el
+elemento está en su estado natural —opaco, en su sitio—, al cumplirse el retraso salta al fotograma
+0 (`opacity:0`, desplazado) y recién ahí anima: el contenido se ve, desaparece y vuelve a entrar. El
+alta de clientes destellaba entera y luego se reconstruía por partes.
+
+Se arregló **una vez en `index.css`** y no en cada uso, para que no vuelva con el próximo
+`animate-in` que alguien escriba. Solo agrega una propiedad que el plugin nunca declara.
+
+### Movimiento
+
+- **`prefers-reduced-motion`**: cero coincidencias en todo el proyecto. Quien activa «Reducir
+  movimiento» —normalmente por mareo, migraña o vértigo— recibía igual las órbitas del login, los
+  pulsos permanentes y el menú de 500 ms. Ahora se apagan animaciones y transiciones, **con una
+  excepción deliberada: el spinner**, que es la única señal de que algo está trabajando; se conserva
+  a 1.6 s. El desplazamiento suave se pide desde JavaScript, así que también se pregunta ahí
+  (`utils/movimiento.ts`).
+- **Curva**: las 22 animaciones corrían con la `ease` nativa, que arranca y termina lento. Ahora
+  todas declaran `ease-out`, que frena al final y da sensación de respuesta inmediata.
+- **Movimiento infinito decorativo**: `animate-ping` permanente junto a «Escáner activo» —que
+  siempre está activo— y `animate-pulse` sobre el punto de «Activo», que es un estado estable, no
+  una actividad (y en la tabla de vehículos pulsaban N filas a la vez). Fuera.
+- **La barra de progreso** animaba `width`, que recalcula el layout en cada fotograma. Ahora es
+  `transform: scaleX()` con origen a la izquierda: se queda en el compositor.
+- El panel lateral abría en 500 ms y cerraba en 300 — asimétrico y fuera de la banda de 150-300.
+  Ahora 200/200.
+
+### Teclado y estructura
+
+- **Enlace «Saltar al contenido»**, invisible hasta que recibe foco: en Inventario eran ~18
+  tabulaciones para llegar a la primera fila.
+- **Foco al cambiar de módulo**: se quedaba donde estaba —normalmente en un enlace del menú— y el
+  lector seguía leyendo ahí mientras la pantalla ya había cambiado por completo. Ahora se mueve al
+  contenido, lo que además lleva el scroll arriba. La primera carga se ignora a propósito.
+- **Jerarquía de encabezados**: `CardTitle` era `<h3>` sin ningún `<h2>` en medio; ahora es `<h2>`.
+  Y el `<h1>` del Login vivía en el panel decorativo, que está oculto en móvil — la pantalla de
+  entrada se quedaba sin encabezado de primer nivel en el celular. Ahora el `<h1>` es el nombre del
+  sistema, que se ve siempre.
+
+### Lo que NO se tocó, y por qué
+
+Los landmarks, los `alt` de las 8 imágenes, el `lang="es"`, los `DialogTitle` y los 25 `sr-only` ya
+estaban bien: el audit lo marcó explícitamente como «correcto, conviene no romperlo». No se tocaron.
+
+### Verificación
+
+- `tsc -b` con `strict`: **0 errores**. `npm run build`: **✓ built in 3.62s**. `oxlint`: **0
+  errores**, 26 avisos, ninguno nuevo.
+- **17 aserciones en tema claro**, con el contraste **calculado en el navegador sobre los colores ya
+  resueltos**, no estimado: los cinco pares críticos pasan AA, el borde del campo da 3.18:1, el
+  anillo de foco 4.77:1, el botón de borrar evidencia es visible sin ratón y tiene nombre, la
+  miniatura vuelve a ser clicable en su centro, el primer TAB llega al enlace de salto y lo hace
+  visible (1px → 164px), no hay saltos de nivel en los encabezados, `animate-in` declara
+  `fill-mode: both` y `cubic-bezier(0, 0, 0.2, 1)`, y con «reducir movimiento» las animaciones bajan
+  a 0.00001 s mientras el spinner se mantiene en 1.6 s.
+- **5 aserciones más en tema oscuro**: badges 10.24:1 y 9.38:1, títulos de borrado 4.85:1, botón
+  destructivo 4.95:1, borde de campo 3.73:1.
+- Nota de la prueba, **cuarta vez**: dos aserciones marcaron falla y las dos eran de la prueba —
+  una leía la primera capa del `box-shadow` (el `ring-offset` blanco) en vez del anillo, y la otra
+  medía el TAB partiendo de un foco que ya estaba a media página. El código estaba bien las dos
+  veces.

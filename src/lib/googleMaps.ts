@@ -14,7 +14,7 @@ export function loadGoogleMaps(): Promise<void> {
       return;
     }
 
-    const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "AIzaSyDmhlM_tmtp_IRUuXlGinSXA-thHSaiuAM";
+    const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
     if (!apiKey) {
       reject(new Error("VITE_GOOGLE_MAPS_API_KEY no está configurada."));
       return;

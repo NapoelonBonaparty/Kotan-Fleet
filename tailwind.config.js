@@ -23,6 +23,9 @@ export default {
           DEFAULT: "hsl(var(--primary))",
           foreground: "hsl(var(--primary-foreground))",
         },
+        /* Verde KOTAN exacto (#00C04B). Decorativo: halos, bordes, el logo. Para texto o fondo
+           de botón se usa `primary`, que es el mismo tono con contraste suficiente. */
+        brand: "hsl(var(--brand))",
         secondary: {
           DEFAULT: "hsl(var(--secondary))",
           foreground: "hsl(var(--secondary-foreground))",
@@ -67,6 +70,46 @@ export default {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 2px)",
         sm: "calc(var(--radius) - 4px)",
+      },
+
+      /* ELEVACIÓN
+         El tinte verde KOTAN vivía en una regla suelta de index.css que se emitía FUERA de
+         @layer, así que en el CSS compilado quedaba después de .shadow-sm/.md/.lg/.2xl y ganaba
+         por orden: el shadow-sm de Card no se pintaba nunca y la píldora KPI seleccionada había
+         perdido su señal de elevación. Ahora el tinte es el valor mismo de la escala, así que
+         cada utilidad vuelve a funcionar y además se distinguen entre sí.
+         `xs` se agrega porque el proyecto ya la usaba en 6 sitios y en Tailwind v3 no existe:
+         esas 6 clases no hacían absolutamente nada. */
+      boxShadow: {
+        xs: "0 1px 2px 0 rgba(0, 192, 75, 0.05)",
+        sm: "0 1px 3px 0 rgba(0, 192, 75, 0.07), 0 1px 2px -1px rgba(0, 192, 75, 0.06)",
+        DEFAULT: "0 1px 3px 0 rgba(0, 192, 75, 0.09), 0 1px 2px -1px rgba(0, 192, 75, 0.07)",
+        md: "0 4px 6px -1px rgba(0, 192, 75, 0.10), 0 2px 4px -2px rgba(0, 192, 75, 0.08)",
+        lg: "0 10px 15px -3px rgba(0, 192, 75, 0.11), 0 4px 6px -4px rgba(0, 192, 75, 0.09)",
+        xl: "0 20px 25px -5px rgba(0, 192, 75, 0.12), 0 8px 10px -6px rgba(0, 192, 75, 0.09)",
+        "2xl": "0 25px 50px -12px rgba(0, 0, 0, 0.22)",
+        inner: "inset 0 2px 4px 0 rgba(0, 0, 0, 0.05)",
+        none: "none",
+      },
+
+      /* MOVIMIENTO — tres duraciones y una curva, para dejar de escribirlas a mano. */
+      transitionDuration: {
+        rapida: "120ms",
+        normal: "200ms",
+        lenta: "320ms",
+      },
+      transitionTimingFunction: {
+        kotan: "cubic-bezier(0.32, 0.72, 0, 1)",
+      },
+
+      /* CAPAS — antes el fondo oscuro del modal y el modal compartían z-50 y solo funcionaba por
+         el orden del DOM; los desplegables dentro de un modal también empataban. */
+      zIndex: {
+        nav: "40",
+        overlay: "50",
+        modal: "60",
+        popover: "70",
+        toast: "80",
       },
       keyframes: {
         "accordion-down": {

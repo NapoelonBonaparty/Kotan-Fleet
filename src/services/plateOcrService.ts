@@ -45,7 +45,7 @@ function extraerPlacaCandidata(texto: string): string | null {
 }
 
 export async function leerPlacaDesdeImagen(file: File): Promise<LecturaPlaca> {
-  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "AIzaSyDmhlM_tmtp_IRUuXlGinSXA-thHSaiuAM";
+  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
   if (!apiKey) {
     throw new Error("VITE_GOOGLE_MAPS_API_KEY no está configurada; no se puede leer la placa automáticamente.");
   }

@@ -21,17 +21,23 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/context/AuthContext";
+import { useCierreSeguro } from "@/hooks/useCierreSeguro";
 import { COLLECTIONS } from "@/lib/collections";
 import { cn } from "@/lib/utils";
-import { actualizarCliente, crearCliente, setFotoPerfilCliente, type ClienteFormData } from "@/services/clienteService";
+import { comportamientoScroll } from "@/utils/movimiento";
+import { actualizarCliente, avatarInmediato, buscarClientesSimilares, crearCliente, setFotoPerfilCliente, type ClienteFormData } from "@/services/clienteService";
 import { subirEvidenciaComprimida } from "@/services/evidenciaService";
 import type { LecturaIne } from "@/services/ineOcrService";
+import { hoyISO } from "@/utils/format";
 import { isValidCorreo, isValidCurp, isValidRfc, isValidTelefono } from "@/utils/validators";
+import { propsInvalido } from "@/components/common/CampoError";
+import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { EvidenciasSection, type GrupoEvidencia } from "@/modules/clients/EvidenciasSection";
 import { IneScanButton } from "@/modules/clients/IneScanButton";
 import type { Cliente, EstatusCliente, TipoCliente } from "@/types";
@@ -57,11 +63,22 @@ const VACIO: ClienteFormData = {
 };
 
 /** Estilo de inputs elegantes con esquinas redondeadas y foco en verde Kotan */
+/** Estética del módulo de Clientes. La ALTURA ya no se fija aquí: vive en `input.tsx` y
+ *  `select.tsx`, que es donde debía estar — era el único módulo con una altura distinta. */
 const CAMPO_CLS =
-  "h-10 rounded-xl text-[13.5px] shadow-none border-slate-200 dark:border-slate-800 transition-all duration-200 focus-visible:ring-2 focus-visible:ring-emerald-500/20 focus-visible:border-emerald-500";
-const CAMPO_ERROR_CLS = "border-destructive/60 focus-visible:ring-destructive/30 focus-visible:border-destructive";
+  "rounded-xl text-[13.5px] shadow-none border-slate-200 dark:border-slate-800 transition-all duration-200 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:border-primary";
+const CAMPO_ERROR_CLS = "border-destructive focus-visible:ring-destructive focus-visible:border-destructive";
 
 type Errores = Partial<Record<keyof ClienteFormData, string>>;
+
+/** Cómo se llama cada campo en el aviso, para poder nombrarlo en vez de decir «el marcado en rojo». */
+const ETIQUETAS_CAMPO: Partial<Record<keyof ClienteFormData, string>> = {
+  nombreCompleto: "el nombre completo",
+  telefono: "el teléfono",
+  correo: "el correo",
+  rfc: "el RFC",
+  curp: "la CURP",
+};
 
 interface ClientFormDialogProps {
   open: boolean;
@@ -76,6 +93,8 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
   const [form, setForm] = useState<ClienteFormData>(VACIO);
   const [errores, setErrores] = useState<Errores>({});
   const [guardando, setGuardando] = useState(false);
+  /** true en cuanto la persona toca cualquier campo. Es lo que decide si preguntar al salir. */
+  const [tocado, setTocado] = useState(false);
   /** Id del cliente recién creado en esta misma sesión del diálogo (aún sin cerrar), para poder
    *  mostrar la sección de Evidencias inmediatamente después de crear, sin cerrar y reabrir. */
   const [clienteCreadoId, setClienteCreadoId] = useState<string | null>(null);
@@ -89,6 +108,12 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
    *  manejarFotoManual) — camino alterno para cuando no se puede leer la INE. */
   const [fotoManualParaGuardarAlCrear, setFotoManualParaGuardarAlCrear] = useState<string | null>(null);
   const [subiendoFoto, setSubiendoFoto] = useState(false);
+  /** Tope de las fechas que no admiten futuro. Se refresca al abrir el diálogo para que una pestaña
+   *  que pasó la medianoche no bloquee la fecha de hoy. */
+  const [topeFecha, setTopeFecha] = useState(hoyISO);
+  /** Posible alta duplicada detectada antes de crear: los datos ya limpios en espera y a quién se
+   *  parecen. Ver buscarClientesSimilares() — avisa, no bloquea. */
+  const [posibleDuplicado, setPosibleDuplicado] = useState<{ datos: ClienteFormData; parecidos: Cliente[] } | null>(null);
   const fileInputManualRef = useRef<HTMLInputElement>(null);
   /** Controla el aviso visual "se completó con tu INE". */
   const [ineJustDetected, setIneJustDetected] = useState(false);
@@ -97,12 +122,16 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
 
   useEffect(() => {
     if (open) {
+      setTocado(false);
+      setTopeFecha(hoyISO());
+      setPosibleDuplicado(null);
       setClienteCreadoId(null);
       setIneParaGuardarAlCrear(null);
       setFotoManualParaGuardarAlCrear(null);
       setIneJustDetected(false);
       setErrores({});
-      setFotoPerfilPreview(cliente?.fotoPerfilDataUrl ?? null);
+      // La vista previa se pinta a 64 px: la miniatura basta y no cuesta ninguna lectura extra.
+      setFotoPerfilPreview((cliente ? avatarInmediato(cliente) : undefined) ?? null);
       setForm(
         cliente
           ? {
@@ -123,6 +152,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
   }, [open, cliente]);
 
   function update<K extends keyof ClienteFormData>(key: K, value: ClienteFormData[K]) {
+    setTocado(true);
     setForm((prev) => ({ ...prev, [key]: value }));
     setErrores((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
   }
@@ -143,8 +173,16 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
     if (!form.telefono.trim()) err.telefono = "Escribe un teléfono.";
     else if (!isValidTelefono(form.telefono)) err.telefono = "Debe tener 10 dígitos.";
     if (form.correo && !isValidCorreo(form.correo)) err.correo = "Ese correo no parece válido.";
-    if (form.rfc && !isValidRfc(form.rfc)) err.rfc = "Debe tener 12-13 caracteres.";
-    if (form.curp && !isValidCurp(form.curp)) err.curp = "Debe tener 18 caracteres.";
+    // ANTES decían «Debe tener 12-13 caracteres» y «Debe tener 18 caracteres», pero el validador
+    // exige una ESTRUCTURA, no una longitud: un RFC de exactamente 13 caracteres mal formado se
+    // rechazaba con un mensaje que culpaba a la longitud, que sí cumplía. La persona contaba
+    // caracteres, no encontraba el error, y acababa borrando el RFC para poder guardar.
+    if (form.rfc && !isValidRfc(form.rfc)) {
+      err.rfc = "Formato: 3 o 4 letras, 6 dígitos de fecha (AAMMDD) y 3 caracteres. Ej. XAXX010101000.";
+    }
+    if (form.curp && !isValidCurp(form.curp)) {
+      err.curp = "Formato: 4 letras, 6 dígitos de fecha, H o M, 5 letras y 2 caracteres. Ej. XAXX010101HDFXXX01.";
+    }
     return err;
   }
 
@@ -241,9 +279,21 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     const erroresEncontrados = validar();
-    if (Object.keys(erroresEncontrados).length > 0) {
+    const camposConError = Object.keys(erroresEncontrados);
+    if (camposConError.length > 0) {
       setErrores(erroresEncontrados);
-      toast.error("Revisa los campos marcados en rojo.");
+      // Se nombra el campo en vez de decir «los marcados en rojo»: eso obliga a distinguir por
+      // color y, para quien usa lector de pantalla, no lleva a ningún lado.
+      toast.error(
+        camposConError.length === 1
+          ? `Falta corregir: ${ETIQUETAS_CAMPO[camposConError[0] as keyof Errores] ?? camposConError[0]}.`
+          : `Faltan ${camposConError.length} campos por corregir.`,
+      );
+      requestAnimationFrame(() => {
+        const elemento = document.getElementById(camposConError[0]);
+        elemento?.scrollIntoView({ block: "center", behavior: comportamientoScroll() });
+        elemento?.focus({ preventScroll: true });
+      });
       return;
     }
     setErrores({});
@@ -266,32 +316,15 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
         toast.success("Cliente actualizado.");
         onOpenChange(false);
       } else {
-        const nuevoId = await crearCliente(datosLimpios);
-        toast.success("Cliente creado. Ya puedes agregar evidencias.");
-        setClienteCreadoId(nuevoId);
-
-        if (ineParaGuardarAlCrear) {
-          try {
-            await subirEvidenciaComprimida(COLLECTIONS.CLIENTES, nuevoId, ineParaGuardarAlCrear.comprimida, "INE", {
-              subidoPor: firebaseUser?.uid,
-            });
-            if (ineParaGuardarAlCrear.fotoRostro) await setFotoPerfilCliente(nuevoId, ineParaGuardarAlCrear.fotoRostro.dataUrl);
-          } catch (error) {
-            console.error(error);
-            toast.error("El cliente se creó, pero no se pudo guardar la INE escaneada automáticamente. Puedes subirla en Evidencias.");
-          } finally {
-            setIneParaGuardarAlCrear(null);
-          }
-        } else if (fotoManualParaGuardarAlCrear) {
-          try {
-            await setFotoPerfilCliente(nuevoId, fotoManualParaGuardarAlCrear);
-          } catch (error) {
-            console.error(error);
-            toast.error("El cliente se creó, pero no se pudo guardar la foto de perfil.");
-          } finally {
-            setFotoManualParaGuardarAlCrear(null);
-          }
+        // Antes de crear, ver si ya existe alguien con ese teléfono o esa CURP. No bloquea: se le
+        // pone enfrente a quien captura y decide. Hay validación de duplicados para placas y para
+        // IMEI, pero para clientes no había ninguna.
+        const parecidos = await buscarClientesSimilares({ telefono: datosLimpios.telefono, curp: datosLimpios.curp });
+        if (parecidos.length > 0) {
+          setPosibleDuplicado({ datos: datosLimpios, parecidos });
+          return;
         }
+        await crearYAdjuntar(datosLimpios);
       }
       onSaved?.();
     } catch (error) {
@@ -302,10 +335,67 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
     }
   }
 
+  /** Crea el cliente y le adjunta lo que se haya preparado antes de tener id (INE o foto manual). */
+  async function crearYAdjuntar(datosLimpios: ClienteFormData) {
+    const nuevoId = await crearCliente(datosLimpios);
+    toast.success("Cliente creado. Ya puedes agregar evidencias.");
+    setClienteCreadoId(nuevoId);
+
+    if (ineParaGuardarAlCrear) {
+      try {
+        await subirEvidenciaComprimida(COLLECTIONS.CLIENTES, nuevoId, ineParaGuardarAlCrear.comprimida, "INE", {
+          subidoPor: firebaseUser?.uid,
+        });
+        if (ineParaGuardarAlCrear.fotoRostro) await setFotoPerfilCliente(nuevoId, ineParaGuardarAlCrear.fotoRostro.dataUrl);
+      } catch (error) {
+        console.error(error);
+        toast.error("El cliente se creó, pero no se pudo guardar la INE escaneada automáticamente. Puedes subirla en Evidencias.");
+      } finally {
+        setIneParaGuardarAlCrear(null);
+      }
+    } else if (fotoManualParaGuardarAlCrear) {
+      try {
+        await setFotoPerfilCliente(nuevoId, fotoManualParaGuardarAlCrear);
+      } catch (error) {
+        console.error(error);
+        toast.error("El cliente se creó, pero no se pudo guardar la foto de perfil.");
+      } finally {
+        setFotoManualParaGuardarAlCrear(null);
+      }
+    }
+  }
+
+  /** "Crear de todas formas" desde el aviso de posible duplicado. */
+  async function confirmarAltaDuplicada() {
+    if (!posibleDuplicado) return;
+    const { datos } = posibleDuplicado;
+    setPosibleDuplicado(null);
+    setGuardando(true);
+    try {
+      await crearYAdjuntar(datos);
+      onSaved?.();
+    } catch (error) {
+      console.error(error);
+      toast.error("No se pudo guardar el cliente. Revisa tu conexión a Firebase e intenta de nuevo.");
+    } finally {
+      setGuardando(false);
+    }
+  }
+
+  const guarda = useCierreSeguro(tocado && !guardando, onOpenChange);
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-5xl w-[96vw] max-h-[96vh] overflow-y-auto p-6 sm:p-7 rounded-2xl sm:rounded-3xl border-slate-200/90 dark:border-slate-800 shadow-2xl">
-        <form onSubmit={handleSubmit} className="space-y-4">
+    <>
+    <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
+      <DialogContent className="sm:max-w-5xl w-[96vw] max-h-[96vh] overflow-y-auto p-6 sm:p-7 rounded-2xl sm:rounded-3xl border-slate-200/90 dark:border-slate-800 shadow-2xl"
+        // El primer elemento enfocable del diálogo es «Escanear INE», así que Radix le ponía el foco
+        // al abrir y un ENTER reflejo disparaba el selector de cámara en vez de escribir el nombre.
+        onOpenAutoFocus={(evento) => {
+          evento.preventDefault();
+          document.getElementById("nombreCompleto")?.focus();
+        }}
+      >
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           {/* Encabezado amplio con estética moderna y paleta oficial verde Kotan */}
           <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 dark:border-slate-800">
             <div className="flex items-center gap-3.5">
@@ -335,7 +425,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
 
           {/* Banner de retroalimentación tras escanear INE */}
           {ineJustDetected && (
-            <div className="flex items-center gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 px-3.5 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300 animate-in fade-in slide-in-from-top-1 duration-200">
+            <div className="flex items-center gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 px-3.5 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300 animate-in fade-in slide-in-from-top-1 duration-200 ease-out">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
               <span>INE escaneada: se completaron los campos vacíos. Revisa los datos antes de guardar.</span>
             </div>
@@ -360,7 +450,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
                     CAMPO_CLS,
                     errores.nombreCompleto && CAMPO_ERROR_CLS,
                   )}
-                  required
+                  {...propsInvalido("nombreCompleto", errores.nombreCompleto)}
                 />
               </FieldInput>
             </div>
@@ -398,6 +488,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
                   onChange={(e) => update("rfc", e.target.value.toUpperCase())}
                   placeholder="XAXX010101000"
                   className={cn("pl-10 uppercase font-medium tracking-wide", CAMPO_CLS, errores.rfc && CAMPO_ERROR_CLS)}
+                  {...propsInvalido("rfc", errores.rfc)}
                 />
               </FieldInput>
 
@@ -413,6 +504,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
                   onChange={(e) => update("curp", e.target.value.toUpperCase())}
                   placeholder="XXXX000000XXXXXX00"
                   className={cn("pl-10 uppercase font-medium tracking-wide", CAMPO_CLS, errores.curp && CAMPO_ERROR_CLS)}
+                  {...propsInvalido("curp", errores.curp)}
                 />
               </FieldInput>
 
@@ -425,6 +517,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
                   id="fechaNacimiento"
                   type="date"
                   value={form.fechaNacimientoStr}
+                  max={topeFecha}
                   onChange={(e) => update("fechaNacimientoStr", e.target.value)}
                   className={cn("pl-10 font-medium", CAMPO_CLS)}
                 />
@@ -463,6 +556,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
                     onChange={(e) => update("correo", e.target.value)}
                     placeholder="cliente@correo.com"
                     className={cn("pl-10 font-medium", CAMPO_CLS, errores.correo && CAMPO_ERROR_CLS)}
+                    {...propsInvalido("correo", errores.correo)}
                   />
                 </FieldInput>
               </div>
@@ -487,11 +581,14 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
                 >
                   <Input
                     id="telefono"
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
                     value={form.telefono}
                     onChange={(e) => update("telefono", e.target.value)}
                     placeholder="9631234567"
                     className={cn("pl-10 font-medium", CAMPO_CLS, errores.telefono && CAMPO_ERROR_CLS)}
-                    required
+                    {...propsInvalido("telefono", errores.telefono)}
                   />
                 </FieldInput>
               </div>
@@ -587,14 +684,14 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
 
           {/* Si el cliente fue creado, aviso de confirmación y sección de evidencias */}
           {clienteCreadoId && (
-            <div className="animate-in fade-in slide-in-from-bottom-1 duration-300 flex items-center gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 px-4 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+            <div className="animate-in fade-in slide-in-from-bottom-1 duration-200 flex items-center gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 px-4 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 ease-out">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
               <span>Cliente creado correctamente. Ya puedes agregar evidencias o cerrar cuando termines.</span>
             </div>
           )}
 
           {clienteIdEfectivo && (
-            <div className="animate-in fade-in slide-in-from-bottom-1 duration-300 pt-3 border-t border-slate-200/80 dark:border-slate-800">
+            <div className="animate-in fade-in slide-in-from-bottom-1 duration-200 pt-3 border-t border-slate-200/80 dark:border-slate-800 ease-out">
               <EvidenciasSection parentCollection={COLLECTIONS.CLIENTES} parentId={clienteIdEfectivo} grupos={GRUPOS_EVIDENCIAS_CLIENTE} />
             </div>
           )}
@@ -648,7 +745,41 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
           </div>
         </form>
       </DialogContent>
+
+      <ConfirmarDescarte
+        open={guarda.confirmandoDescarte}
+        onOpenChange={guarda.setConfirmandoDescarte}
+        onDescartar={guarda.descartar}
+        que="el alta del cliente"
+      />
     </Dialog>
+
+      <ConfirmDialog
+        open={!!posibleDuplicado}
+        onOpenChange={(abierto) => !abierto && setPosibleDuplicado(null)}
+        titulo="¿Ya existe este cliente?"
+        descripcion={
+          <>
+            Encontramos {posibleDuplicado?.parecidos.length === 1 ? "un registro" : `${posibleDuplicado?.parecidos.length} registros`}{" "}
+            con el mismo teléfono o la misma CURP:
+            <span className="mt-2 block space-y-1">
+              {posibleDuplicado?.parecidos.map((c) => (
+                <span key={c.id} className="block rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs">
+                  <span className="font-semibold text-foreground">{c.nombreCompleto}</span>
+                  <span className="text-muted-foreground"> · {c.telefono}</span>
+                  {c.curp && <span className="font-mono text-muted-foreground"> · {c.curp}</span>}
+                </span>
+              ))}
+            </span>
+          </>
+        }
+        aviso="Puede ser la misma persona capturada dos veces, o puede que compartan el teléfono de la casa o del negocio. Si es alguien distinto, adelante."
+        textoConfirmar="Crear de todas formas"
+        textoCancelar="Mejor reviso"
+        cargando={guardando}
+        onConfirmar={confirmarAltaDuplicada}
+      />
+    </>
   );
 }
 
@@ -677,8 +808,16 @@ function FieldInput({
         {Icon && <Icon className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none z-10" />}
         {children}
       </div>
+      {/* El id lo consume `aria-describedby` del control (ver propsInvalido). Antes era un párrafo
+          suelto: para un lector de pantalla el campo estaba "bien" y el mensaje era texto huérfano. */}
       {error && (
-        <p className="text-[11px] font-medium text-destructive animate-in fade-in slide-in-from-top-1">{error}</p>
+        <p
+          id={`${htmlFor}-error`}
+          role="alert"
+          className="text-[11px] font-medium text-destructive animate-in fade-in slide-in-from-top-1 ease-out"
+        >
+          {error}
+        </p>
       )}
     </div>
   );
