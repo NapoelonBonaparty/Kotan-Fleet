@@ -102,15 +102,20 @@ async function resolverCoordenadas(
  * generaría tanto ruido que la gente aprendería a ignorar el aviso, que es peor que no tenerlo.
  */
 export async function buscarClientesSimilares(
-  datos: { telefono?: string; curp?: string },
+  datos: { telefono?: string; curp?: string; correo?: string },
   excluirId?: string,
 ): Promise<Cliente[]> {
   const consultas = [];
   const telefono = datos.telefono?.replace(/[\s-]/g, "").trim();
   const curp = datos.curp?.trim().toUpperCase();
+  // El correo se agregó en el paso 33: identifica a una persona tan bien como el teléfono y, desde
+  // que hay sugerencias de dominio, se captura mucho más seguido. Se compara en minúsculas porque
+  // así se guarda.
+  const correo = datos.correo?.trim().toLowerCase();
 
   if (telefono) consultas.push(query(collection(db, COLLECTIONS.CLIENTES), where("telefono", "==", telefono)));
   if (curp) consultas.push(query(collection(db, COLLECTIONS.CLIENTES), where("curp", "==", curp)));
+  if (correo) consultas.push(query(collection(db, COLLECTIONS.CLIENTES), where("correo", "==", correo)));
   if (consultas.length === 0) return [];
 
   try {

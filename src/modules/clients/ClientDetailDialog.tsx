@@ -13,6 +13,7 @@ import {
   MessageCircle,
   Navigation,
   Pencil,
+  UserPlus,
   Phone,
   Radio,
   Trash2,
@@ -62,6 +63,12 @@ interface ClientDetailDialogProps {
   /** Abrir el expediente de una de sus unidades. Sin esto el expediente era un callejón sin salida:
    *  desde Vehículos se puede saltar al cliente, pero no al revés. */
   onVerVehiculo?: (vehiculo: Vehiculo) => void;
+  /** Se apila POR ENCIMA del formulario de alta (ver un parecido sin perder lo capturado).
+   *  Va por z-index explícito y no por el orden del DOM, que es demasiado frágil. */
+  porEncima?: boolean;
+  /** Acaba de crearse: muestra la barra temporal con «Registrar otro» y «Editar». */
+  recienCreado?: boolean;
+  onRegistrarOtro?: () => void;
 }
 
 function calcularEdad(fechaNacimiento?: { toDate?: () => Date } | null): string | null {
@@ -76,7 +83,11 @@ function calcularEdad(fechaNacimiento?: { toDate?: () => Date } | null): string 
   return edad > 0 ? `${edad} años` : null;
 }
 
-export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEliminar, onRegistrarPago, onVerVehiculo }: ClientDetailDialogProps) {
+export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEliminar, onRegistrarPago, onVerVehiculo,
+  porEncima,
+  recienCreado,
+  onRegistrarOtro,
+}: ClientDetailDialogProps) {
   const navigate = useNavigate();
   const [copiadoCampo, setCopiadoCampo] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>("vehiculos");
@@ -220,7 +231,10 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-5xl max-h-pantalla overflow-hidden flex flex-col p-0 gap-0 border shadow-2xl">
+      <DialogContent
+        className={cn("max-w-5xl max-h-pantalla overflow-hidden flex flex-col p-0 gap-0 border shadow-2xl", porEncima && "z-popover")}
+        classNameFondo={porEncima ? "z-modal" : undefined}
+      >
         {/* Cabecera Principal del Modal */}
         <DialogHeader className="p-4 pr-14 sm:p-5 sm:pr-16 border-b bg-card/80 backdrop-blur-md flex flex-row items-center justify-between">
           <div className="flex items-center gap-3">
@@ -240,6 +254,33 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
             </div>
           </div>
         </DialogHeader>
+
+        {/* Barra temporal del alta recién hecha. Aparece solo la primera vez que se abre el
+            expediente tras crear al cliente, y da los dos caminos que siguen de verdad: seguir
+            capturando gente, o corregir algo de lo que se acaba de escribir. */}
+        {recienCreado && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-primary/20 bg-primary/5 px-4 py-2.5 sm:px-5 animate-in fade-in slide-in-from-top-1 duration-normal ease-out">
+            <p className="flex items-center gap-2 text-xs font-semibold text-primary">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              Cliente registrado. Aquí está su expediente.
+            </p>
+            <div className="flex items-center gap-2">
+              {onRegistrarOtro && (
+                <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={onRegistrarOtro}>
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Registrar otro
+                </Button>
+              )}
+              {cliente && (
+                <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={() => onEditar(cliente)}>
+                  <Pencil className="h-3.5 w-3.5" />
+                  Editar
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
 
         {/* Cuerpo con Scroll y Layout de 2 Columnas */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-muted/10 space-y-6">

@@ -228,37 +228,55 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
             descripcion={
               isEditing ? "Actualiza los datos técnicos o de SIM del rastreador." : "Ingreso individual al inventario general."
             }
-            accion={
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-10 gap-1.5 rounded-xl text-xs font-medium"
-                  disabled={leyendoEtiqueta}
-                  onClick={() => etiquetaInputRef.current?.click()}
-                  aria-label="Leer la etiqueta del equipo desde una foto"
-                >
-                  {leyendoEtiqueta ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanLine className="h-4 w-4" />}
-                  <span>{leyendoEtiqueta ? "Leyendo…" : "Leer etiqueta"}</span>
-                </Button>
-                {hayCamaraDisponible() && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-10 gap-1.5 rounded-xl text-xs font-medium"
-                    onClick={() => setCamaraAbierta(true)}
-                    aria-label="Escanear el IMEI con la cámara"
-                  >
-                    <Camera className="h-4 w-4" />
-                    <span className="hidden sm:inline">Escanear IMEI</span>
-                    <span className="sm:hidden">IMEI</span>
-                  </Button>
-                )}
-              </>
-            }
           />
+
+          {/* Antes esto eran dos botones sueltos en la cabecera, «Leer etiqueta» y «Escanear IMEI»,
+              y nadie sabía cuál usar ni en qué se diferenciaban. Ahora es una sección con nombre y
+              cada opción dice qué llena y qué necesita el equipo. */}
+          <SeccionFormulario
+            titulo="Capturar desde el equipo"
+            descripcion="Opcional. Puedes escribir todo a mano más abajo."
+          >
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={leyendoEtiqueta}
+                onClick={() => etiquetaInputRef.current?.click()}
+                className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left transition-all hover:border-primary/40 hover:bg-primary/5 active:scale-[0.99] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900"
+              >
+                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  {leyendoEtiqueta ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanLine className="h-4 w-4" />}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold">
+                    {leyendoEtiqueta ? "Leyendo la etiqueta…" : "Foto de la etiqueta"}
+                  </span>
+                  <span className="block text-[11px] leading-snug text-muted-foreground">
+                    Una foto y se llenan IMEI, marca, modelo y número de serie.
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!hayCamaraDisponible()}
+                onClick={() => setCamaraAbierta(true)}
+                className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left transition-all hover:border-primary/40 hover:bg-primary/5 active:scale-[0.99] disabled:opacity-60 disabled:hover:border-slate-200 disabled:hover:bg-white dark:border-slate-700 dark:bg-slate-900 dark:disabled:hover:bg-slate-900"
+              >
+                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <Camera className="h-4 w-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold">Escanear solo el código</span>
+                  <span className="block text-[11px] leading-snug text-muted-foreground">
+                    {hayCamaraDisponible()
+                      ? "Apunta la cámara al código de barras o QR. Llena únicamente el IMEI."
+                      : "Necesita cámara: este equipo no tiene o el navegador no la permite."}
+                  </span>
+                </span>
+              </button>
+            </div>
+          </SeccionFormulario>
 
           {/* `capture="environment"` hace que el celular abra directo la cámara trasera. */}
           <input

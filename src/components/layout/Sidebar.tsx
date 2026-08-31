@@ -34,7 +34,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/clientes", label: "Clientes", icon: Users, modulo: "clientes", section: "operacion" },
   { to: "/vehiculos", label: "Vehículos", icon: Car, modulo: "vehiculos", section: "operacion" },
   { to: "/mapa", label: "Mapa de flota", icon: Map, modulo: "mapa", section: "operacion" },
-  { to: "/inventario", label: "Inventario GPS", icon: Radio, modulo: "inventario", section: "operacion" },
+  { to: "/inventario", label: "Inventario", icon: Radio, modulo: "inventario", section: "operacion" },
 
   { to: "/mantenimientos", label: "Mantenimientos", icon: Wrench, modulo: "mantenimientos", section: "gestion" },
   { to: "/reportes", label: "Reportes", icon: FileBarChart2, modulo: "reportes", section: "gestion" },

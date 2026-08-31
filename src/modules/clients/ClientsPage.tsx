@@ -82,6 +82,10 @@ export default function ClientsPage() {
   const clienteViendoDetalle = expediente.seleccionado;
   /** A qué expediente volver cuando se cierre el formulario de edición. */
   const [volverAlExpediente, setVolverAlExpediente] = useState<string | null>(null);
+  /** Id del cliente recién dado de alta: el expediente se abre con la barra de «Registrar otro». */
+  const [recienCreadoId, setRecienCreadoId] = useState<string | null>(null);
+  /** El expediente se está viendo ENCIMA del formulario (un parecido, desde el aviso de duplicado). */
+  const [detalleSobreFormulario, setDetalleSobreFormulario] = useState(false);
   const [clienteParaEliminar, setClienteParaEliminar] = useState<Cliente | null>(null);
   /** Desactivar saca al cliente de las listas activas; reactivar no le hace daño a nadie. Se
    *  pregunta solo al desactivar. `cambiandoEstatus` además bloquea el doble clic. */
@@ -697,12 +701,47 @@ export default function ClientsPage() {
         </CardContent>
       </Card>
 
-      <ClientFormDialog open={dialogAbierto} onOpenChange={cerrarFormulario} cliente={clienteEditando} />
+      <ClientFormDialog
+        open={dialogAbierto}
+        onOpenChange={cerrarFormulario}
+        cliente={clienteEditando}
+        onCreado={(id) => {
+          // El formulario ya se cerró solo: aquí solo se abre el expediente del cliente nuevo.
+          setRecienCreadoId(id);
+          expediente.abrir({ id });
+        }}
+        onVerCliente={(c) => {
+          // Encima del formulario, que se queda abierto con todo lo capturado.
+          setDetalleSobreFormulario(true);
+          expediente.abrir(c);
+        }}
+      />
       <ClientDetailDialog
         cliente={clienteViendoDetalle}
         open={!!clienteViendoDetalle}
-        onOpenChange={(open) => !open && expediente.cerrar()}
+        porEncima={detalleSobreFormulario}
+        recienCreado={!!recienCreadoId && clienteViendoDetalle?.id === recienCreadoId}
+        onRegistrarOtro={() => {
+          expediente.cerrar();
+          setRecienCreadoId(null);
+          abrirNuevo();
+        }}
+        onOpenChange={(open) => {
+          if (open) return;
+          expediente.cerrar();
+          // La barra del alta es de una sola vez: si vuelve a abrirse el expediente, ya no aparece.
+          setRecienCreadoId(null);
+          setDetalleSobreFormulario(false);
+        }}
         onEditar={(cliente) => {
+          // Si el expediente se abrió ENCIMA de un alta en curso, editar a otra persona
+          // reemplazaría lo que se está capturando. Se cierra el expediente y se avisa.
+          if (detalleSobreFormulario) {
+            expediente.cerrar();
+            setDetalleSobreFormulario(false);
+            toast.info("Termina o cancela el alta que tienes abierta antes de editar a otro cliente.");
+            return;
+          }
           expediente.cerrar();
           abrirEditar(cliente, true);
         }}

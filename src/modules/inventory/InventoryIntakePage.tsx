@@ -10,6 +10,7 @@ import {
   History,
   Loader2,
   PackageCheck,
+  Package,
   PackagePlus,
   Pencil,
   Plus,
@@ -38,6 +39,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FilaMostrarMas } from "@/components/common/FilaMostrarMas";
+import { ConsumiblesSection } from "./ConsumiblesSection";
 import { usePaginacion } from "@/hooks/usePaginacion";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GpsFormDialog } from "@/modules/inventory/GpsFormDialog";
@@ -391,8 +393,8 @@ export default function InventoryIntakePage() {
 
   return (
     <PageContainer
-      title="Inventario GPS"
-      description="Control del parque de dispositivos de telemetría, asignaciones y recepción por pistola escáner."
+      title="Inventario"
+      description="Rastreadores, consumibles de instalación y recepción con pistola escáner."
       actions={
         <div className="flex flex-wrap items-center gap-2">
           {activeTab === "inventario" && (
@@ -455,16 +457,22 @@ export default function InventoryIntakePage() {
       }
     >
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className="grid w-full grid-cols-2 max-w-md">
-          <TabsTrigger value="inventario" className="gap-2">
-            <Radio className="h-4 w-4" />
-            <span>Control de Inventario ({metricas.total})</span>
-          </TabsTrigger>
-          <TabsTrigger value="masivo" className="gap-2">
-            <PackagePlus className="h-4 w-4" />
-            <span>Recepción Masiva {rows.length > 0 && `(${rows.length})`}</span>
-          </TabsTrigger>
-        </TabsList>
+        <div className="overflow-x-auto pt-3 pb-1">
+          <TabsList className="w-max min-w-full sm:w-fit sm:min-w-0">
+            <TabsTrigger value="inventario" className="gap-2">
+              <Radio className="h-4 w-4" />
+              <span>Rastreadores ({metricas.total})</span>
+            </TabsTrigger>
+            <TabsTrigger value="consumibles" className="gap-2">
+              <Package className="h-4 w-4" />
+              <span>Consumibles</span>
+            </TabsTrigger>
+            <TabsTrigger value="masivo" className="gap-2">
+              <PackagePlus className="h-4 w-4" />
+              <span>Alta masiva {rows.length > 0 && `(${rows.length})`}</span>
+            </TabsTrigger>
+          </TabsList>
+        </div>
 
         {/* ======================================================== */}
         {/* PESTAÑA 1: CONTROL GENERAL DE INVENTARIO */}
@@ -781,6 +789,14 @@ export default function InventoryIntakePage() {
         </TabsContent>
 
         {/* ======================================================== */}
+        {/* PESTAÑA: CONSUMIBLES — cable, arneses, relés. Modelo por CANTIDAD, no por pieza  */}
+        {/* serializada: ver el comentario de cabecera en types/articulo.ts.                 */}
+        {/* ======================================================== */}
+        <TabsContent value="consumibles" className="space-y-4">
+          <ConsumiblesSection />
+        </TabsContent>
+
+        {/* ======================================================== */}
         {/* PESTAÑA 2: RECEPCIÓN MASIVA POR PISTOLA ESCÁNER */}
         {/* ======================================================== */}
         <TabsContent value="masivo" className="space-y-4">
@@ -788,9 +804,10 @@ export default function InventoryIntakePage() {
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <CardTitle className="text-base font-semibold">Modo Entrada Masiva con Escáner</CardTitle>
+                  <CardTitle className="text-base font-semibold">Dar de alta muchos GPS de una vez</CardTitle>
                   <CardDescription>
-                    Dispara la pistola lectora (USB/Bluetooth) a las etiquetas o cajas de GPS para darlos de alta en stock.
+                    Para cuando llega un pedido: dispara la pistola a la etiqueta de cada equipo, revisa la lista que se va
+                    armando y guárdalos todos juntos. Es esto o abrir el formulario cincuenta veces.
                   </CardDescription>
                 </div>
                 <div className="flex items-center gap-2 rounded-full border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">

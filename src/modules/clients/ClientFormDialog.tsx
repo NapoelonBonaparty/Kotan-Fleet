@@ -42,6 +42,8 @@ import { propsInvalido } from "@/components/common/CampoError";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { EvidenciasSection, type GrupoEvidencia } from "@/modules/clients/EvidenciasSection";
 import { IneScanButton } from "@/modules/clients/IneScanButton";
+import { PosibleDuplicadoDialog } from "@/modules/clients/PosibleDuplicadoDialog";
+import { SugerenciasCorreo } from "@/components/common/SugerenciasCorreo";
 import type { Cliente, EstatusCliente, TipoCliente } from "@/types";
 
 const GRUPOS_EVIDENCIAS_CLIENTE: GrupoEvidencia[] = [
@@ -80,10 +82,16 @@ interface ClientFormDialogProps {
   onOpenChange: (open: boolean) => void;
   /** null = creando un cliente nuevo; un Cliente = editándolo. */
   cliente: Cliente | null;
+  /** Se llama al terminar un ALTA, con el id recién creado. La página cierra este formulario y
+   *  abre el expediente del cliente nuevo (paso 33). */
+  onCreado?: (id: string) => void;
+  /** Abrir el expediente de un cliente parecido SIN cerrar este formulario: se apila encima y al
+   *  cerrarlo se vuelve exactamente a lo que se estaba capturando. */
+  onVerCliente?: (cliente: Cliente) => void;
   onSaved?: () => void;
 }
 
-export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: ClientFormDialogProps) {
+export function ClientFormDialog({ open, onOpenChange, cliente, onCreado, onVerCliente, onSaved }: ClientFormDialogProps) {
   const { firebaseUser } = useAuth();
   const [form, setForm] = useState<ClienteFormData>(VACIO);
   const [errores, setErrores] = useState<Errores>({});
@@ -322,7 +330,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
       const datosLimpios: ClienteFormData = {
         ...form,
         rfc: form.rfc?.trim().toUpperCase() || undefined,
-        correo: form.correo?.trim() || undefined,
+        correo: form.correo?.trim().toLowerCase() || undefined,
         empresaRazonSocial: form.empresaRazonSocial?.trim() || undefined,
         direccion: form.direccion?.trim() || undefined,
         curp: form.curp?.trim().toUpperCase() || undefined,
@@ -335,10 +343,14 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
         toast.success("Cliente actualizado.");
         onOpenChange(false);
       } else {
-        // Antes de crear, ver si ya existe alguien con ese teléfono o esa CURP. No bloquea: se le
+        // Antes de crear, ver si ya existe alguien con ese teléfono, esa CURP o ese correo. No bloquea: se le
         // pone enfrente a quien captura y decide. Hay validación de duplicados para placas y para
         // IMEI, pero para clientes no había ninguna.
-        const parecidos = await buscarClientesSimilares({ telefono: datosLimpios.telefono, curp: datosLimpios.curp });
+        const parecidos = await buscarClientesSimilares({
+          telefono: datosLimpios.telefono,
+          curp: datosLimpios.curp,
+          correo: datosLimpios.correo,
+        });
         if (parecidos.length > 0) {
           setPosibleDuplicado({ datos: datosLimpios, parecidos });
           return;
@@ -357,7 +369,6 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
   /** Crea el cliente y le adjunta lo que se haya preparado antes de tener id (INE o foto manual). */
   async function crearYAdjuntar(datosLimpios: ClienteFormData) {
     const nuevoId = await crearCliente(datosLimpios);
-    toast.success("Cliente creado. Ya puedes agregar evidencias.");
     setClienteCreadoId(nuevoId);
 
     if (ineParaGuardarAlCrear) {
@@ -382,6 +393,13 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
         setFotoManualParaGuardarAlCrear(null);
       }
     }
+
+    // El formulario se cierra y la página abre el expediente del cliente nuevo. Antes se quedaba
+    // abierto en modo "cliente creado" para adjuntar evidencias; ya no hace falta, porque el
+    // expediente tiene su propia pestaña de Evidencias y además muestra todo lo que se capturó.
+    toast.success("Cliente creado.");
+    onOpenChange(false);
+    onCreado?.(nuevoId);
   }
 
   /** "Crear de todas formas" desde el aviso de posible duplicado. */
@@ -573,6 +591,11 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
                     placeholder="cliente@correo.com"
                     className={cn("pl-10 font-medium", CAMPO_CLS, errores.correo && CAMPO_ERROR_CLS)}
                     {...propsInvalido("correo", errores.correo)}
+                  />
+                  <SugerenciasCorreo
+                    valor={form.correo ?? ""}
+                    deshabilitado={!!clienteCreadoId || guardando}
+                    onElegir={(correo) => update("correo", correo)}
                   />
                 </FieldInput>
               </div>
@@ -794,30 +817,13 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
         onConfirmar={() => void quitarFoto()}
       />
 
-      <ConfirmDialog
+      <PosibleDuplicadoDialog
         open={!!posibleDuplicado}
         onOpenChange={(abierto) => !abierto && setPosibleDuplicado(null)}
-        titulo="¿Ya existe este cliente?"
-        descripcion={
-          <>
-            Encontramos {posibleDuplicado?.parecidos.length === 1 ? "un registro" : `${posibleDuplicado?.parecidos.length} registros`}{" "}
-            con el mismo teléfono o la misma CURP:
-            <span className="mt-2 block space-y-1">
-              {posibleDuplicado?.parecidos.map((c) => (
-                <span key={c.id} className="block rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs">
-                  <span className="font-semibold text-foreground">{c.nombreCompleto}</span>
-                  <span className="text-muted-foreground"> · {c.telefono}</span>
-                  {c.curp && <span className="font-mono text-muted-foreground"> · {c.curp}</span>}
-                </span>
-              ))}
-            </span>
-          </>
-        }
-        aviso="Puede ser la misma persona capturada dos veces, o puede que compartan el teléfono de la casa o del negocio. Si es alguien distinto, adelante."
-        textoConfirmar="Crear de todas formas"
-        textoCancelar="Mejor reviso"
+        parecidos={posibleDuplicado?.parecidos ?? []}
+        onVerCliente={onVerCliente}
+        onCrearDeTodasFormas={confirmarAltaDuplicada}
         cargando={guardando}
-        onConfirmar={confirmarAltaDuplicada}
       />
     </>
   );

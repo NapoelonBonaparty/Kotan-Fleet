@@ -2771,3 +2771,263 @@ muestra un aviso con lo que se llenó para que se revise antes de guardar.
   expone más: ese pendiente sube de prioridad.
 - La heurística está afinada con **una** etiqueta real (la Teltonika) y tres reconstruidas. Conviene
   probarla con equipos Coban, Sinotrack y Concox de verdad y ajustar con lo que salga.
+
+---
+
+## 9.31 · «Inventario»: rastreadores, consumibles y un libro que cuadra (Paso 32)
+
+**Petición:** renombrar el módulo a «Inventario», dividirlo, y poder llevar también los consumibles
+—cable y demás— con la pistola escáner. Rodrigo dejó el análisis abierto: «hazlo de la forma más
+óptima para llevar el control de una empresa de GPS».
+
+### El hallazgo que decidió el diseño
+
+Un inventario de esta empresa tiene **dos naturalezas distintas**, y confundirlas es el error clásico:
+
+- **Serializado** (un rastreador): existe *la pieza* con IMEI 865…753. Tiene estado propio e historia
+  propia. Un documento por unidad física.
+- **A granel** (un cable): a nadie le importa el cable número 47; importa que hay 32 metros y que
+  ayer salieron 4. Un documento por *artículo*, con una cantidad.
+
+Meterlos en la misma colección deja documentos con la mitad de los campos vacíos y sin forma de
+contar nada. Por eso son colecciones separadas y pestañas separadas.
+
+### Qué se entregó
+
+El módulo pasa a llamarse **Inventario** y tiene tres secciones: **Rastreadores** (lo de antes, sin
+cambios de fondo), **Consumibles** (nuevo) y **Recepción** (la entrada masiva con pistola).
+
+Dos colecciones nuevas: `articulos` y `movimientos_inventario`.
+
+**La decisión de fondo: `existencia` nunca se escribe sola.** Todo cambio pasa por
+`registrarMovimiento`, que dentro de una **transacción** lee la existencia real, la recalcula y
+escribe a la vez el movimiento y el artículo. Si dos personas descargan cable al mismo tiempo,
+Firestore reintenta y ninguna lectura se pierde — es el mismo bug de doble cobro que se corrigió en
+la fase 3, y no valía la pena repetirlo. Consecuencia deliberada: **no existe** una función «poner la
+existencia en N»; un conteo físico se captura como movimiento de AJUSTE y así queda dicho quién contó.
+
+El libro es **inmutable**, igual que la bitácora de GPS: un inventario cuyo historial se puede
+reescribir no sirve para responder «por qué tengo 12 y no 15». Un error se corrige con otro
+movimiento en sentido contrario.
+
+Otras decisiones que vale la pena tener anotadas:
+
+- **La pistola** funciona sobre la lista: si el código está dado de alta abre su **salida** directo
+  —el 90 % de los casos en el almacén—; si no lo conoce, lo deja en la búsqueda para registrarlo.
+- **Una salida no puede dejar existencia negativa.** En un almacén real no se saca lo que no está, y
+  permitirlo convierte el inventario en adivinanza. El diálogo además **anticipa** con cuánto queda
+  antes de guardar.
+- **Borrar vs. dar de baja:** un artículo con movimientos no se borra, se da de baja. El diálogo
+  anuncia los dos desenlaces posibles antes de confirmar y el aviso final dice cuál ocurrió.
+- **Permisos:** un técnico puede **leer** el catálogo y **mover existencia** —eso es descargar
+  material en una instalación— pero la regla usa `affectedKeys().hasOnly(['existencia'])`, así que no
+  puede tocar nombre, mínimo ni costo. El catálogo lo administra la oficina.
+
+### Verificación
+
+- KPIs calculados a mano contra los datos de prueba y comparados con la pantalla: 4 artículos,
+  **2** bajo mínimo, **1** agotado, **54** piezas. El filtro «bajo mínimo» deja exactamente 2 filas.
+- El diálogo de salida anticipa 32 − 5 = **27**, y con 999 deshabilita el botón.
+- El historial lista los dos movimientos con su saldo resultante («Salida −4, quedaron 32»).
+- `tsc` limpio en contenedor y equipo, `build` ✓. `oxlint` pasa de 27 a **30** avisos: son tres
+  `set-state-in-effect` de los diálogos nuevos, exactamente el mismo patrón que ya usan los otros
+  nueve al reiniciar el formulario cuando cambia `open`.
+
+### PENDIENTE DE RODRIGO — bloqueo real
+
+Las colecciones nuevas nacen **denegadas**: Firestore niega por omisión todo lo que no tenga regla.
+`firestore.rules` ya trae las reglas escritas, pero **hay que publicarlas** o la pestaña de
+Consumibles solo dará errores de permisos. Es el mismo despliegue que ya estaba pendiente desde la
+fase 1 por la excepción de `ultimoLogin`.
+
+### Lo que sigue
+
+**Líneas SIM.** Hoy `simCardNumero`, `simCarrier` y `simIccid` son tres campos sueltos dentro del
+documento del rastreador, y eso tiene un hueco de modelo: **una línea sobrevive al equipo**. Cuando
+un GPS se daña el chip se pasa a otro, y esa historia se pierde; tampoco se puede preguntar qué
+líneas hay libres ni cuánto se paga al mes. La migración sería **aditiva** —los tres campos actuales
+se quedan intactos y solo se agrega la referencia—, más un importador único que cree las líneas a
+partir de lo ya capturado.
+
+### Añadido: la pistola en consumibles, y qué es «Alta masiva»
+
+**Láser ≠ QR.** Una pistola láser barre una línea y solo lee códigos de **una dimensión**. Un QR es
+una matriz de dos: hay que fotografiarlo entero, y eso lo hace un **imager 2D**. Importa aquí porque
+en la etiqueta Teltonika del paso 31 **el IMEI está en QR y no hay ningún código 1D**: con una láser
+esos equipos no se pueden leer. Para ellos quedan la cámara del celular (paso 26) y la foto de la
+etiqueta (paso 31). Para consumibles no hay problema: las cajas traen EAN-13.
+
+**Al disparar sobre algo ya registrado ahora sale su ficha**, no un formulario. Muchas veces el
+disparo es justo para consultar cuánto queda, y mandar directo a la salida obligaba a cancelar para
+ver la existencia. La ficha muestra nombre, existencia, categoría, ubicación, mínimo y costo, y desde
+ahí se elige salida, entrada, conteo o ver movimientos. Si el artículo está agotado, la salida sale
+deshabilitada con su explicación.
+
+**Y si el código NO está dado de alta**, se abre el alta con el código ya capturado — un disparo y
+solo falta escribir el nombre. Antes se quedaba tirado en la búsqueda.
+
+La sección dejó de llamarse «Recepción», que no le decía nada a nadie —Rodrigo abrió la pestaña y
+preguntó qué era—. Ahora es **«Alta masiva»** y la tarjeta explica para qué sirve: cuando llega un
+pedido, se dispara a la etiqueta de cada equipo, se revisa la lista que se va armando y se guardan
+todos juntos, en vez de abrir el formulario cincuenta veces.
+
+**Verificación.** Cuatro flujos en navegador real, simulando la pistola como lo que es —un teclado
+que escribe de golpe y termina en Enter—: código conocido abre la ficha con la existencia correcta;
+desde la ficha se salta a la salida del mismo artículo; un artículo agotado deja la salida
+deshabilitada; y un código desconocido abre el alta con el código ya puesto.
+
+Nota de método: la primera versión de la prueba mandaba las teclas con `keyboard.press`, y como cada
+una viaja por CDP tardaba más de los 40 ms que `useBarcodeScanner` usa para distinguir una pistola de
+un humano — el hook reiniciaba el buffer y no pasaba nada. Se despachan los `keydown` desde el propio
+navegador, en un solo tick. **Otra vez la falla era de la prueba, no del código.**
+
+---
+
+## 9.32 · Alta de clientes: correo, duplicados y qué pasa al terminar (Paso 33)
+
+Cuatro cosas pedidas por Rodrigo, todas sobre el mismo formulario.
+
+### 1. Sugerencias de dominio en el correo
+
+Capturar un correo a mano, en la calle y junto a un vehículo, es de lo más lento del alta — y casi
+siempre termina en media docena de dominios. Escribiendo `juan.perez` aparecen tres botones con los
+finales más usados en México y se elige con un toque, sin arrobas ni puntos. Si ya se escribió parte
+del dominio, la lista se filtra; si el dominio es propio (`@kotan.mx`), no estorba con nada.
+
+**No es un `<datalist>` a propósito:** en móvil el soporte es irregular, y ahí es justo donde más
+falta hace. Son botones normales, siempre visibles. Van con `tabIndex={-1}` para no meter tres
+paradas nuevas en el recorrido de tabulación: quien navega con teclado ya está escribiendo el correo
+completo. Y se muestran **máximo tres** porque el campo es angosto y cada una ocupa su renglón:
+con más, el formulario se empujaba hacia abajo mientras se escribe.
+
+### 2. Duplicados: ahora también por correo, y se pueden abrir
+
+`buscarClientesSimilares` cotejaba teléfono y CURP. Se le agregó el **correo**, que identifica a una
+persona igual de bien y —desde que hay sugerencias— se captura mucho más seguido. El correo se guarda
+ahora en minúsculas: si no, «Ana@Gmail.com» y «ana@gmail.com» serían dos clientes distintos para la
+búsqueda. Limitación conocida: los registros viejos con mayúsculas quedan fuera del cotejo hasta que
+se editen, y entonces se curan solos.
+
+El aviso dejó de ser el `ConfirmDialog` genérico. Ahora cada coincidencia es un **botón**: se pulsa y
+el expediente de esa persona se abre **encima** del formulario, que se queda tal cual con todo lo
+capturado. Al cerrarlo se vuelve exactamente a donde se estaba. El apilado va por z-index explícito
+(`porEncima`), no por el orden del DOM, que es demasiado frágil.
+
+Por qué no se reusó el genérico: sus botones viven dentro de un `DialogDescription`, que es un `<p>`,
+y meter botones ahí es HTML inválido. Además el flujo tiene tres salidas, no dos.
+
+**Guarda añadida:** si el expediente se abrió encima de un alta en curso, «Editar» reemplazaría lo
+que se está capturando. En ese caso se cierra el expediente y se avisa, en vez de perder el trabajo.
+
+### 3. Al crear, el formulario se cierra y abre el expediente
+
+Antes el formulario se quedaba abierto en modo «Cliente creado» para adjuntar evidencias. Ya no hace
+falta: el expediente tiene su propia pestaña de Evidencias **y** además muestra todo lo capturado, así
+que el flujo nuevo no pierde nada y sí gana la confirmación visual de que quedó bien.
+
+El expediente abre con una **barra temporal** —solo esa primera vez— con los dos caminos que siguen
+de verdad: «Registrar otro» y «Editar».
+
+### Verificación
+
+Trece aserciones en navegador real: sin escribir nada no hay sugerencias; con `juan.perez` salen
+exactamente 3 y la primera es gmail; al escribir `@out` se filtra a una sola; al elegirla se llena el
+campo y desaparecen; un dominio propio no recibe ninguna. El aviso de duplicado nombra al parecido,
+lo deja abrir, y **el formulario conserva lo capturado** después de hacerlo. «Crear de todas formas»
+cierra el formulario y entrega el id creado.
+
+`tsc` limpio en contenedor y equipo, `build` ✓, `oxlint` 30 avisos, ninguno nuevo respecto al paso 32.
+
+### Nota de método
+
+El banco de pruebas no arrancaba y el diálogo nunca aparecía. No era el código: al stub le faltaban
+tres exports que el formulario importa. Vale la pena recordarlo — cuando una pantalla no monta en el
+banco, lo primero que hay que leer es el error de consola del módulo, no el componente.
+
+---
+
+## 9.33 · Auditoría de Inventario: por qué fallaba Consumibles y el mensaje que mentía (Paso 34)
+
+Rodrigo reportó que Consumibles decía «No se pudo cargar el catálogo» y que tampoco se podía dar de
+alta nada, y pidió auditar el módulo.
+
+### Qué se descartó, y con qué
+
+- **No es la consulta ni falta un índice.** Las cuatro consultas del servicio son de **un solo
+  campo** (`orderBy("nombre")`, o un `where` de igualdad). Firestore indexa esas automáticamente; un
+  índice compuesto solo hace falta al combinar campos. `firestore.indexes.json` no necesita nada.
+- **No es la transacción ni las validaciones.** `crearArticulo` escribe `existencia: 0`, que es lo
+  que exige `articuloValido()`; los campos opcionales se omiten y pasan `textoOpc`; y el
+  `tx.update` de `registrarMovimiento` toca únicamente `existencia`, que es lo que la regla del
+  técnico permite.
+
+Queda **`permission-denied`**: las reglas están escritas pero no publicadas. Era lo anunciado en el
+paso 32.
+
+### El error de verdad: el mensaje mentía
+
+Cuando la carga fallaba, la tabla pintaba el **estado vacío** — «Todavía no hay consumibles dados de
+alta», con su botón «Dar de alta el primero». O sea que ante un problema de permisos la app afirmaba
+que la lista estaba vacía **y ofrecía una acción que también iba a fallar**. Eso es lo que convirtió
+un despliegue pendiente en una sesión de depuración, y es culpa del código, no de las reglas.
+
+Se agregó `src/utils/erroresFirestore.ts`, que traduce el código del error a algo accionable, y la
+tabla ahora tiene un **estado de error propio, distinto del estado vacío**. Con `permission-denied`
+además explica que `articulos` y `movimientos_inventario` son colecciones nuevas, que Firestore niega
+por omisión lo que no tiene regla, y que las reglas están en `firestore.rules` sin publicar. Los
+mismos mensajes se usan al crear, al mover existencia y al dar de baja.
+
+### «Capturar desde el equipo»
+
+Las dos formas de llenar el alta de un GPS eran dos botones sueltos en la cabecera —«Leer etiqueta» y
+«Escanear IMEI»— y no se entendía cuál usar. Ahora son una sección con nombre y cada opción dice qué
+hace y qué necesita:
+
+- **Foto de la etiqueta** — «Una foto y se llenan IMEI, marca, modelo y número de serie.»
+- **Escanear solo el código** — «Apunta la cámara al código de barras o QR. Llena únicamente el IMEI.»
+  Sin cámara disponible queda deshabilitada y lo explica en vez de desaparecer sin más.
+
+### Verificación
+
+Nueve aserciones en navegador real, con el stub simulando **exactamente** el error de Rodrigo
+(`permission-denied`): la tabla dice que es un problema de permisos, nombra `firestore.rules`, y
+**NO** dice que la lista esté vacía ni ofrece crear el primero. En el alta de GPS aparecen la sección
+y las dos leyendas.
+
+`tsc` limpio en contenedor y equipo, `build` ✓, `oxlint` 30 avisos, ninguno nuevo.
+
+Nota de método: una aserción falló porque el `<legend>` lleva `uppercase` por CSS e `innerText`
+devuelve el texto ya transformado. **Séptima vez que la falla es de la prueba.**
+
+### Cómo publicar las reglas (pendiente de Rodrigo)
+
+El proyecto es `kotan-seguridad` y `firebase.json` ya apunta a `firestore.rules`:
+
+    npx firebase deploy --only firestore:rules
+
+O desde la consola de Firebase: proyecto **kotan-seguridad** → Firestore Database → pestaña **Reglas**
+→ pegar el contenido de `firestore.rules` → **Publicar**. Ojo: el enlace directo a
+`/firestore/databases/-default-/rules` rebota; hay que llegar navegando.
+
+### Cierre del paso 34: reglas publicadas — y la trampa de los dos proyectos
+
+Consumibles quedó funcionando. Pero el camino dejó una lección que vale más que el arreglo:
+
+**Hay DOS proyectos de Firebase en la misma cuenta de Google.** KOTAN Fleet vive en
+`kotan-seguridad`; el otro es una app de padrón (`simpatizantes`, `catalogo_apoyos`,
+`entregas_apoyos`, `catalogo_gremios`, `usuarios_acceso`, `auditoria_logs`, `telemetria_lecturas`).
+La consola abre el último proyecto visitado, así que es facilísimo publicar en el equivocado — y eso
+fue justo lo que pasó: las reglas de KOTAN se publicaron sobre el padrón y esa app quedó **caída**
+hasta restaurarlas. Falló cerrada, o sea que no se expuso ningún dato de los ciudadanos; solo dejó de
+funcionar.
+
+**La comprobación que zanja la duda en cinco segundos**, y que hay que hacer ANTES de tocar reglas:
+
+    grep VITE_FIREBASE_PROJECT_ID .env      →  kotan-seguridad
+
+Y en la consola, la pestaña **Datos** del proyecto debe mostrar `clientes`, `vehiculos`,
+`dispositivos_gps`, `pagos`, `mantenimientos`, `usuarios`. Si aparecen `simpatizantes` o
+`catalogo_apoyos`, es el otro proyecto y no hay que publicar nada ahí.
+
+Queda anotado para quien siga: **antes de publicar reglas, verificar el proyecto contra el `.env`,
+no contra lo que la consola tenga abierto.**

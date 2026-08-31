@@ -7,4 +7,6 @@ export const COLLECTIONS = {
   MANTENIMIENTOS: "mantenimientos",
   USUARIOS: "usuarios",
   PAGOS: "pagos",
+  ARTICULOS: "articulos",
+  MOVIMIENTOS_INVENTARIO: "movimientos_inventario",
 } as const;

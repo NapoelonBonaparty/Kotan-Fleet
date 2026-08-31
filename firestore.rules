@@ -317,5 +317,58 @@ service cloud.firestore {
       allow create, update: if isOficina() && pagoValido();
       allow delete: if isOficina();
     }
+    // ---------------------------------------------------------------- consumibles (paso 32)
+
+    // Dos colecciones que trabajan juntas: el CATÁLOGO (`articulos`, con su existencia) y el LIBRO
+    // de movimientos. La app las escribe SIEMPRE dentro de la misma transacción —ver
+    // `registrarMovimiento` en articuloService.ts—, y estas reglas están escritas para que esa sea
+    // la única forma posible de que una existencia cambie.
+
+    function articuloValido() {
+      let d = request.resource.data;
+      return textoLleno(d.nombre)
+        && d.categoria in ['CABLE', 'ARNES', 'ANTENA', 'RELE', 'FUSIBLE', 'CONECTOR', 'HERRAMIENTA', 'OTRO']
+        && d.unidad in ['PIEZA', 'METRO', 'ROLLO', 'CAJA', 'JUEGO']
+        && d.existencia is number && d.existencia >= 0
+        && d.minimo is number && d.minimo >= 0
+        && d.activo is bool
+        && textoOpc(d, 'codigo')
+        && textoOpc(d, 'ubicacion')
+        && numOpc(d, 'costoUnitario');
+    }
+
+    match /articulos/{articuloId} {
+      // Un técnico necesita ver qué hay en el almacén antes de salir a instalar.
+      allow read: if isStaff();
+
+      // Pero el catálogo —nombre, mínimo, costo— lo administra la oficina.
+      allow create: if isOficina() && articuloValido() && request.resource.data.existencia == 0;
+      allow delete: if isOficina();
+
+      // Y aquí está lo importante: cualquier miembro del equipo puede mover existencia, que es lo
+      // que pasa al descargar material en una instalación, pero SOLO puede tocar ese campo. Todo lo
+      // demás del artículo sigue siendo de la oficina.
+      allow update: if (isOficina() && articuloValido())
+        || (isStaff()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['existencia'])
+            && request.resource.data.existencia is number
+            && request.resource.data.existencia >= 0);
+    }
+
+    // Libro INMUTABLE, mismo criterio que la bitácora de GPS: un inventario cuyo historial se puede
+    // reescribir no sirve para responder «por qué tengo 12 y no 15». Un error se corrige con otro
+    // movimiento en sentido contrario, no borrando el anterior.
+    match /movimientos_inventario/{movimientoId} {
+      allow read: if isStaff();
+      allow create: if isStaff()
+        && textoLleno(request.resource.data.articuloId)
+        && request.resource.data.tipo in ['ENTRADA', 'SALIDA', 'AJUSTE']
+        && request.resource.data.cantidad is number
+        && request.resource.data.cantidad >= 0
+        && request.resource.data.existenciaResultante is number
+        && request.resource.data.existenciaResultante >= 0;
+      allow update, delete: if false;
+    }
+
   }
 }
