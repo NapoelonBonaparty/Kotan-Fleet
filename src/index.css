@@ -285,16 +285,37 @@
 }
 
 /* ──────────────────────────────────────────────────────────────────────────
-   REDUCIR MOVIMIENTO
-   El proyecto no tenía ni una coincidencia de `prefers-reduced-motion`: quien
-   activa «Reducir movimiento» en su sistema —normalmente por mareo, migraña o
-   vértigo— recibía igual las órbitas infinitas del login, los pulsos permanentes
-   y el menú lateral de 500 ms.
+   MOVIMIENTO — la app se ve IGUAL en todas las máquinas
+   ──────────────────────────────────────────────────────────────────────────
+   DECISIÓN (paso 30, pedida por Rodrigo): las animaciones del proyecto no
+   dependen del ajuste «efectos de animación» de Windows ni del equivalente en
+   macOS/Android. Lo que se diseña aquí es lo que ve todo el equipo, en cualquier
+   página y en cualquier computadora. Antes no era así: quien tuviera esos
+   efectos apagados —cosa muy común en Windows, y no siempre a propósito— recibía
+   una versión sin transiciones, con la pastilla de las pestañas saltando y los
+   diálogos apareciendo de golpe. Eso hacía imposible revisar un diseño en equipo:
+   dos personas veían dos apps distintas.
+
+   EL COSTO, y va escrito para que nadie lo descubra por accidente: la preferencia
+   `prefers-reduced-motion` existe porque a algunas personas el movimiento les
+   provoca síntomas de verdad —mareo, migraña, vértigo—, no porque les guste menos.
+   Al ignorarla, la app deja de darles esa salida. Lo más pesado del proyecto en ese
+   sentido está en el LOGIN: las órbitas infinitas, el `animate-ping` del logo y el
+   barrido de 4 s, que ahora corren siempre.
+
+   CÓMO SE REVIERTE, sin reescribir nada: las reglas siguen aquí abajo, completas y
+   probadas; solo están detrás de un interruptor. Basta con marcar el `<html>`:
+
+       <html class="movimiento-del-sistema">
+
+   y la app vuelve a respetar el ajuste de cada quien. `src/utils/movimiento.ts` lee
+   ese mismo interruptor, así que el scroll suave se alinea solo — CSS y JS no se
+   pueden desincronizar.
    ────────────────────────────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  .movimiento-del-sistema *,
+  .movimiento-del-sistema *::before,
+  .movimiento-del-sistema *::after {
     animation-duration: 0.01ms !important;
     animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
@@ -303,9 +324,111 @@
     scroll-behavior: auto !important;
   }
 
-  /* Excepción deliberada: el spinner es la única señal de que algo está
-     trabajando. Congelarlo sería mentir. Se conserva, más lento. */
-  .animate-spin {
+  /* El spinner es la única señal de que algo está trabajando: congelarlo sería
+     mentir. Se conserva, más lento. */
+  .movimiento-del-sistema .animate-spin {
     animation: spin 1.6s linear infinite !important;
   }
+
+  /* Y la pastilla de las pestañas sigue viajando: sin recorrido, el indicador salta
+     y no se entiende de dónde a dónde fue. */
+  .movimiento-del-sistema .pastilla-pestana {
+    transition-duration: 200ms !important;
+    transition-delay: 0ms !important;
+  }
+}
+
+/* Hueco para el ícono que `CampoFormulario` dibuja a la izquierda del control. Va como CSS normal
+   —selector de descendencia— para ganarle por especificidad al `px-3` del componente Input sin
+   tener que acordarse de escribir `pl-10` en cada campo. */
+.campo-con-icono input,
+.campo-con-icono textarea {
+  padding-left: 2.5rem;
+}
+
+/* ---------------------------------------------------------------------------------------------
+   Barra de desplazamiento discreta.
+
+   POR QUÉ: el diálogo es a la vez la tarjeta redondeada Y el elemento que hace scroll
+   (`overflow-y-auto` en `DialogContent`). En Windows, Chrome pinta ahí una barra clásica de 15px
+   con su pista gris: esa franja corre de arriba abajo **por dentro** de la tarjeta, corta las
+   esquinas redondeadas y deja una línea vertical junto al contenido. Es la «línea» que aparecía
+   cada vez que se abría un alta.
+
+   CÓMO: `scrollbar-width` y `scrollbar-color` son propiedades estándar. A propósito NO se usan las
+   reglas `::-webkit-scrollbar`: en cuanto se declara una, Chrome deja de usar la barra superpuesta
+   de macOS y la vuelve fija, robándole ancho al contenido en un sistema donde hoy no lo hace.
+   Las estándar solo cambian el aspecto y respetan el modo de cada sistema.
+
+   La pista va transparente —era ella la que dibujaba la franja y la línea— y el pulgar queda como
+   una pastilla del color de borde, visible pero sin peso. `thin` deja ~9px: sigue siendo agarrable
+   con el ratón, que es la razón de no esconderla del todo. */
+:root {
+  scrollbar-color: hsl(var(--muted-foreground) / 0.4) transparent;
+}
+
+* {
+  scrollbar-width: thin;
+}
+
+/* La pastilla que se desliza entre pestañas (ver `tabs.tsx`).
+
+   Estas dos reglas van como CSS normal —fuera de `@layer`— a propósito: tienen que ganarle a las
+   utilidades `data-[state=active]:bg-background` y `:shadow` que el propio botón sigue trayendo.
+   Ese fondo del botón es la red de seguridad: mientras la pastilla no se haya medido, la pestaña
+   activa se ve por sí sola. En cuanto `tabs.tsx` marca `data-medida`, el botón se apaga y la
+   pastilla toma el relevo — y como solo entonces se apaga, nunca hay un momento sin indicador. */
+[data-medida="si"] [role="tab"][data-state="active"] {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+/* Sin medir todavía: la pastilla no se dibuja (si no, se vería un cuadro de 0px en la esquina). */
+.pastilla-pestana {
+  opacity: 0;
+}
+
+[data-medida="si"] > .pastilla-pestana {
+  opacity: 1;
+}
+
+/* La lucecita de la pastilla — el efecto «tubelight» que pidió Rodrigo.
+
+   Va sobre la propia pastilla, así que **viaja con ella** sin una sola línea de JS de más: la
+   pastilla ya se mueve con `transform` y los pseudo-elementos la acompañan.
+
+   El color es `--brand` (#00C04B exacto) y no `--primary`: en tema claro `--primary` es el verde
+   oscuro accesible y aquí no se lee texto encima, es pura luz. Misma regla que el resplandor del
+   botón principal.
+
+   OJO con el recorte: las listas de Reportes, Mantenimientos y los dos expedientes viven dentro de
+   un `div` con `overflow-x-auto`, y según la especificación eso convierte también `overflow-y` en
+   `auto`. Sin relleno arriba en ese `div`, el halo se corta y no se ve nada — que es justo lo que
+   estaba pasando. Por eso esos cuatro contenedores llevan ahora `pt-3 pb-1`. */
+
+/* El halo, detrás de la barrita. */
+.pastilla-pestana::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -0.5rem;
+  width: 3rem;
+  height: 1.125rem;
+  transform: translateX(-50%);
+  border-radius: 9999px;
+  background: hsl(var(--brand) / 0.45);
+  filter: blur(7px);
+}
+
+/* Y la barrita de luz, apoyada en el borde de arriba. */
+.pastilla-pestana::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -0.1875rem;
+  width: 2rem;
+  height: 0.1875rem;
+  transform: translateX(-50%);
+  border-radius: 9999px 9999px 0 0;
+  background: hsl(var(--brand));
 }

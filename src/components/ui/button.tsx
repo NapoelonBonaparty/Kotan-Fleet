@@ -9,7 +9,20 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground shadow hover:bg-primary/90",
+        /* El botón que avanza la pantalla («Guardar», «Crear cliente», «Registrar GPS»). Lleva el
+           resplandor verde y una barrita de luz sobre el borde superior: es el único que la trae,
+           porque si brillaran todos no destacaría ninguno. Solo son sombras y un degradado —ni una
+           dependencia nueva— y ni el fondo ni el texto cambian, así que el contraste medido en la
+           fase 10 se mantiene tal cual. */
+        default: [
+          "relative bg-primary text-primary-foreground hover:bg-primary/90",
+          "shadow-resplandor",
+          "hover:shadow-resplandor-fuerte",
+          "active:shadow-resplandor-hundido active:scale-[0.985]",
+          "transition-[background-color,box-shadow,transform] duration-normal ease-kotan",
+          "before:pointer-events-none before:absolute before:inset-x-3 before:top-px before:h-px",
+          "before:bg-gradient-to-r before:from-transparent before:via-white/60 before:to-transparent",
+        ].join(" "),
         destructive: "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90",
         outline: "border border-input bg-background shadow-sm hover:bg-accent hover:text-accent-foreground",
         secondary: "bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/80",

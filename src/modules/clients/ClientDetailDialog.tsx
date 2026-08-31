@@ -651,7 +651,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                 onValueChange={setActiveTab}
                 className="animate-in fade-in slide-in-from-bottom-1 duration-200 delay-150 space-y-3 ease-out"
               >
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto pt-3 pb-1">
                 <TabsList className="w-max min-w-full sm:grid sm:w-full sm:grid-cols-3">
                   <TabsTrigger value="vehiculos" className="text-xs gap-1.5">
                     <Car className="h-3.5 w-3.5" />

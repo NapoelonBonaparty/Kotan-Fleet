@@ -262,7 +262,7 @@ export default function ClientsPage() {
       title="Clientes"
       description="Padrón general de particulares, flotillas y empresas dadas de alta en KOTAN."
       actions={
-        <Button size="sm" onClick={abrirNuevo} className="gap-1.5 shadow-sm">
+        <Button size="sm" onClick={abrirNuevo} className="gap-1.5">
           <Plus className="h-4 w-4" />
           <span>Nuevo cliente</span>
         </Button>

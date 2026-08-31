@@ -1,14 +1,24 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Copy, Loader2 } from "lucide-react";
+import { Copy, KeyRound, Loader2, Mail, Save, User, UserCog, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
-import { CampoError, propsInvalido } from "@/components/common/CampoError";
+import { propsInvalido } from "@/components/common/CampoError";
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
+import {
+  CabeceraDialogo,
+  CampoFormulario,
+  CAMPO_CLS,
+  CAMPO_CON_ICONO_CLS,
+  CAMPO_ERROR_CLS,
+  PieFormulario,
+  SeccionFormulario,
+  SELECT_CLS,
+} from "@/components/common/Formulario";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   actualizarUsuarioPerfil,
@@ -207,39 +217,59 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
 
   return (
     <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
-      <DialogContent className="sm:max-w-xl"
+      <DialogContent
+        className="w-[96vw] max-h-[96vh] overflow-y-auto rounded-2xl border-slate-200/90 p-6 shadow-2xl dark:border-slate-800 sm:max-w-2xl sm:rounded-3xl sm:p-7"
         // Al abrir, el foco va al primer campo real y no al botón de cerrar.
         onOpenAutoFocus={(evento) => {
           evento.preventDefault();
           document.getElementById("nombre")?.focus();
         }}
       >
-        <form onSubmit={handleSubmit} noValidate>
-          <DialogHeader>
-            <DialogTitle>{esEdicion ? "Editar usuario" : "Nuevo usuario"}</DialogTitle>
-            <DialogDescription>
-              {esEdicion
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <CabeceraDialogo
+            icono={esEdicion ? UserCog : UserPlus}
+            titulo={esEdicion ? "Editar usuario" : "Nuevo usuario"}
+            descripcion={
+              esEdicion
                 ? "Ajusta su rol, los módulos que puede ver, o desactiva su cuenta."
-                : "Crea el acceso y define qué puede ver esta persona en el sistema."}
-            </DialogDescription>
-          </DialogHeader>
+                : "Crea el acceso y define qué puede ver esta persona en el sistema."
+            }
+          />
 
-          <div className="grid gap-4 py-4">
+          <div className="grid gap-4">
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="nombre">Nombre completo *</Label>
+              <CampoFormulario
+                etiqueta="Nombre completo"
+                htmlFor="nombre"
+                icono={User}
+                obligatorio
+                error={errores.nombre}
+                className="sm:col-span-2"
+              >
                 <Input
                   id="nombre"
                   value={form.nombre}
                   onChange={(e) => update("nombre", e.target.value)}
                   placeholder="Nombre y apellidos"
+                  className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS, errores.nombre && CAMPO_ERROR_CLS)}
+                  autoComplete="off"
                   {...propsInvalido("nombre", errores.nombre)}
                 />
-                <CampoError campo="nombre" mensaje={errores.nombre} />
-              </div>
+              </CampoFormulario>
 
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="correo">Correo {!esEdicion && "*"}</Label>
+              <CampoFormulario
+                etiqueta="Correo"
+                htmlFor="correo"
+                icono={Mail}
+                obligatorio={!esEdicion}
+                error={errores.correo}
+                ayuda={
+                  esEdicion
+                    ? "El correo no se puede cambiar desde aquí. Si es incorrecto, desactiva esta cuenta y crea una nueva."
+                    : undefined
+                }
+                className="sm:col-span-2"
+              >
                 <Input
                   id="correo"
                   type="email"
@@ -247,20 +277,15 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
                   onChange={(e) => update("correo", e.target.value)}
                   placeholder="persona@kotan.com"
                   disabled={esEdicion}
+                  className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS, errores.correo && CAMPO_ERROR_CLS)}
+                  autoComplete="off"
                   {...propsInvalido("correo", errores.correo)}
                 />
-                <CampoError campo="correo" mensaje={errores.correo} />
-                {esEdicion && (
-                  <p className="text-xs text-muted-foreground">
-                    El correo no se puede cambiar desde aquí. Si es incorrecto, desactiva esta cuenta y crea una nueva.
-                  </p>
-                )}
-              </div>
+              </CampoFormulario>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="rol">Rol</Label>
+              <CampoFormulario etiqueta="Rol" htmlFor="rol">
                 <Select value={form.rol} onValueChange={(v) => cambiarRol(v as RolUsuario)} disabled={esUnoMismo}>
-                  <SelectTrigger id="rol">
+                  <SelectTrigger id="rol" className={SELECT_CLS}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -271,13 +296,12 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
+              </CampoFormulario>
 
               {esEdicion && (
-                <div className="space-y-1.5">
-                  <Label htmlFor="activo">Estatus</Label>
+                <CampoFormulario etiqueta="Estatus" htmlFor="activo">
                   <Select value={form.activo ? "true" : "false"} onValueChange={(v) => update("activo", v === "true")} disabled={esUnoMismo}>
-                    <SelectTrigger id="activo">
+                    <SelectTrigger id="activo" className={SELECT_CLS}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -285,7 +309,7 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
                       <SelectItem value="false">Inactivo</SelectItem>
                     </SelectContent>
                   </Select>
-                </div>
+                </CampoFormulario>
               )}
 
               {esUnoMismo && (
@@ -295,8 +319,7 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
               )}
             </div>
 
-            <div className="space-y-2" role="group" aria-labelledby="modulos-label">
-              <Label id="modulos-label">Módulos que puede ver</Label>
+            <SeccionFormulario titulo="Módulos que puede ver">
               <p className="text-xs text-muted-foreground">
                 Además de esto, el Dashboard siempre es visible, y "Usuarios" solo lo ve el rol Admin. Cambiar el rol arriba reinicia esta
                 selección a lo típico para ese rol — puedes ajustarla después.
@@ -317,11 +340,10 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
                   </label>
                 ))}
               </div>
-            </div>
+            </SeccionFormulario>
 
             {!esEdicion && (
-              <div className="space-y-2 rounded-md border p-3" role="group" aria-labelledby="contrasena-label">
-                <Label id="contrasena-label">Contraseña</Label>
+              <SeccionFormulario titulo="Contraseña">
                 <div className="flex flex-col gap-2 text-sm">
                   <label className="flex cursor-pointer items-center gap-2">
                     <Checkbox checked={form.enviarCorreoPassword} onCheckedChange={(v) => update("enviarCorreoPassword", v)} />
@@ -335,18 +357,30 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
 
                 {!form.enviarCorreoPassword && (
                   <div className="flex items-end gap-2 pt-1">
-                    <div className="flex-1 space-y-1.5">
-                      <Label htmlFor="password">Contraseña temporal *</Label>
+                    <CampoFormulario
+                      etiqueta="Contraseña temporal"
+                      htmlFor="password"
+                      icono={KeyRound}
+                      obligatorio
+                      error={errores.password}
+                      className="flex-1"
+                    >
                       <Input
                         id="password"
                         value={form.password}
                         onChange={(e) => update("password", e.target.value)}
                         placeholder="Mínimo 6 caracteres"
+                        className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS, errores.password && CAMPO_ERROR_CLS)}
+                        autoComplete="new-password"
                         {...propsInvalido("password", errores.password)}
                       />
-                      <CampoError campo="password" mensaje={errores.password} />
-                    </div>
-                    <Button type="button" variant="outline" onClick={() => update("password", generarPasswordLegible())}>
+                    </CampoFormulario>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => update("password", generarPasswordLegible())}
+                      className="h-10 shrink-0 rounded-xl text-xs font-medium"
+                    >
                       Generar
                     </Button>
                     <Button
@@ -354,6 +388,8 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
                       variant="outline"
                       size="icon"
                       disabled={!form.password}
+                      aria-label="Copiar la contraseña temporal"
+                      className="h-10 w-10 shrink-0 rounded-xl"
                       onClick={() => {
                         navigator.clipboard.writeText(form.password).catch((err) => console.error(err));
                         toast.success("Contraseña copiada.");
@@ -364,19 +400,25 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
                     </Button>
                   </div>
                 )}
-              </div>
+              </SeccionFormulario>
             )}
           </div>
 
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={guardando}>
+          <PieFormulario>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={guardando}
+              className="h-10 rounded-xl px-4 text-xs font-medium"
+            >
               Cancelar
             </Button>
-            <Button type="submit" disabled={guardando}>
-              {guardando && <Loader2 className="h-4 w-4 animate-spin" />}
+            <Button type="submit" disabled={guardando} className="h-10 gap-2 rounded-xl px-5 text-xs font-semibold">
+              {guardando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
               {esEdicion ? "Guardar cambios" : "Crear usuario"}
             </Button>
-          </DialogFooter>
+          </PieFormulario>
         </form>
       </DialogContent>
 

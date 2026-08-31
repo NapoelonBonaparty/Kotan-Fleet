@@ -1,11 +1,20 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ImagePlus, Loader2 } from "lucide-react";
+import { Calendar, ImagePlus, Loader2, Save, Wrench } from "lucide-react";
 import { toast } from "sonner";
 
-import { CampoError, propsInvalido } from "@/components/common/CampoError";
+import { hoyISO } from "@/utils/format";
+
+import { propsInvalido } from "@/components/common/CampoError";
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
+import {
+  CabeceraDialogo,
+  CampoFormulario,
+  CAMPO_CLS,
+  PieFormulario,
+  SELECT_CLS,
+} from "@/components/common/Formulario";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -50,7 +59,7 @@ const vacio = (tecnicoIdPorDefecto: string | null): MantenimientoFormData => ({
   tecnicoId: tecnicoIdPorDefecto,
   observaciones: "",
   estatus: "PENDIENTE",
-  fechaProgramadaStr: new Date().toISOString().slice(0, 10),
+  fechaProgramadaStr: hoyISO(),
   gpsAnteriorId: null,
   gpsNuevoId: null,
 });
@@ -255,28 +264,35 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
   return (
     <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
       <DialogContent
+        className="w-[96vw] max-h-[96vh] overflow-y-auto rounded-2xl border-slate-200/90 p-6 shadow-2xl dark:border-slate-800 sm:max-w-2xl sm:rounded-3xl sm:p-7"
         // Al abrir, el foco va al selector de vehículo, que es por donde empieza la orden.
         onOpenAutoFocus={(evento) => {
           evento.preventDefault();
           document.getElementById("vehiculoId")?.focus();
         }}
       >
-        <form onSubmit={handleSubmit} noValidate>
-          <DialogHeader>
-            <DialogTitle>{esEdicion ? "Editar mantenimiento" : mantenimientoCreadoId ? "Mantenimiento creado" : "Nuevo mantenimiento"}</DialogTitle>
-            <DialogDescription>
-              {esEdicion
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <CabeceraDialogo
+            icono={Wrench}
+            titulo={esEdicion ? "Editar mantenimiento" : mantenimientoCreadoId ? "Mantenimiento creado" : "Nuevo mantenimiento"}
+            descripcion={
+              esEdicion
                 ? "Actualiza los datos del mantenimiento."
                 : mantenimientoCreadoId
                   ? "Agrega fotos del trabajo si las necesitas, y cierra cuando termines."
-                  : "Registra una orden de servicio para un vehículo."}
-            </DialogDescription>
-          </DialogHeader>
+                  : "Registra una orden de servicio para un vehículo."
+            }
+          />
 
-          <div className="grid gap-4 py-4">
+          <div className="grid gap-4">
             <fieldset disabled={!!mantenimientoCreadoId} className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="vehiculoId">Vehículo *</Label>
+              <CampoFormulario
+                etiqueta="Vehículo"
+                htmlFor="vehiculoId"
+                obligatorio
+                error={errores.vehiculoId}
+                className="sm:col-span-2"
+              >
                 <Select value={form.vehiculoId} onValueChange={(v) => update("vehiculoId", v)}>
                   <SelectTrigger id="vehiculoId" {...propsInvalido("vehiculoId", errores.vehiculoId)}>
                     <SelectValue placeholder="Selecciona un vehículo" />
@@ -290,11 +306,13 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
                   </SelectContent>
                 </Select>
                 {vehiculos.length === 0 && <p className="text-xs text-warning">No hay vehículos disponibles.</p>}
-                <CampoError campo="vehiculoId" mensaje={errores.vehiculoId} />
-              </div>
+              </CampoFormulario>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="tipoServicio">Tipo de servicio</Label>
+              <CampoFormulario
+                etiqueta="Tipo de servicio"
+                htmlFor="tipoServicio"
+                error={errores.tipoServicio}
+              >
                 <Select value={form.tipoServicio} onValueChange={(v) => update("tipoServicio", v as TipoServicioMantenimiento)}>
                   <SelectTrigger id="tipoServicio" {...propsInvalido("tipoServicio", errores.tipoServicio)}>
                     <SelectValue />
@@ -307,13 +325,14 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
                     ))}
                   </SelectContent>
                 </Select>
-                <CampoError campo="tipoServicio" mensaje={errores.tipoServicio} />
-              </div>
+              </CampoFormulario>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="estatus">Estatus</Label>
+              <CampoFormulario
+                etiqueta="Estatus"
+                htmlFor="estatus"
+              >
                 <Select value={form.estatus} onValueChange={(v) => update("estatus", v as EstatusMantenimiento)}>
-                  <SelectTrigger id="estatus">
+                  <SelectTrigger id="estatus" className={SELECT_CLS}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -324,12 +343,14 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
+              </CampoFormulario>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="tecnicoId">Técnico asignado</Label>
+              <CampoFormulario
+                etiqueta="Técnico asignado"
+                htmlFor="tecnicoId"
+              >
                 <Select value={form.tecnicoId ?? ""} onValueChange={(v) => update("tecnicoId", v || null)}>
-                  <SelectTrigger id="tecnicoId">
+                  <SelectTrigger id="tecnicoId" className={SELECT_CLS}>
                     <SelectValue placeholder={cargandoAuxiliares ? "Cargando…" : "Sin asignar"} />
                   </SelectTrigger>
                   <SelectContent>
@@ -340,28 +361,34 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
+              </CampoFormulario>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="fechaProgramada">Fecha programada</Label>
+              <CampoFormulario
+                etiqueta="Fecha programada"
+                htmlFor="fechaProgramada"
+                icono={Calendar}
+              >
                 <Input
                   id="fechaProgramada"
                   type="date"
                   value={form.fechaProgramadaStr ?? ""}
                   onChange={(e) => update("fechaProgramadaStr", e.target.value || null)}
-                />
-              </div>
+                 className={CAMPO_CLS} />
+              </CampoFormulario>
 
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="observaciones">Observaciones</Label>
+              <CampoFormulario
+                etiqueta="Observaciones"
+                htmlFor="observaciones"
+                className="sm:col-span-2"
+              >
                 <Textarea
                   id="observaciones"
                   value={form.observaciones}
                   onChange={(e) => update("observaciones", e.target.value)}
                   placeholder="Detalles del trabajo, motivo del servicio, etc."
                   rows={2}
-                />
-              </div>
+                 className={CAMPO_CLS} />
+              </CampoFormulario>
 
               {mostrarGpsInteractivo && (
                 <div className="space-y-3 rounded-md border bg-muted/20 p-3 sm:col-span-2">
@@ -379,7 +406,7 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
                         <>
                           <Label htmlFor="destinoGpsViejo">¿A dónde va este GPS?</Label>
                           <Select value={destinoGpsViejo} onValueChange={(v) => setDestinoGpsViejo(v as "EN_STOCK" | "EN_REPARACION")}>
-                            <SelectTrigger id="destinoGpsViejo">
+                            <SelectTrigger id="destinoGpsViejo" className={SELECT_CLS}>
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -393,8 +420,12 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
                   )}
 
                   {necesitaGpsNuevo(form.tipoServicio) && (
-                    <div className="space-y-1.5">
-                      <Label htmlFor="gpsNuevo">GPS que se instaló *</Label>
+                    <CampoFormulario
+                      etiqueta="GPS que se instaló"
+                      htmlFor="gpsNuevo"
+                      obligatorio
+                      error={errores.gpsNuevo}
+                    >
                       <Select value={gpsNuevoSeleccionado} onValueChange={setGpsNuevoSeleccionado}>
                         <SelectTrigger id="gpsNuevo" {...propsInvalido("gpsNuevo", errores.gpsNuevo)}>
                           <SelectValue placeholder={cargandoAuxiliares ? "Cargando…" : "Selecciona un GPS en stock"} />
@@ -410,8 +441,7 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
                       {gpsEnStock.length === 0 && !cargandoAuxiliares && (
                         <p className="text-xs text-warning">No hay GPS en stock. Da de alta inventario primero.</p>
                       )}
-                      <CampoError campo="gpsNuevo" mensaje={errores.gpsNuevo} />
-                    </div>
+                    </CampoFormulario>
                   )}
                 </div>
               )}
@@ -433,23 +463,23 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
             )}
           </div>
 
-          <DialogFooter>
+          <PieFormulario>
             {mantenimientoCreadoId ? (
-              <Button type="button" onClick={() => onOpenChange(false)}>
+              <Button type="button" onClick={() => onOpenChange(false)} className="h-10 gap-2 rounded-xl px-5 text-xs font-semibold">
                 Listo
               </Button>
             ) : (
               <>
-                <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={guardando}>
+                <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={guardando} className="h-10 rounded-xl px-4 text-xs font-medium">
                   Cancelar
                 </Button>
-                <Button type="submit" disabled={guardando}>
-                  {guardando && <Loader2 className="h-4 w-4 animate-spin" />}
+                <Button type="submit" disabled={guardando} className="h-10 gap-2 rounded-xl px-5 text-xs font-semibold">
+                  {guardando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                   {esEdicion ? "Guardar cambios" : "Crear mantenimiento"}
                 </Button>
               </>
             )}
-          </DialogFooter>
+          </PieFormulario>
         </form>
       </DialogContent>
 

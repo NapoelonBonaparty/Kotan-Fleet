@@ -23,8 +23,9 @@ import {
 import { toast } from "sonner";
 
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
+import { CabeceraDialogo, CampoFormulario, CAMPO_CLS, CAMPO_ERROR_CLS } from "@/components/common/Formulario";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/context/AuthContext";
@@ -62,13 +63,6 @@ const VACIO: ClienteFormData = {
   tipoCliente: "Particular",
   estatus: "Activo",
 };
-
-/** Estilo de inputs elegantes con esquinas redondeadas y foco en verde Kotan */
-/** Estética del módulo de Clientes. La ALTURA ya no se fija aquí: vive en `input.tsx` y
- *  `select.tsx`, que es donde debía estar — era el único módulo con una altura distinta. */
-const CAMPO_CLS =
-  "rounded-xl text-[13.5px] shadow-none border-slate-200 dark:border-slate-800 transition-all duration-200 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:border-primary";
-const CAMPO_ERROR_CLS = "border-destructive focus-visible:ring-destructive focus-visible:border-destructive";
 
 type Errores = Partial<Record<keyof ClienteFormData, string>>;
 
@@ -421,32 +415,18 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
         }}
       >
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          {/* Encabezado amplio con estética moderna y paleta oficial verde Kotan */}
-          <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 dark:border-slate-800">
-            <div className="flex items-center gap-3.5">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/10 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 shadow-xs">
-                <UserPlus className="h-5.5 w-5.5" />
-              </div>
-              <DialogHeader className="space-y-0.5 text-left">
-                <DialogTitle className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                  {esEdicion ? "Editar cliente" : clienteCreadoId ? "Cliente creado" : "Nuevo cliente"}
-                </DialogTitle>
-                <DialogDescription className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                  {esEdicion
-                    ? "Actualiza los datos del cliente."
-                    : clienteCreadoId
-                      ? "Agrega la INE u otras fotos si las necesitas, y cierra cuando termines."
-                      : "Captura los datos del cliente para darlo de alta."}
-                </DialogDescription>
-              </DialogHeader>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {!clienteCreadoId && (
-                <IneScanButton onDetectado={manejarIneDetectada} disabled={guardando} />
-              )}
-            </div>
-          </div>
+          <CabeceraDialogo
+            icono={UserPlus}
+            titulo={esEdicion ? "Editar cliente" : clienteCreadoId ? "Cliente creado" : "Nuevo cliente"}
+            descripcion={
+              esEdicion
+                ? "Actualiza los datos del cliente."
+                : clienteCreadoId
+                  ? "Agrega la INE u otras fotos si las necesitas, y cierra cuando termines."
+                  : "Captura los datos del cliente para darlo de alta."
+            }
+            accion={!clienteCreadoId && <IneScanButton onDetectado={manejarIneDetectada} disabled={guardando} />}
+          />
 
           {/* Banner de retroalimentación tras escanear INE */}
           {ineJustDetected && (
@@ -467,6 +447,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
               >
                 <Input
                   id="nombreCompleto"
+                  autoComplete="off"
                   value={form.nombreCompleto}
                   onChange={(e) => update("nombreCompleto", e.target.value)}
                   placeholder="Nombre y apellidos"
@@ -509,6 +490,10 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
               >
                 <Input
                   id="rfc"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
                   value={form.rfc}
                   onChange={(e) => update("rfc", e.target.value.toUpperCase())}
                   placeholder="XAXX010101000"
@@ -525,6 +510,10 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
               >
                 <Input
                   id="curp"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
                   value={form.curp}
                   onChange={(e) => update("curp", e.target.value.toUpperCase())}
                   placeholder="XXXX000000XXXXXX00"
@@ -559,6 +548,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
                 >
                   <Input
                     id="direccion"
+                    autoComplete="off"
                     value={form.direccion}
                     onChange={(e) => update("direccion", e.target.value)}
                     placeholder="Calle, número exterior / interior, colonia, ciudad"
@@ -576,6 +566,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
                 >
                   <Input
                     id="correo"
+                    autoComplete="off"
                     type="email"
                     value={form.correo}
                     onChange={(e) => update("correo", e.target.value)}
@@ -608,7 +599,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
                     id="telefono"
                     type="tel"
                     inputMode="tel"
-                    autoComplete="tel"
+                    autoComplete="off"
                     value={form.telefono}
                     onChange={(e) => update("telefono", e.target.value)}
                     placeholder="9631234567"
@@ -628,6 +619,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
                   >
                     <Input
                       id="empresaRazonSocial"
+                      autoComplete="off"
                       value={form.empresaRazonSocial}
                       onChange={(e) => update("empresaRazonSocial", e.target.value)}
                       placeholder="Razón social"
@@ -659,7 +651,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
               <label className="text-[11px] font-bold tracking-wider text-slate-500 dark:text-slate-400 uppercase block">
                 Foto del cliente
               </label>
-              <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 p-4 sm:p-4.5 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+              <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center gap-4">
                 <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 shadow-xs flex items-center justify-center">
                   {fotoPerfilPreview ? (
                     <img src={fotoPerfilPreview} alt="Foto del cliente" className="h-full w-full object-cover" />
@@ -831,11 +823,12 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
   );
 }
 
-/** Wrapper para campos con icono a la izquierda y etiqueta superior */
+/** Los campos de este formulario son los de `CampoFormulario`; este envoltorio solo traduce los
+ *  nombres de las props, que ya estaban escritos así en las ~10 llamadas de abajo. */
 function FieldInput({
   label,
   htmlFor,
-  icon: Icon,
+  icon,
   error,
   children,
   className,
@@ -848,26 +841,9 @@ function FieldInput({
   className?: string;
 }) {
   return (
-    <div className={cn("space-y-1.5", className)}>
-      <label htmlFor={htmlFor} className="text-[11px] font-bold tracking-wider text-slate-500 dark:text-slate-400 uppercase block">
-        {label}
-      </label>
-      <div className="relative">
-        {Icon && <Icon className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none z-10" />}
-        {children}
-      </div>
-      {/* El id lo consume `aria-describedby` del control (ver propsInvalido). Antes era un párrafo
-          suelto: para un lector de pantalla el campo estaba "bien" y el mensaje era texto huérfano. */}
-      {error && (
-        <p
-          id={`${htmlFor}-error`}
-          role="alert"
-          className="text-[11px] font-medium text-destructive animate-in fade-in slide-in-from-top-1 ease-out"
-        >
-          {error}
-        </p>
-      )}
-    </div>
+    <CampoFormulario etiqueta={label} htmlFor={htmlFor} icono={icon} error={error} className={className}>
+      {children}
+    </CampoFormulario>
   );
 }
 

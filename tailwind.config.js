@@ -88,6 +88,15 @@ export default {
         lg: "0 10px 15px -3px rgba(0, 192, 75, 0.11), 0 4px 6px -4px rgba(0, 192, 75, 0.09)",
         xl: "0 20px 25px -5px rgba(0, 192, 75, 0.12), 0 8px 10px -6px rgba(0, 192, 75, 0.09)",
         "2xl": "0 25px 50px -12px rgba(0, 0, 0, 0.22)",
+        /* El resplandor del botón principal. Va aquí y NO como `shadow-[...]` en el componente:
+           Tailwind descarta un valor arbitrario que mezcle `/` con comas —lee el `/` como el
+           separador de opacidad— y la clase sencillamente no se genera, sin avisar. Ya nos pasó en
+           la fase 9 con la tinta de las sombras.
+           El color sale de `--brand` (#00C04B exacto) y no de `--primary`, que en tema claro es el
+           verde oscuro accesible y sobre blanco da un halo grisáceo en vez de luz. */
+        resplandor: "0 2px 12px -1px hsl(var(--brand) / 0.55), 0 0 0 1px hsl(var(--brand) / 0.14)",
+        "resplandor-fuerte": "0 6px 22px -2px hsl(var(--brand) / 0.75), 0 0 0 1px hsl(var(--brand) / 0.22)",
+        "resplandor-hundido": "0 1px 6px -1px hsl(var(--brand) / 0.55)",
         inner: "inset 0 2px 4px 0 rgba(0, 0, 0, 0.05)",
         none: "none",
       },

@@ -3,9 +3,15 @@ import { ArrowRightLeft, Loader2, Satellite, Unlink } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
+import {
+  CabeceraDialogo,
+  CampoFormulario,
+  PieFormulario,
+  SeccionFormulario,
+  SELECT_CLS,
+} from "@/components/common/Formulario";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/context/AuthContext";
 import { desinstalarGpsDeVehiculo, instalarGpsEnVehiculo, listarGpsEnStock, traspasarGpsAVehiculo } from "@/services/gpsService";
@@ -126,66 +132,75 @@ export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, ve
         onOpenChange(abierto);
       }}
     >
-      <DialogContent className="max-w-md">
-        <form onSubmit={handleSubmit} noValidate>
-        <DialogHeader>
-          <DialogTitle>{gpsInstalado ? "GPS instalado" : "Asignar GPS"}</DialogTitle>
-          <DialogDescription>
-            {vehiculo?.placas} — {vehiculo?.marca} {vehiculo?.modelo}
-          </DialogDescription>
-        </DialogHeader>
+      <DialogContent
+        className="w-[96vw] max-h-[96vh] overflow-y-auto rounded-2xl border-slate-200/90 p-6 shadow-2xl dark:border-slate-800 sm:max-w-lg sm:rounded-3xl sm:p-7"
+        onOpenAutoFocus={(evento) => {
+          evento.preventDefault();
+          document.getElementById(gpsInstalado ? "vehiculoDestino" : "gpsStock")?.focus();
+        }}
+      >
+        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <CabeceraDialogo
+            icono={Satellite}
+            titulo={gpsInstalado ? "GPS instalado" : "Asignar GPS"}
+            descripcion={
+              <>
+                {vehiculo?.placas} — {vehiculo?.marca} {vehiculo?.modelo}
+              </>
+            }
+          />
 
         {gpsInstalado ? (
-          <div className="space-y-4 py-2">
-            <div className="flex items-center gap-3 rounded-md border p-3">
-              <Satellite className="h-5 w-5 text-primary" />
-              <div>
-                <p className="text-sm font-medium">IMEI {gpsInstalado.imei}</p>
-                <p className="text-xs text-muted-foreground">{gpsInstalado.marcaModelo}</p>
+          <div className="space-y-4">
+            <div className="flex items-center gap-3 rounded-2xl border border-slate-200/90 bg-slate-50/50 p-3.5 dark:border-slate-800 dark:bg-slate-900/30">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary">
+                <Satellite className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate font-mono text-sm font-semibold">IMEI {gpsInstalado.imei}</p>
+                <p className="truncate text-xs text-muted-foreground">{gpsInstalado.marcaModelo}</p>
               </div>
             </div>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-[11px] text-muted-foreground">
               Al quitarlo, el dispositivo regresa a stock y queda disponible para instalarse en otro vehículo.
             </p>
 
             {vehiculosDestino.length > 0 && (
-              <div className="space-y-1.5 rounded-md border border-dashed p-3">
-                <Label htmlFor="vehiculoDestino" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  O moverlo directo a otro vehículo
-                </Label>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Select value={destino} onValueChange={setDestino}>
-                    <SelectTrigger id="vehiculoDestino" className="flex-1">
-                      <SelectValue placeholder="Elige el vehículo que lo recibe" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {vehiculosDestino.map((v) => (
-                        <SelectItem key={v.id} value={v.id}>
-                          {v.etiqueta}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => setConfirmarTraspaso(true)}
-                    disabled={!destino || procesando}
-                    className="shrink-0"
-                  >
-                    <ArrowRightLeft className="h-4 w-4" />
-                    Traspasar
-                  </Button>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Un solo movimiento: no pasa por stock y queda un solo evento en la bitácora. Solo aparecen los vehículos
-                  que hoy no tienen GPS.
-                </p>
-              </div>
+              <SeccionFormulario
+                titulo="O moverlo directo a otro vehículo"
+                descripcion="Un solo movimiento: no pasa por stock y queda un solo evento en la bitácora. Solo aparecen los vehículos que hoy no tienen GPS."
+              >
+                <CampoFormulario etiqueta="Vehículo que lo recibe" htmlFor="vehiculoDestino">
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <Select value={destino} onValueChange={setDestino}>
+                      <SelectTrigger id="vehiculoDestino" className={`flex-1 ${SELECT_CLS}`}>
+                        <SelectValue placeholder="Elige el vehículo que lo recibe" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {vehiculosDestino.map((v) => (
+                          <SelectItem key={v.id} value={v.id}>
+                            {v.etiqueta}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => setConfirmarTraspaso(true)}
+                      disabled={!destino || procesando}
+                      className="h-10 shrink-0 gap-2 rounded-xl px-4 text-xs font-semibold"
+                    >
+                      <ArrowRightLeft className="h-4 w-4" />
+                      Traspasar
+                    </Button>
+                  </div>
+                </CampoFormulario>
+              </SeccionFormulario>
             )}
           </div>
         ) : (
-          <div className="space-y-3 py-2">
+          <div className="space-y-3">
             {cargando ? (
               <div className="flex justify-center py-6">
                 <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
@@ -195,10 +210,14 @@ export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, ve
                 No hay dispositivos GPS en stock. Da de alta inventario en el módulo correspondiente.
               </p>
             ) : (
-              <div className="space-y-1.5">
-                <Label htmlFor="gpsStock">GPS en stock</Label>
+              <CampoFormulario
+                etiqueta="GPS en stock"
+                htmlFor="gpsStock"
+                obligatorio
+                ayuda="Solo se listan los equipos con estatus «En stock»."
+              >
                 <Select value={seleccionado} onValueChange={setSeleccionado}>
-                  <SelectTrigger id="gpsStock">
+                  <SelectTrigger id="gpsStock" className={SELECT_CLS}>
                     <SelectValue placeholder="Selecciona un GPS en stock" />
                   </SelectTrigger>
                   <SelectContent>
@@ -209,27 +228,43 @@ export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, ve
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
+              </CampoFormulario>
             )}
           </div>
         )}
 
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={procesando}>
-            Cancelar
-          </Button>
-          {gpsInstalado ? (
-            <Button type="button" variant="destructive" onClick={() => setConfirmarQuitar(true)} disabled={procesando}>
-              {procesando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Unlink className="h-4 w-4" />}
-              Quitar GPS
+          <PieFormulario>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={procesando}
+              className="h-10 rounded-xl px-4 text-xs font-medium"
+            >
+              Cancelar
             </Button>
-          ) : (
-            <Button type="submit" disabled={procesando || !seleccionado || enStock.length === 0}>
-              {procesando && <Loader2 className="h-4 w-4 animate-spin" />}
-              Asignar
-            </Button>
-          )}
-        </DialogFooter>
+            {gpsInstalado ? (
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => setConfirmarQuitar(true)}
+                disabled={procesando}
+                className="h-10 gap-2 rounded-xl px-5 text-xs font-semibold"
+              >
+                {procesando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Unlink className="h-4 w-4" />}
+                Quitar GPS
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                disabled={procesando || !seleccionado || enStock.length === 0}
+                className="h-10 gap-2 rounded-xl px-5 text-xs font-semibold"
+              >
+                {procesando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Satellite className="h-4 w-4" />}
+                Asignar
+              </Button>
+            )}
+          </PieFormulario>
         </form>
       </DialogContent>
     </Dialog>

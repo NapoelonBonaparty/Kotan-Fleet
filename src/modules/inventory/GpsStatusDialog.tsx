@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Loader2, Wrench } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, Save, Wrench } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
+import { CabeceraDialogo, CampoFormulario, CAMPO_CLS, PieFormulario, SELECT_CLS } from "@/components/common/Formulario";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/context/AuthContext";
@@ -74,65 +74,108 @@ export function GpsStatusDialog({ open, onOpenChange, gps, onSuccess }: GpsStatu
 
   return (
     <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>Cambiar Estatus del GPS</DialogTitle>
-          <DialogDescription>
-            Actualiza la condición operativa del equipo <span className="font-mono font-semibold text-foreground">{gps.imei}</span> ({gps.marcaModelo}).
-          </DialogDescription>
-        </DialogHeader>
+      <DialogContent
+        className="w-[96vw] max-h-[96vh] overflow-y-auto rounded-2xl border-slate-200/90 p-6 shadow-2xl dark:border-slate-800 sm:max-w-lg sm:rounded-3xl sm:p-7"
+        onOpenAutoFocus={(evento) => {
+          evento.preventDefault();
+          document.getElementById(gps?.vehiculoId ? "cerrar-estatus" : "nuevoEstatus")?.focus();
+        }}
+      >
+        <div className="space-y-4">
+          <CabeceraDialogo
+            icono={RefreshCw}
+            titulo="Cambiar estatus del GPS"
+            descripcion={
+              <>
+                Equipo <span className="font-mono font-semibold text-foreground">{gps.imei}</span> ({gps.marcaModelo}).
+              </>
+            }
+          />
 
-        {gps.vehiculoId ? (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300">
-            <p className="font-semibold">Equipo instalado actualmente</p>
-            <p className="text-xs mt-1">
-              Este GPS está asignado a un vehículo. Si necesitas cambiarlo de estatus a almacén o taller, realiza el desmonte desde la sección de Vehículos o Mantenimiento.
-            </p>
-          </div>
-        ) : (
-          <form onSubmit={handleCambiarEstatus} className="space-y-4 pt-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="nuevoEstatus" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Nuevo Estatus
-              </Label>
-              <Select value={nuevoEstatus} onValueChange={(v) => setNuevoEstatus(v as EstatusGPS)}>
-                <SelectTrigger id="nuevoEstatus">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ESTATUS_DISPONIBLES.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+          {gps.vehiculoId ? (
+            <>
+              <div className="flex gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-sm text-amber-800 dark:text-amber-300">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="space-y-1">
+                  <p className="font-semibold">Equipo instalado actualmente</p>
+                  <p className="text-xs">
+                    Este GPS está asignado a un vehículo. Si necesitas cambiarlo de estatus a almacén o taller, realiza el
+                    desmonte desde la sección de Vehículos o Mantenimiento.
+                  </p>
+                </div>
+              </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="motivo-cambio" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Motivo / Observaciones
-              </Label>
-              <Textarea
-                id="motivo-cambio"
-                value={motivo}
-                onChange={(e) => setMotivo(e.target.value)}
-                placeholder="Ej. Antena rota, falla de reporte, ingresado para mantenimiento preventivo..."
-                rows={3}
-              />
-            </div>
+              <PieFormulario>
+                <Button
+                  id="cerrar-estatus"
+                  type="button"
+                  variant="outline"
+                  onClick={() => onOpenChange(false)}
+                  className="h-10 rounded-xl px-4 text-xs font-medium"
+                >
+                  Entendido
+                </Button>
+              </PieFormulario>
+            </>
+          ) : (
+            <form onSubmit={handleCambiarEstatus} className="space-y-4" noValidate>
+              <CampoFormulario
+                etiqueta="Nuevo estatus"
+                htmlFor="nuevoEstatus"
+                obligatorio
+                ayuda="El estatus decide si el equipo aparece como disponible para instalarse."
+              >
+                <Select value={nuevoEstatus} onValueChange={(v) => setNuevoEstatus(v as EstatusGPS)}>
+                  <SelectTrigger id="nuevoEstatus" className={SELECT_CLS}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ESTATUS_DISPONIBLES.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        <span className="flex items-center gap-2">
+                          <opt.icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          {opt.label}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </CampoFormulario>
 
-            <DialogFooter className="pt-2">
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={guardando}>
-                Cancelar
-              </Button>
-              <Button type="submit" disabled={guardando}>
-                {guardando && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Actualizar Estatus
-              </Button>
-            </DialogFooter>
-          </form>
-        )}
+              <CampoFormulario
+                etiqueta="Motivo / Observaciones"
+                htmlFor="motivo-cambio"
+                ayuda="Queda guardado en la bitácora del equipo, que no se puede editar después."
+              >
+                <Textarea
+                  id="motivo-cambio"
+                  value={motivo}
+                  onChange={(e) => setMotivo(e.target.value)}
+                  placeholder="Ej. Antena rota, falla de reporte, ingresado para mantenimiento preventivo..."
+                  rows={3}
+                  autoComplete="off"
+                  className={CAMPO_CLS}
+                />
+              </CampoFormulario>
+
+              <PieFormulario>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => onOpenChange(false)}
+                  disabled={guardando}
+                  className="h-10 rounded-xl px-4 text-xs font-medium"
+                >
+                  Cancelar
+                </Button>
+                <Button type="submit" disabled={guardando} className="h-10 gap-2 rounded-xl px-5 text-xs font-semibold">
+                  {guardando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                  Actualizar estatus
+                </Button>
+              </PieFormulario>
+            </form>
+          )}
+        </div>
       </DialogContent>
 
       <ConfirmarDescarte

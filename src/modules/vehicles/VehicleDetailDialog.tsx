@@ -497,7 +497,7 @@ export function VehicleDetailDialog({
 
               {/* Pestañas Inferiores: Mantenimientos, Pagos, Evidencias */}
               <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-3">
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto pt-3 pb-1">
                 <TabsList className="w-max min-w-full sm:grid sm:w-full sm:grid-cols-3">
                   <TabsTrigger value="mantenimientos" className="text-xs gap-1.5">
                     <Wrench className="h-3.5 w-3.5" />

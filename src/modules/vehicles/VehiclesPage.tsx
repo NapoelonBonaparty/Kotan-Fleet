@@ -253,7 +253,7 @@ export default function VehiclesPage() {
       title="Vehículos"
       description="Parque vehicular, asignaciones de clientes y rastreadores GPS instalados."
       actions={
-        <Button size="sm" onClick={abrirNuevo} className="gap-1.5 shadow-sm">
+        <Button size="sm" onClick={abrirNuevo} className="gap-1.5">
           <Plus className="h-4 w-4" />
           <span>Nuevo vehículo</span>
         </Button>

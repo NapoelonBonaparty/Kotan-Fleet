@@ -115,7 +115,7 @@ export default function ReportsPage() {
   return (
     <PageContainer title="Reportes" description="Exportación de vehículos, clientes, inventario, mantenimientos y pagos en PDF y Excel.">
       <Tabs value={pestana} onValueChange={setPestana}>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto pt-3 pb-1">
           <TabsList className="w-max min-w-full sm:w-fit sm:min-w-0">
           <TabsTrigger value="vehiculos">
             <Car className="h-3.5 w-3.5" />

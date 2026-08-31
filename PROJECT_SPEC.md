@@ -212,6 +212,8 @@ src/
 | 25 | **Cierre del overhaul:** relectura completa de este documento contra el código — cuatro «pendientes» que ya no lo eran, corregidos en su sitio; los ocho que sí lo son, listados con tamaño y motivo | ✅ Hecho — ver sección 9.24 |
 | 26 | **Escanear con la cámara del celular:** el pendiente más viejo del proyecto (anotado en §4 desde el paso 1, con `html5-qrcode` instalado y sin usar). Lectura en cadena en la recepción de inventario y lectura simple en el alta de un GPS, con la librería cargada bajo demanda | ✅ Hecho — ver sección 9.25 |
 | 27 | **Los cuatro remates de §9.24:** traspaso directo de un GPS entre vehículos, estado de cuenta imprimible en Reportes, el último acceso que nada escribía, y quitar la foto de perfil | ✅ Hecho — ver sección 9.26 |
+| 28 | **Un solo lenguaje de formulario:** los nueve diálogos de alta/edición comparten ahora las mismas piezas (`Formulario.tsx`), el hueco del ícono que nunca llegaba al DOM, cuatro clases de Tailwind que no existían, la cabecera que se apretaba en el celular, el autocompletado del navegador apagado donde contaminaba el padrón y encendido donde ayuda, y la fecha de mantenimiento que después de las 18:00 proponía mañana | ✅ Hecho — ver sección 9.27 |
+| 29 | **Pulido visual:** la franja gris de la barra de desplazamiento que cortaba la esquina redondeada de todos los diálogos, resplandor verde en el botón principal de cada pantalla (y el valor arbitrario de Tailwind que compilaba pero no generaba la clase), y la pastilla de las pestañas que ahora se desliza en las seis pantallas que las usan | ✅ Hecho — ver sección 9.28 |
 
 ### 9.1 Mapa de flota: solo direcciones, no rastreo en tiempo real
 
@@ -2398,3 +2400,374 @@ hay una, con confirmación que avisa que no hay papelera.
   traspaso: el selector solo aparece si hay destinos, «Traspasar» está apagado hasta elegir uno, la
   confirmación nombra IMEI, origen y destino y avisa de la bitácora, y al confirmar se llama a
   `traspasarGpsAVehiculo`.
+
+---
+
+## 9.27 · Un solo lenguaje de formulario para los nueve diálogos (Paso 28)
+
+**Petición:** «arreglemos todos los menús de editar para que se vean más como el segundo menú, o sea
+que se vean más consistentes y correctos, fáciles de navegar y autocompletados donde se pueda».
+El «segundo menú» era el alta de clientes, rediseñada en el paso 12.
+
+### Qué existía
+
+El alta de clientes había quedado muy por encima del resto: cabecera con insignia, etiquetas en
+versalitas, ícono a la izquierda de cada campo, secciones agrupadas y un pie con «Limpiar
+formulario». Pero **todo eso vivía dentro de ese archivo**: un `FieldInput` local, dos constantes
+`CAMPO_CLS`/`CAMPO_ERROR_CLS` locales y una cabecera escrita a mano. Los otros ocho diálogos seguían
+con el aspecto del andamiaje de shadcn: `DialogHeader` pelón, `<Label>` gris, campos sin ícono y un
+`DialogFooter` con dos botones.
+
+### Qué se hizo
+
+**`src/components/common/Formulario.tsx`** (nuevo) es esa receta escrita una sola vez:
+
+| Pieza | Qué resuelve |
+|---|---|
+| `CabeceraDialogo` | insignia + título + descripción + acción opcional a la derecha |
+| `CampoFormulario` | etiqueta en versalitas, asterisco de obligatorio, ícono, texto de ayuda y mensaje de error |
+| `SeccionFormulario` | `<fieldset>` con fondo tenue para agrupar campos relacionados |
+| `PieFormulario` | lo neutro a la izquierda, lo que avanza a la derecha |
+| `CAMPO_CLS`, `CAMPO_CON_ICONO_CLS`, `CAMPO_ERROR_CLS`, `SELECT_CLS` | el aspecto de los controles |
+
+Los **nueve** diálogos usan ahora esas piezas: Cliente, GPS, Vehículo, Usuario, Pago, Mantenimiento,
+Estatus de GPS, Editar fila de lote y Asignar GPS. El de clientes también: su `FieldInput` local pasó
+a ser un envoltorio de tres líneas sobre `CampoFormulario` y sus dos constantes se borraron a favor
+de las compartidas (eran idénticas; `duration-200` y `duration-normal` son el mismo valor). Así el día
+que cambie el criterio, cambia en un archivo y no en nueve.
+
+**Nada de esto toca validaciones, `id`s, nombres de campo ni lógica de guardado.** Es presentación.
+Los errores por campo siguen siendo los de la fase 7 (`useErroresCampo` + `propsInvalido`).
+
+### Tres cosas que solo se vieron al medirlas
+
+1. **`[&_input]:pl-10` nunca llegó al DOM.** El hueco para el ícono se había escrito como variante
+   arbitraria de Tailwind y, medido en el navegador, el `padding-left` seguía siendo 12 px: el ícono
+   quedaba encima del texto. Se cambió por una clase CSS de verdad, `.campo-con-icono`, que además le
+   gana por orden de capa al `px-3` del componente `Input`.
+2. **Cuatro clases de Tailwind que no existen.** `h-5.5`, `h-4.5`, `px-4.5`, `p-4.5`: la escala de
+   espaciado por defecto no tiene medios puntos arriba de `3.5`, así que esas cuatro declaraciones no
+   generaban ninguna regla. Estaban desde el paso 12 sin hacer nada. Corregidas a valores que existen.
+3. **La cabecera en el celular.** Título y acción competían por el mismo renglón: en 390 px «Nuevo
+   cliente» se partía en dos y su descripción en seis. Ahora la acción baja a su propio renglón en
+   móvil y vuelve a la derecha en `sm+`, con el `padding` que la mantiene fuera de la ✕ de 44 px.
+
+### Autocompletado
+
+«Autocompletados donde se pueda» tenía una trampa: en estos formularios **quien captura no es el
+titular de los datos**. El autocompletado del navegador ofrecía el nombre, el teléfono y el correo
+**del operador** para meterlos en el expediente de un cliente o en la cuenta de un compañero, y basta
+un ENTER para aceptarlo. Eso no es autocompletar, es contaminar el padrón. Entonces:
+
+- `autoComplete="off"` en los **7** campos del cliente y en nombre/correo del alta de usuarios (la
+  contraseña ya tenía `new-password`, que sí es lo correcto ahí).
+- Lo que sí ayuda de verdad: `<datalist>` con **12** colores frecuentes en el campo «Color» del
+  vehículo —sigue admitiendo cualquier texto, pero evita «gris», «Gris» y «GRIS» conviviendo—,
+  `autoCapitalize="characters"` + `spellCheck={false}` en RFC, CURP, placas y VIN, que se guardan en
+  mayúsculas, e `inputMode` numérico o decimal en los **4** campos de cifras, para que el celular
+  abra el teclado de números.
+- Marca y modelo de vehículo ya se autocompletaban con catálogo desde antes, y el VIN de 17
+  caracteres ya rellena marca/modelo/año. No había nada que agregar ahí.
+
+### Un error de fecha que apareció de paso
+
+`MaintenanceFormDialog` abría con la fecha de **`new Date().toISOString()`**, que es UTC. En Comitán
+(UTC−6) eso significa que **de las 18:00 en adelante el formulario proponía la fecha de mañana**.
+`hoyISO()` existe desde el paso 9 justo para esto y ya lo usaban Pagos y Vehículos; ahora también
+Mantenimiento. Las otras cuatro lecturas de `toISOString()` del proyecto **no** tienen el problema:
+leen `Timestamp`s que se escriben a mediodía local a propósito, y a mediodía el día en UTC es el
+mismo.
+
+### Verificación
+
+- `tsc --noEmit`: **0 errores**, en el contenedor y en la copia del equipo. `npm run build`: ✓.
+  `oxlint`: **27 avisos, los mismos de antes, ninguno nuevo**.
+- **27 aserciones en navegador real**, sobre los diálogos rediseñados: que las etiquetas siguen
+  enfocando su campo al hacer clic (que es lo que prueba que `id`/`htmlFor` no se rompieron), que el
+  IMEI de lote en blanco sigue apagando el botón, que `aria-invalid` y `aria-describedby` siguen
+  apuntando al mensaje de error, que «Traspasar» sigue apagado hasta elegir destino, que el hueco del
+  ícono mide 40 px y que el color sigue siendo texto libre pese al `datalist`.
+- Capturas a **1280 px y 390 px** de los nueve diálogos, más una en **modo oscuro**, y recorrido de
+  tabulación: el foco entra en el primer campo, recorre el formulario y vuelve al principio sin salir
+  del diálogo.
+
+### Lo que quedó fuera a propósito
+
+`IneScanButton.tsx` está **distinto** entre la copia del equipo (la del último commit) y la del
+contenedor (una versión posterior, sin los `props` `variant`/`showDescription` y con el botón de
+ancho completo). No se tocó: las dos funcionan, no es parte de este paso y no puedo determinar cuál
+es la buena sin preguntar.
+
+---
+
+## 9.28 · La línea del diálogo, el resplandor del botón y la pastilla que se desliza (Paso 29)
+
+Tres peticiones seguidas, todas de aspecto, **ninguna dependencia nueva**.
+
+### 1. «Esas líneas que salen cuando agregamos cualquier cosa nueva»
+
+`DialogContent` es a la vez la tarjeta redondeada **y** el elemento que hace scroll
+(`overflow-y-auto`). En Windows, Chrome pinta ahí una barra clásica de 15 px con pista gris: esa
+franja corre de arriba abajo por dentro de la tarjeta, **corta las esquinas redondeadas** y deja una
+línea vertical junto al contenido. Salía en los nueve diálogos, siempre que el formulario no cabía
+de una — o sea, casi siempre.
+
+Arreglo: `scrollbar-width: thin` y `scrollbar-color: <pulgar> transparent` en `index.css`. La pista
+transparente es el objetivo: sin ella no hay franja, la esquina vuelve a verse redonda y la línea
+desaparece. Queda un pulgar de ~9 px, todavía agarrable con el ratón.
+
+**A propósito NO se usó `::-webkit-scrollbar`:** en cuanto se declara una de esas reglas, Chrome deja
+de usar la barra superpuesta de macOS y la vuelve fija, robándole ancho al contenido en un sistema
+donde hoy no lo hace. Las propiedades estándar solo cambian el aspecto.
+
+### 2. Resplandor en el botón principal
+
+Rodrigo pegó un componente `tubelight-navbar` de un registro de shadcn. **No se instaló**, por tres
+razones: usa `next/link` y esto es Vite + React Router; pide `framer-motion`, ~110 kB nuevos justo
+después de que la fase 9 bajara la descarga inicial de 644 a ~326 kB; y es un menú, no un botón. El
+efecto en sí es CSS y no necesita nada de eso. Preguntado dónde lo quería, eligió **solo el botón
+principal de cada pantalla**.
+
+El variante `default` de `button.tsx` («Guardar», «Crear cliente», «Registrar GPS») ahora lleva halo
+verde —más marcado al pasar el ratón, hundido al presionar—, una barrita de luz sobre el borde
+superior y `active:scale-[0.985]`. Contorno, secundario y destructivo **no** brillan: si brillaran
+todos, no destacaría ninguno. Ni el fondo ni el texto cambian, así que los contrastes de la fase 10
+siguen valiendo.
+
+**El error que costó una vuelta.** El resplandor se escribió primero como valor arbitrario:
+`shadow-[0_2px_12px_-1px_hsl(var(--brand)/0.55),0_0_0_1px_hsl(var(--brand)/0.14)]`. Compila, pasa
+`tsc`, pasa `build`… **y la clase no se genera**: Tailwind lee el `/` como el separador de opacidad y
+descarta el candidato, sin avisar. Rodrigo lo notó antes que yo — «no veo los cambios». Ahora son
+tres tokens con nombre en `tailwind.config.js` (`resplandor`, `resplandor-fuerte`,
+`resplandor-hundido`), igual que se hizo en la fase 9 con la tinta de las sombras.
+
+**Lección, y va repetida:** que el build pase no prueba que la clase exista. Hay que buscarla en el
+CSS compilado. Una captura tampoco basta — yo di por bueno un halo que en realidad era el borde
+antialiaseado.
+
+El color sale de `--brand` (el `#00C04B` exacto) y no de `--primary`, que en tema claro es el verde
+oscuro accesible y sobre blanco daba un halo grisáceo en vez de luz. Los `<Button>` de «Nuevo
+cliente» y «Nuevo vehículo» traían una `shadow-sm` propia que por `tailwind-merge` le ganaba a la del
+variante: se les quitó.
+
+### 3. La pastilla que se desliza entre pestañas
+
+Antes la pastilla blanca desaparecía de una pestaña y aparecía en la otra. Ahora **viaja**, y cambia
+de ancho cuando las pestañas no miden lo mismo. Va en `components/ui/tabs.tsx`, así que salió de una
+vez en las **seis** pantallas con pestañas: Finanzas, Recepción de inventario, Mantenimiento,
+Reportes y los expedientes de cliente y de vehículo.
+
+- Es un `<span>` colocado con `transform`; sus medidas se escriben como **variables CSS directamente
+  en el nodo**. Sin estado de React: cambiar de pestaña no vuelve a renderizar el árbol.
+- Se mide con diferencia de `getBoundingClientRect()` y no con `offsetLeft`, para que dé igual el
+  relleno de la lista o que esté desplazada — los expedientes la hacen scrollear.
+- Un `MutationObserver` sigue el `data-state` de Radix y también `childList`/`characterData`: la
+  pestaña de inventario lleva contador («(1)» pasa a «(12)») y al crecer el texto hay que reajustar.
+  Un `ResizeObserver` cubre el giro del teléfono y el salto de rejilla en `sm:`.
+- El deslizamiento es transición de CSS, así que `prefers-reduced-motion` lo deja instantáneo solo.
+- **Red de seguridad:** el botón activo conserva su fondo propio y solo se apaga cuando `tabs.tsx`
+  marca `data-medida` en la lista. Si el JS no corriera, la pestaña activa se seguiría viendo.
+
+Radix sigue mandando: él marca el estado, él maneja flechas y foco. Aquí solo se mide.
+
+### Verificación
+
+- `tsc --noEmit`: **0 errores** en contenedor y equipo. `build` ✓. `oxlint`: **27 avisos, ninguno
+  nuevo** — la pastilla no usa estado, que es lo que habría disparado otro `set-state-in-effect`.
+- **Buscadas en el CSS compilado**, no solo en pantalla: `.shadow-resplandor` y sus dos variantes
+  existen; las siete clases `before:*` de la barrita existen; las reglas de `scrollbar-*` y de
+  `data-medida` existen.
+- **Sombra medida, no mirada:** en reposo `rgba(0,192,75,0.55) 0 2px 12px -1px`; con el ratón encima
+  `rgba(0,192,75,0.75) 0 6px 22px -2px`. En oscuro, `rgb(0,214,84)`.
+- **Pastilla, en navegador real:** las flechas del teclado siguen cambiando de pestaña y la pastilla
+  las sigue; el botón activo queda transparente y sin sombra; la pastilla se reajusta al crecer el
+  texto; no intercepta clics. En la lista de rejilla va de `x=4px` a `x=224px`; en la de ancho
+  automático, de `4px/110px` a `114px/235px` — o sea que el ancho también se anima.
+
+### Nota
+
+La barra de desplazamiento no se pudo ver aquí: el Chromium sin cabeza del contenedor usa siempre
+barras superpuestas de 0 px y no hay bandera que lo cambie. El diagnóstico sí está confirmado (sale
+de que el mismo elemento sea la tarjeta redondeada y el contenedor con scroll), pero el antes/después
+solo se comprueba en Windows.
+
+**Al actualizar: `tailwind.config.js` cambió, y eso el HMR de Vite no lo recoge.** Hay que reiniciar
+`npm run dev` o el resplandor no aparecerá aunque el código esté bien.
+
+### Añadido: la luz de la pastilla, y por qué no se veía en Reportes ni en Mantenimientos
+
+La pastilla se deslizaba, pero le faltaba lo que a Rodrigo le importaba del componente original: la
+**barrita de luz con halo** sobre la pestaña activa. Ahora son dos pseudo-elementos de
+`.pastilla-pestana` —`::before` el halo, `::after` la barrita—, así que **viajan con ella** sin una
+línea más de JS: la pastilla ya se mueve con `transform` y se la llevan puesta. Color `--brand`
+(#00C04B), igual que el resplandor del botón.
+
+**Por qué no aparecía justo en esas dos pantallas.** Las listas de Reportes, Mantenimientos y los dos
+expedientes viven dentro de un `<div className="overflow-x-auto">` para poder deslizarse en el
+celular. Según la especificación de CSS, poner `overflow-x: auto` con `overflow-y: visible` **fuerza
+`overflow-y` a `auto` también**: el contenedor recorta arriba, y cualquier cosa dibujada por encima
+de la lista desaparece. Por eso el efecto sí se veía en Inventario GPS y en Finanzas —que no llevan
+esa envoltura— y no en las dos que Rodrigo señaló. Los cuatro contenedores llevan ahora `pt-3 pb-1`,
+que es la holgura mínima medida: **16 px sobre la pastilla**, y el halo pide ~15.
+
+Verificado: la barrita mide 3×32 px en `rgb(0,192,75)` y el halo 48×18 px al 45 % con `blur(7px)`,
+ambos presentes en el CSS compilado; al cambiar de pestaña la pastilla viaja de `x=4px/w=157px` a
+`x=161px/w=229px` con la luz encima; hay exactamente una luz por lista y no intercepta clics.
+
+### Añadido: por qué la pastilla «se teletransportaba» — y la excepción que se acordó
+
+Rodrigo reportó que la pastilla saltaba de una pestaña a otra sin recorrido. **No era el código.**
+Medido con el navegador emulando las dos configuraciones, sobre una copia exacta de
+`MaintenancePage` (con `useFiltroEnUrl`, para descartar también que el cambio de URL remontara la
+lista):
+
+| `prefers-reduced-motion` | duración | recorrido de la pastilla |
+|---|---|---|
+| `no-preference` | 200 ms | 4 px → **126** → 161 (se desliza) |
+| `reduce` | 0,00001 s | 4 px → **161** → 161 (salta) |
+
+Su Windows tiene apagados los efectos de animación, y desde la fase 10 la app respeta esa
+preferencia con un bloque `@media (prefers-reduced-motion: reduce)` que aplasta todas las
+transiciones. O sea: la app hacía exactamente lo que se le pidió en el paso 24. De paso, eso también
+explica que las animaciones de los diálogos le salieran instantáneas.
+
+**Decisión, consultada con él:** se añade una segunda excepción a ese bloque —la primera es el
+spinner— para que la pastilla siga viajando aunque el sistema pida reducir movimiento.
+
+- *A favor:* es un recorrido corto, horizontal, de 200 ms; no es un desplazamiento de página ni un
+  parallax, que es lo que de verdad provoca mareo. Sin él, el indicador salta y no se entiende de
+  dónde a dónde fue.
+- *En contra, y queda escrito:* le quita el control a quien apaga el movimiento a propósito. Si
+  alguien del equipo lo reporta, se borran cuatro líneas de `index.css` y la preferencia vuelve a
+  mandar.
+
+Verificado que la excepción es **estrecha**: con `reduce` activo la pastilla mide 0,2 s, pero la
+transición propia de los botones de pestaña sigue en 0,00001 s. Lo demás sigue congelado.
+
+---
+
+## 9.29 · La app se ve igual en todas las máquinas (Paso 30)
+
+**Petición:** «que se vea en general en cualquier página que haya o donde se use, independientemente
+de mis animaciones de Windows y demás, que yo y los demás lo veamos igual como se está diseñando».
+
+### Qué existía
+
+Desde la fase 10 el proyecto respetaba `prefers-reduced-motion` con un bloque que aplastaba **todas**
+las transiciones y animaciones. Quien tuviera apagados los «efectos de animación» de Windows —cosa
+muy común, y no siempre a propósito— recibía una versión distinta de la app: la pastilla de las
+pestañas saltando, los diálogos apareciendo de golpe, el resplandor sin transición. Eso hacía
+imposible revisar un diseño en equipo, porque dos personas veían dos apps distintas. Es exactamente
+lo que le pasó a Rodrigo en el paso 29.
+
+Además la preferencia se leía en **dos** lugares: el bloque CSS y `src/utils/movimiento.ts`, que
+decide el `behavior` del `scrollIntoView` al saltar a un campo con error. Cambiar solo uno habría
+dejado la app a medias.
+
+### Qué se hizo
+
+Un **interruptor único**, una clase en el `<html>`:
+
+| | Comportamiento |
+|---|---|
+| `<html>` (por omisión) | Todo el equipo ve lo mismo: animaciones, transiciones y scroll suave, sin importar el ajuste del sistema |
+| `<html class="movimiento-del-sistema">` | La app vuelve a respetar la preferencia de cada quien |
+
+Las reglas de accesibilidad **no se borraron**: siguen completas en `index.css`, solo que detrás de
+ese selector. `movimiento.ts` lee la misma clase, así que CSS y JavaScript no se pueden
+desincronizar — es un solo lugar el que decide.
+
+### El costo, escrito a propósito
+
+`prefers-reduced-motion` existe porque a algunas personas el movimiento les provoca síntomas reales
+—mareo, migraña, vértigo—, no porque les guste menos. Al ignorarla por omisión, la app deja de darles
+esa salida. **Lo más pesado del proyecto en ese sentido está en el Login:** las órbitas infinitas, el
+`animate-ping` del logo y el barrido de 4 s, que ahora corren siempre y en bucle. Si alguien del
+equipo lo reporta, se marca el `<html>` con la clase y todo vuelve atrás sin tocar una regla.
+
+### Verificación
+
+Medido con el navegador emulando **la configuración de Rodrigo** (`prefers-reduced-motion: reduce`)
+en los dos modos:
+
+| | Pastilla | Animación del diálogo | Scroll (JS) |
+|---|---|---|---|
+| Por omisión | se desliza | 0,15 s | `smooth` |
+| Con el interruptor | se desliza (excepción del paso 29) | 0,00001 s | `auto` |
+
+`tsc` limpio en contenedor y equipo, `build` ✓, `oxlint` 27 avisos sin novedades. Comprobado también
+en el CSS compilado que **no queda ninguna regla de `prefers-reduced-motion` suelta**: las tres van
+detrás de `.movimiento-del-sistema`.
+
+---
+
+## 9.30 · Leer la etiqueta del GPS con una sola foto (Paso 31)
+
+**Petición:** «en inventario de GPS quiero que se pueda escanear los tipos de GPS que hay… quiero que
+se pueda escanear absolutamente todo con una simple foto».
+
+### Qué existía
+
+Tres piezas sueltas que ya hacían la mitad del trabajo: `plateOcrService` e `ineOcrService`, que leen
+una foto con Google Cloud Vision usando la misma `VITE_GOOGLE_MAPS_API_KEY`; `compressImageToDataUrl`;
+y el escáner del paso 26, que además de video sabe decodificar un código **desde un archivo**
+(`Html5Qrcode.scanFile`), gratis y sin conexión. El alta de un GPS, en cambio, se tecleaba campo por
+campo mirando una etiqueta grabada con láser en letra de 2 mm. Un IMEI son quince dígitos: es el
+campo más fácil de equivocar del sistema, y equivocarlo es un equipo que nunca reporta.
+
+### Qué se hizo
+
+**`src/services/gpsLabelOcrService.ts`** (nuevo) hace **dos pasadas sobre la misma imagen**:
+
+1. **Código de barras / QR** con `html5-qrcode`. Exacto y sin costo.
+2. **Texto** con Vision (`TEXT_DETECTION`), que es lo que además saca marca, modelo y serie, y lo que
+   salva las etiquetas sin código.
+
+Si las dos dan IMEI, **gana el del código**: un dígito mal leído en el texto pasa desapercibido,
+mientras que un código de barras o no decodifica o decodifica bien. Y el código solo se acepta como
+IMEI si son 15 dígitos — los QR de Teltonika traen uno con el número de serie, y ese no debe acabar
+en el campo del IMEI.
+
+La heurística del texto, campo por campo:
+
+- **IMEI:** todo tramo de 15 dígitos, quitando los espacios que mete el OCR («359231 038 723 145»).
+  Se prefiere el que está pegado a la palabra IMEI —que en las Teltonika va en el renglón de
+  arriba—, luego el que cierra con **Luhn**, y si no, el primero. Luhn se usa para **elegir**, no para
+  rechazar: hay equipos cuya etiqueta trae un IMEI que no cierra y no es asunto nuestro discutirlo.
+- **Serie:** el token pegado a «S/N», que según la marca va antes (Teltonika: «1157933730 S/N»),
+  después, o en el renglón siguiente.
+- **Marca:** se busca el catálogo `MARCAS_GPS` dentro del texto. «Otro» nunca se propone.
+- **Modelo:** primero lo que declara «Model:»; si no, un renglón que sea solo el modelo (el «FMC130»
+  grande); si no, cualquier token con esa forma lejos de la dirección del fabricante. Hizo falta
+  descartar a mano el código postal **«LT-08105»** de la dirección de Teltonika, que calza con la
+  forma de un modelo igual de bien que «FMC130».
+
+En `GpsFormDialog` aparece el botón **«Leer etiqueta»** junto al de la cámara. **Solo llena campos
+vacíos** —lo escrito a mano manda siempre, mismo criterio que el escaneo de INE y `decodeVin`— y
+muestra un aviso con lo que se llenó para que se revise antes de guardar.
+
+### Verificación
+
+- Parser probado **fuera del navegador** contra el texto de cuatro etiquetas, incluida la foto real
+  que mandó Rodrigo:
+
+| Etiqueta | IMEI | Serie | Marca | Modelo |
+|---|---|---|---|---|
+| Teltonika FMC130 (foto real) | 865124072610753 | 1157933730 | Teltonika | FMC130-MCIB0 |
+| Coban (IMEI con espacios) | 359231038723145 | CB2024A9931 | Coban | TK303G |
+| Concox | 862205054239457 | 20240517993 | Concox | GT06N |
+| Sin etiquetas de campo | 865124072610753 | — | — | FMC130 |
+
+- De punta a punta en navegador real: al entregar una foto, el formulario queda con IMEI, marca
+  Teltonika, modelo y serie, y el aviso dice «se llenó IMEI (del código), número de serie, marca,
+  modelo». Capturas a 1280 y 390 px.
+- `tsc` limpio en contenedor y equipo, `build` ✓, `oxlint` 27 avisos, ninguno nuevo.
+
+### Lo que hay que vigilar
+
+- **Vision se cobra por imagen** (mil gratis al mes, después ~1.50 USD/mil). Es la tercera pantalla
+  que la usa.
+- **La llave sigue sin rotar en GCP.** Va en el paquete del navegador, y sumar un tercer uso la
+  expone más: ese pendiente sube de prioridad.
+- La heurística está afinada con **una** etiqueta real (la Teltonika) y tres reconstruidas. Conviene
+  probarla con equipos Coban, Sinotrack y Concox de verdad y ajustar con lo que salga.

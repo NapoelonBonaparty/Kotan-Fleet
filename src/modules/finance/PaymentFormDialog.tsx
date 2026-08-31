@@ -1,12 +1,19 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Loader2, Plus, X } from "lucide-react";
+import { Calendar, DollarSign, Loader2, Plus, Receipt, Save, Wallet, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { CampoError, propsInvalido } from "@/components/common/CampoError";
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
+import {
+  CabeceraDialogo,
+  CampoFormulario,
+  CAMPO_CLS,
+  PieFormulario,
+  SELECT_CLS,
+} from "@/components/common/Formulario";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -266,24 +273,31 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
 
   return (
     <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
-      <DialogContent className="sm:max-w-lg"
+      <DialogContent
+        className="w-[96vw] max-h-[96vh] overflow-y-auto rounded-2xl border-slate-200/90 p-6 shadow-2xl dark:border-slate-800 sm:max-w-2xl sm:rounded-3xl sm:p-7"
         // Al abrir, el foco va al selector de cliente, que es por donde empieza el registro del pago.
         onOpenAutoFocus={(evento) => {
           evento.preventDefault();
           document.getElementById("clienteId")?.focus();
         }}
       >
-        <form onSubmit={handleSubmit} noValidate>
-          <DialogHeader>
-            <DialogTitle>{esEdicion ? "Editar pago" : "Registrar pago"}</DialogTitle>
-            <DialogDescription>
-              {esEdicion ? "Corrige los datos de este pago." : "Registra un cobro y a qué cliente/vehículo(s) corresponde."}
-            </DialogDescription>
-          </DialogHeader>
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <CabeceraDialogo
+            icono={Wallet}
+            titulo={esEdicion ? "Editar pago" : "Registrar pago"}
+            descripcion={
+              esEdicion ? "Corrige los datos de este pago." : "Registra un cobro y a qué cliente/vehículo(s) corresponde."
+            }
+          />
 
-          <div className="grid gap-4 py-4 sm:grid-cols-2">
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label htmlFor="clienteId">Cliente *</Label>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <CampoFormulario
+              etiqueta="Cliente"
+              htmlFor="clienteId"
+              obligatorio
+              error={errores.clienteId}
+              className="sm:col-span-2"
+            >
               <Select value={form.clienteId} onValueChange={(v) => update("clienteId", v)}>
                 <SelectTrigger id="clienteId" {...propsInvalido("clienteId", errores.clienteId)}>
                   <SelectValue placeholder="Selecciona un cliente" />
@@ -297,11 +311,10 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
                   ))}
                 </SelectContent>
               </Select>
-              <CampoError campo="clienteId" mensaje={errores.clienteId} />
-            </div>
+            </CampoFormulario>
 
             <div className="space-y-1.5 sm:col-span-2" id="vehiculoIds" tabIndex={-1} role="group" aria-labelledby="vehiculoIds-label">
-              <Label id="vehiculoIds-label">Vehículos que cubre {form.concepto === "Mensualidad" ? "*" : "(opcional)"}</Label>
+              <Label id="vehiculoIds-label" className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Vehículos que cubre {form.concepto === "Mensualidad" ? "*" : "(opcional)"}</Label>
               {!form.clienteId && <p className="text-xs text-muted-foreground">Primero elige el cliente.</p>}
               {form.clienteId && vehiculosDelCliente.length === 0 && (
                 <p className="text-xs text-muted-foreground">Este cliente no tiene vehículos registrados.</p>
@@ -336,10 +349,12 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <Label htmlFor="concepto">Concepto</Label>
+            <CampoFormulario
+              etiqueta="Concepto"
+              htmlFor="concepto"
+            >
               <Select value={form.concepto} onValueChange={(v) => onConceptoChange(v as ConceptoPago)}>
-                <SelectTrigger id="concepto">
+                <SelectTrigger id="concepto" className={SELECT_CLS}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -350,12 +365,14 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </CampoFormulario>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="metodoPago">Método de pago</Label>
+            <CampoFormulario
+              etiqueta="Método de pago"
+              htmlFor="metodoPago"
+            >
               <Select value={form.metodoPago} onValueChange={(v) => update("metodoPago", v as MetodoPago)}>
-                <SelectTrigger id="metodoPago">
+                <SelectTrigger id="metodoPago" className={SELECT_CLS}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -366,11 +383,11 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </CampoFormulario>
 
             {form.concepto === "Mensualidad" && (
               <div className="space-y-1.5 sm:col-span-2" id="periodos" tabIndex={-1} role="group" aria-labelledby="periodos-label">
-                <Label id="periodos-label">Meses que cubre este pago *</Label>
+                <Label id="periodos-label" className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Meses que cubre este pago *</Label>
                 <div className="space-y-2">
                   {form.periodos.map((periodo, i) => (
                     <div key={i} className="flex items-center gap-2">
@@ -380,7 +397,7 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
                         max={topeMes}
                         onChange={(e) => actualizarPeriodo(i, e.target.value)}
                         {...propsInvalido("periodos", errores.periodos)}
-                      />
+                       className={CAMPO_CLS} />
                       {form.periodos.length > 1 && (
                         <Button type="button" variant="ghost" size="icon" onClick={() => quitarPeriodo(i)}>
                           <X className="h-4 w-4" />
@@ -398,11 +415,17 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <Label htmlFor="monto">Monto (MXN) *</Label>
+            <CampoFormulario
+              etiqueta="Monto (MXN)"
+              htmlFor="monto"
+              icono={DollarSign}
+              obligatorio
+              error={errores.monto}
+            >
               <Input
                 id="monto"
                 type="number"
+                inputMode="decimal"
                 min={0}
                 step="0.01"
                 value={form.monto || ""}
@@ -411,12 +434,16 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
                   update("monto", Number(e.target.value));
                 }}
                 {...propsInvalido("monto", errores.monto)}
-              />
-              <CampoError campo="monto" mensaje={errores.monto} />
-            </div>
+               className={CAMPO_CLS} />
+            </CampoFormulario>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="fechaPago">Fecha de pago *</Label>
+            <CampoFormulario
+              etiqueta="Fecha de pago"
+              htmlFor="fechaPago"
+              icono={Calendar}
+              obligatorio
+              error={errores.fechaPago}
+            >
               <Input
                 id="fechaPago"
                 type="date"
@@ -424,30 +451,36 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
                 max={topeFecha}
                 onChange={(e) => update("fechaPagoStr", e.target.value)}
                 {...propsInvalido("fechaPago", errores.fechaPago)}
-              />
-              <CampoError campo="fechaPago" mensaje={errores.fechaPago} />
-            </div>
+               className={CAMPO_CLS} />
+            </CampoFormulario>
 
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label htmlFor="referencia">Referencia (folio, transferencia, etc.)</Label>
-              <Input id="referencia" value={form.referencia} onChange={(e) => update("referencia", e.target.value)} />
-            </div>
+            <CampoFormulario
+              etiqueta="Referencia (folio, transferencia, etc.)"
+              htmlFor="referencia"
+              icono={Receipt}
+              className="sm:col-span-2"
+            >
+              <Input id="referencia" autoComplete="off" value={form.referencia} onChange={(e) => update("referencia", e.target.value)}  className={CAMPO_CLS} />
+            </CampoFormulario>
 
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label htmlFor="notas">Notas</Label>
-              <Textarea id="notas" value={form.notas} onChange={(e) => update("notas", e.target.value)} rows={2} />
-            </div>
+            <CampoFormulario
+              etiqueta="Notas"
+              htmlFor="notas"
+              className="sm:col-span-2"
+            >
+              <Textarea id="notas" value={form.notas} onChange={(e) => update("notas", e.target.value)} rows={2}  className={CAMPO_CLS} />
+            </CampoFormulario>
           </div>
 
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={guardando}>
+          <PieFormulario>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={guardando} className="h-10 rounded-xl px-4 text-xs font-medium">
               Cancelar
             </Button>
-            <Button type="submit" disabled={guardando}>
-              {guardando && <Loader2 className="h-4 w-4 animate-spin" />}
+            <Button type="submit" disabled={guardando} className="h-10 gap-2 rounded-xl px-5 text-xs font-semibold">
+              {guardando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
               {esEdicion ? "Guardar cambios" : "Registrar pago"}
             </Button>
-          </DialogFooter>
+          </PieFormulario>
         </form>
       </DialogContent>
 

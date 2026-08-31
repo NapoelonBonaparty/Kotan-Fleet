@@ -1,13 +1,22 @@
 import { useEffect, useState } from "react";
-import { Edit3, Save } from "lucide-react";
+import { Barcode, Edit3, Save, Tag } from "lucide-react";
 
-import { CampoError, propsInvalido } from "@/components/common/CampoError";
+import { propsInvalido } from "@/components/common/CampoError";
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
+import {
+  CabeceraDialogo,
+  CampoFormulario,
+  CAMPO_CLS,
+  CAMPO_CON_ICONO_CLS,
+  CAMPO_ERROR_CLS,
+  PieFormulario,
+  SELECT_CLS,
+} from "@/components/common/Formulario";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 import { useCierreSeguro } from "@/hooks/useCierreSeguro";
 import { useErroresCampo } from "@/hooks/useErroresCampo";
 import { MARCAS_GPS, type MarcaGPS } from "@/types";
@@ -66,24 +75,27 @@ export function BatchRowEditDialog({ open, onOpenChange, row, onSave }: BatchRow
 
   return (
     <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <div className="flex items-center gap-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <Edit3 className="h-5 w-5" />
-            </div>
-            <div>
-              <DialogTitle>Editar Lectura de Lote</DialogTitle>
-              <DialogDescription>Corrige el código escaneado o asigna una marca/modelo específica.</DialogDescription>
-            </div>
-          </div>
-        </DialogHeader>
+      <DialogContent
+        className="w-[96vw] max-h-[96vh] overflow-y-auto rounded-2xl border-slate-200/90 p-6 shadow-2xl dark:border-slate-800 sm:max-w-lg sm:rounded-3xl sm:p-7"
+        onOpenAutoFocus={(evento) => {
+          evento.preventDefault();
+          document.getElementById("edit-batch-imei")?.focus();
+        }}
+      >
+        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <CabeceraDialogo
+            icono={Edit3}
+            titulo="Editar lectura de lote"
+            descripcion="Corrige el código escaneado o asigna una marca/modelo específica."
+          />
 
-        <form onSubmit={handleSubmit} className="space-y-4 pt-2" noValidate>
-          <div className="space-y-1.5">
-            <Label htmlFor="edit-batch-imei" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              IMEI / Identificador
-            </Label>
+          <CampoFormulario
+            etiqueta="IMEI / Identificador"
+            htmlFor="edit-batch-imei"
+            icono={Barcode}
+            obligatorio
+            error={errores["edit-batch-imei"]}
+          >
             <Input
               id="edit-batch-imei"
               value={imei}
@@ -91,23 +103,19 @@ export function BatchRowEditDialog({ open, onOpenChange, row, onSave }: BatchRow
                 limpiar("edit-batch-imei");
                 setImei(e.target.value);
               }}
-              className="font-mono"
+              className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS, "font-mono", errores["edit-batch-imei"] && CAMPO_ERROR_CLS)}
               autoComplete="off"
               autoCorrect="off"
               autoCapitalize="characters"
               spellCheck={false}
               {...propsInvalido("edit-batch-imei", errores["edit-batch-imei"])}
             />
-            <CampoError campo="edit-batch-imei" mensaje={errores["edit-batch-imei"]} />
-          </div>
+          </CampoFormulario>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="loteMarca" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Marca
-              </Label>
+            <CampoFormulario etiqueta="Marca" htmlFor="loteMarca">
               <Select value={marcaSelect} onValueChange={(v) => setMarcaSelect(v as MarcaGPS)}>
-                <SelectTrigger id="loteMarca">
+                <SelectTrigger id="loteMarca" className={SELECT_CLS}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -118,30 +126,38 @@ export function BatchRowEditDialog({ open, onOpenChange, row, onSave }: BatchRow
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </CampoFormulario>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="edit-batch-model" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Modelo / Detalle
-              </Label>
+            <CampoFormulario etiqueta="Modelo / Detalle" htmlFor="edit-batch-model" icono={Tag}>
               <Input
                 id="edit-batch-model"
                 value={modeloDetalle}
                 onChange={(e) => setModeloDetalle(e.target.value)}
                 placeholder="Ej. TK-303G"
+                autoComplete="off"
+                className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS)}
               />
-            </div>
+            </CampoFormulario>
           </div>
 
-          <DialogFooter className="pt-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+          <PieFormulario>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              className="h-10 rounded-xl px-4 text-xs font-medium"
+            >
               Cancelar
             </Button>
-            <Button type="submit" disabled={!imei.trim()}>
+            <Button
+              type="submit"
+              disabled={!imei.trim()}
+              className="h-10 gap-2 rounded-xl px-5 text-xs font-semibold"
+            >
               <Save className="h-4 w-4" />
               Aplicar a la fila
             </Button>
-          </DialogFooter>
+          </PieFormulario>
         </form>
       </DialogContent>
 

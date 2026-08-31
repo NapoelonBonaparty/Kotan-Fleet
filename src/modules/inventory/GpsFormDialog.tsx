@@ -1,14 +1,24 @@
-import { useEffect, useState } from "react";
-import { Camera, Loader2, Radio, Save } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Barcode, Camera, CheckCircle2, CreditCard, Cpu, Hash, Loader2, Radio, ScanLine, Save, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
+import {
+  CabeceraDialogo,
+  CampoFormulario,
+  CAMPO_CLS,
+  CAMPO_CON_ICONO_CLS,
+  PieFormulario,
+  SeccionFormulario,
+  SELECT_CLS,
+} from "@/components/common/Formulario";
 import { CamaraEscaner } from "@/components/scanner/CamaraEscaner";
 import { hayCamaraDisponible } from "@/utils/camara";
+import { leerEtiquetaGps } from "@/services/gpsLabelOcrService";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { actualizarDispositivoGps, crearDispositivoGps, imeiExists } from "@/services/gpsService";
 import { listarStaffActivo } from "@/services/usuarioService";
@@ -32,6 +42,10 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
 
   const [imei, setImei] = useState("");
   const [camaraAbierta, setCamaraAbierta] = useState(false);
+  const etiquetaInputRef = useRef<HTMLInputElement>(null);
+  const [leyendoEtiqueta, setLeyendoEtiqueta] = useState(false);
+  /** Qué campos acaba de llenar la foto. Se muestra un momento para que se revisen. */
+  const [camposDeEtiqueta, setCamposDeEtiqueta] = useState<string[] | null>(null);
   const [marcaSelect, setMarcaSelect] = useState<string>("Coban");
   const [modeloDetalle, setModeloDetalle] = useState("");
   const [numeroSerie, setNumeroSerie] = useState("");
@@ -51,6 +65,7 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
   useEffect(() => {
     if (!open) return;
     setTocado(false);
+    setCamposDeEtiqueta(null);
 
     listarStaffActivo().then(setStaff).catch(console.error);
 
@@ -84,6 +99,49 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
       setTecnicoId("");
     }
   }, [open, gps]);
+
+  /**
+   * Una foto de la etiqueta llena lo que pueda. REGLA: solo toca campos VACÍOS — lo que la persona
+   * ya escribió a mano manda siempre, igual que en el escaneo de INE y en `decodeVin`.
+   */
+  async function manejarFotoEtiqueta(file: File) {
+    setLeyendoEtiqueta(true);
+    setCamposDeEtiqueta(null);
+    try {
+      const { campos, origenImei } = await leerEtiquetaGps(file);
+      const llenados: string[] = [];
+
+      if (campos.imei && !imei.trim()) {
+        setImei(campos.imei);
+        llenados.push(origenImei === "codigo" ? "IMEI (del código)" : "IMEI");
+      }
+      if (campos.numeroSerie && !numeroSerie.trim()) {
+        setNumeroSerie(campos.numeroSerie);
+        llenados.push("número de serie");
+      }
+      // La marca solo se cambia si sigue en el valor por omisión: si ya la eligieron, se respeta.
+      if (campos.marca && marcaSelect === "Coban" && !modeloDetalle.trim()) {
+        setMarcaSelect(campos.marca);
+        llenados.push("marca");
+      }
+      if (campos.modelo && !modeloDetalle.trim()) {
+        setModeloDetalle(campos.modelo);
+        llenados.push("modelo");
+      }
+
+      if (llenados.length === 0) {
+        toast.error("No pude leer datos nuevos de esa foto. Acerca más la etiqueta o captúralos a mano.");
+        return;
+      }
+      setTocado(true);
+      setCamposDeEtiqueta(llenados);
+    } catch (error) {
+      console.error(error);
+      toast.error(error instanceof Error ? error.message : "No se pudo leer la etiqueta. Puedes capturar los datos a mano.");
+    } finally {
+      setLeyendoEtiqueta(false);
+    }
+  }
 
   async function handleGuardar(e: React.FormEvent) {
     e.preventDefault();
@@ -156,64 +214,103 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
 
   return (
     <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <div className="flex items-center gap-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <Radio className="h-5 w-5" />
-            </div>
-            <div>
-              <DialogTitle>{isEditing ? "Editar Dispositivo GPS" : "Registrar Nuevo GPS"}</DialogTitle>
-              <DialogDescription>
-                {isEditing ? "Actualiza los datos técnicos o de SIM del rastreador." : "Ingreso individual al inventario general."}
-              </DialogDescription>
-            </div>
-          </div>
-        </DialogHeader>
-
-        <form onSubmit={handleGuardar} onInput={() => setTocado(true)} className="space-y-4 pt-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="gps-imei" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              IMEI / Identificador del GPS <span className="text-destructive">*</span>
-            </Label>
-            <div className="flex gap-2">
-              <Input
-                id="gps-imei"
-                value={imei}
-                onChange={(e) => setImei(e.target.value)}
-                placeholder="Ej. 865123045678901 o serie"
-                className="flex-1 font-mono"
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="characters"
-                spellCheck={false}
-                required
-                autoFocus
-              />
-              {/* Dar de alta un equipo suelto también pasa en campo, no solo en el mostrador. */}
-              {hayCamaraDisponible() && (
+      <DialogContent
+        className="w-[96vw] max-h-[96vh] overflow-y-auto rounded-2xl border-slate-200/90 p-6 shadow-2xl dark:border-slate-800 sm:max-w-2xl sm:rounded-3xl sm:p-7"
+        onOpenAutoFocus={(evento) => {
+          evento.preventDefault();
+          document.getElementById("gps-imei")?.focus();
+        }}
+      >
+        <form onSubmit={handleGuardar} onInput={() => setTocado(true)} className="space-y-4">
+          <CabeceraDialogo
+            icono={Radio}
+            titulo={isEditing ? "Editar dispositivo GPS" : "Registrar nuevo GPS"}
+            descripcion={
+              isEditing ? "Actualiza los datos técnicos o de SIM del rastreador." : "Ingreso individual al inventario general."
+            }
+            accion={
+              <>
                 <Button
                   type="button"
                   variant="outline"
-                  size="icon"
-                  className="shrink-0"
-                  onClick={() => setCamaraAbierta(true)}
-                  aria-label="Escanear el IMEI con la cámara"
-                  title="Escanear con la cámara"
+                  size="sm"
+                  className="h-10 gap-1.5 rounded-xl text-xs font-medium"
+                  disabled={leyendoEtiqueta}
+                  onClick={() => etiquetaInputRef.current?.click()}
+                  aria-label="Leer la etiqueta del equipo desde una foto"
                 >
-                  <Camera className="h-4 w-4" />
+                  {leyendoEtiqueta ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanLine className="h-4 w-4" />}
+                  <span>{leyendoEtiqueta ? "Leyendo…" : "Leer etiqueta"}</span>
                 </Button>
-              )}
+                {hayCamaraDisponible() && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-10 gap-1.5 rounded-xl text-xs font-medium"
+                    onClick={() => setCamaraAbierta(true)}
+                    aria-label="Escanear el IMEI con la cámara"
+                  >
+                    <Camera className="h-4 w-4" />
+                    <span className="hidden sm:inline">Escanear IMEI</span>
+                    <span className="sm:hidden">IMEI</span>
+                  </Button>
+                )}
+              </>
+            }
+          />
+
+          {/* `capture="environment"` hace que el celular abra directo la cámara trasera. */}
+          <input
+            ref={etiquetaInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void manejarFotoEtiqueta(file);
+            }}
+          />
+
+          {camposDeEtiqueta && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-2 text-xs font-medium text-primary animate-in fade-in slide-in-from-top-1 duration-normal ease-out"
+            >
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Etiqueta leída: se llenó {camposDeEtiqueta.join(", ")}. Revisa los datos antes de guardar.
+              </span>
             </div>
-          </div>
+          )}
+
+          <CampoFormulario etiqueta="IMEI / Identificador del GPS" htmlFor="gps-imei" icono={Barcode} obligatorio>
+            <Input
+              id="gps-imei"
+              value={imei}
+              onChange={(e) => setImei(e.target.value)}
+              placeholder="Ej. 865123045678901 o serie"
+              className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS, "font-mono")}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              required
+            />
+          </CampoFormulario>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="gpsMarca" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Marca
-              </Label>
-              <Select value={marcaSelect} onValueChange={(v) => { setTocado(true); setMarcaSelect(v); }}>
-                <SelectTrigger id="gpsMarca">
+            <CampoFormulario etiqueta="Marca" htmlFor="gpsMarca">
+              <Select
+                value={marcaSelect}
+                onValueChange={(v) => {
+                  setTocado(true);
+                  setMarcaSelect(v);
+                }}
+              >
+                <SelectTrigger id="gpsMarca" className={SELECT_CLS}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -224,40 +321,44 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </CampoFormulario>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="gps-modelo" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Modelo / Detalle
-              </Label>
+            <CampoFormulario etiqueta="Modelo / Detalle" htmlFor="gps-modelo" icono={Cpu}>
               <Input
                 id="gps-modelo"
                 value={modeloDetalle}
                 onChange={(e) => setModeloDetalle(e.target.value)}
                 placeholder="Ej. TK-303G / FMB920"
+                className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS)}
+                autoComplete="off"
               />
-            </div>
+            </CampoFormulario>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="gps-serie" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Número de Serie (S/N)
-              </Label>
+            <CampoFormulario etiqueta="Número de serie (S/N)" htmlFor="gps-serie" icono={Hash}>
               <Input
                 id="gps-serie"
                 value={numeroSerie}
                 onChange={(e) => setNumeroSerie(e.target.value)}
                 placeholder="Opcional"
+                className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS, "font-mono")}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="characters"
+                spellCheck={false}
               />
-            </div>
+            </CampoFormulario>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="gpsTecnico" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Técnico / Responsable
-              </Label>
-              <Select value={tecnicoId || "NINGUNO"} onValueChange={(v) => { setTocado(true); setTecnicoId(v === "NINGUNO" ? "" : v); }}>
-                <SelectTrigger id="gpsTecnico">
+            <CampoFormulario etiqueta="Técnico / Responsable" htmlFor="gpsTecnico">
+              <Select
+                value={tecnicoId || "NINGUNO"}
+                onValueChange={(v) => {
+                  setTocado(true);
+                  setTecnicoId(v === "NINGUNO" ? "" : v);
+                }}
+              >
+                <SelectTrigger id="gpsTecnico" className={SELECT_CLS}>
                   <SelectValue placeholder="Sin asignar" />
                 </SelectTrigger>
                 <SelectContent>
@@ -269,18 +370,12 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </CampoFormulario>
           </div>
 
-          {/* Sección de Conectividad SIM */}
-          <div className="rounded-lg border bg-muted/30 p-3 space-y-3">
-            <p className="text-xs font-bold text-foreground">Conectividad celular (SIM Card)</p>
-
+          <SeccionFormulario titulo="Conectividad celular (SIM)" descripcion="Solo si el equipo lleva chip propio.">
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="gps-sim" className="text-xs font-semibold text-muted-foreground">
-                  Número de SIM (Línea)
-                </Label>
+              <CampoFormulario etiqueta="Número de SIM (línea)" htmlFor="gps-sim" icono={Smartphone}>
                 <Input
                   id="gps-sim"
                   type="tel"
@@ -288,15 +383,20 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
                   value={simCardNumero}
                   onChange={(e) => setSimCardNumero(e.target.value)}
                   placeholder="Ej. 9631234567"
+                  className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS)}
+                  autoComplete="off"
                 />
-              </div>
+              </CampoFormulario>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="simCarrier" className="text-xs font-semibold text-muted-foreground">
-                  Compañía / Operador
-                </Label>
-                <Select value={simCarrier} onValueChange={(v) => { setTocado(true); setSimCarrier(v as SimCarrier | "NINGUNO"); }}>
-                  <SelectTrigger id="simCarrier">
+              <CampoFormulario etiqueta="Compañía / Operador" htmlFor="simCarrier">
+                <Select
+                  value={simCarrier}
+                  onValueChange={(v) => {
+                    setTocado(true);
+                    setSimCarrier(v as SimCarrier | "NINGUNO");
+                  }}
+                >
+                  <SelectTrigger id="simCarrier" className={SELECT_CLS}>
                     <SelectValue placeholder="Sin operador" />
                   </SelectTrigger>
                   <SelectContent>
@@ -308,13 +408,15 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
+              </CampoFormulario>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="gps-iccid" className="text-xs font-semibold text-muted-foreground">
-                ICCID del chip SIM
-              </Label>
+            <CampoFormulario
+              etiqueta="ICCID del chip SIM"
+              htmlFor="gps-iccid"
+              icono={CreditCard}
+              ayuda="Los 19 o 20 dígitos impresos en el chip."
+            >
               <Input
                 id="gps-iccid"
                 inputMode="numeric"
@@ -323,18 +425,21 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
                 value={simIccid}
                 onChange={(e) => setSimIccid(e.target.value)}
                 placeholder="Ej. 89520200000000000000"
-                className="font-mono text-xs"
+                className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS, "font-mono text-xs")}
               />
-            </div>
-          </div>
+            </CampoFormulario>
+          </SeccionFormulario>
 
           {isEditing && !gps.vehiculoId && (
-            <div className="space-y-1.5">
-              <Label htmlFor="gpsEstatus" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Estatus del GPS
-              </Label>
-              <Select value={estatus} onValueChange={(v) => { setTocado(true); setEstatus(v as EstatusGPS); }}>
-                <SelectTrigger id="gpsEstatus">
+            <CampoFormulario etiqueta="Estatus del GPS" htmlFor="gpsEstatus">
+              <Select
+                value={estatus}
+                onValueChange={(v) => {
+                  setTocado(true);
+                  setEstatus(v as EstatusGPS);
+                }}
+              >
+                <SelectTrigger id="gpsEstatus" className={SELECT_CLS}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -345,18 +450,24 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </CampoFormulario>
           )}
 
-          <DialogFooter className="pt-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={guardando}>
+          <PieFormulario>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={guardando}
+              className="h-10 rounded-xl px-4 text-xs font-medium"
+            >
               Cancelar
             </Button>
-            <Button type="submit" disabled={guardando}>
+            <Button type="submit" disabled={guardando} className="h-10 gap-2 rounded-xl px-5 text-xs font-semibold">
               {guardando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
               {isEditing ? "Guardar cambios" : "Registrar GPS"}
             </Button>
-          </DialogFooter>
+          </PieFormulario>
         </form>
       </DialogContent>
 

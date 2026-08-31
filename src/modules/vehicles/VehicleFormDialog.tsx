@@ -1,13 +1,21 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { Camera, ImagePlus, Loader2 } from "lucide-react";
+import { Calendar, CalendarClock, Camera, Car, DollarSign, Fingerprint, Gauge, Hash, ImagePlus, Loader2, Palette, Save } from "lucide-react";
 import { toast } from "sonner";
 
-import { CampoError, propsInvalido } from "@/components/common/CampoError";
+import { propsInvalido } from "@/components/common/CampoError";
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
+import {
+  CabeceraDialogo,
+  CampoFormulario,
+  CAMPO_CLS,
+  PieFormulario,
+  SELECT_CLS,
+  SeccionFormulario,
+} from "@/components/common/Formulario";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/context/AuthContext";
 import { useCierreSeguro } from "@/hooks/useCierreSeguro";
@@ -26,6 +34,22 @@ import { TIPO_VEHICULO_LABELS, TIPOS_VEHICULO } from "@/types";
 import type { Cliente, EstatusVehiculo, TipoVehiculo, Vehiculo } from "@/types";
 
 const ANIO_ACTUAL = new Date().getFullYear();
+
+/** Sugerencias del campo «Color». No es una lista cerrada: el campo sigue admitiendo lo que sea. */
+const COLORES_VEHICULO = [
+  "Blanco",
+  "Negro",
+  "Gris",
+  "Plata",
+  "Rojo",
+  "Azul",
+  "Verde",
+  "Beige",
+  "Café",
+  "Amarillo",
+  "Naranja",
+  "Vino",
+] as const;
 
 const GRUPOS_EVIDENCIAS_VEHICULO: GrupoEvidencia[] = [
   { tipo: "Placa", etiqueta: "Placa", icono: Camera },
@@ -322,35 +346,45 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
   return (
     <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
       <DialogContent
+        className="w-[96vw] max-h-[96vh] overflow-y-auto rounded-2xl border-slate-200/90 p-6 shadow-2xl dark:border-slate-800 sm:max-w-2xl sm:rounded-3xl sm:p-7"
         // Al abrir, el foco va al primer campo real y no al botón de cerrar: quien captura empieza escribiendo.
         onOpenAutoFocus={(evento) => {
           evento.preventDefault();
           document.getElementById("placas")?.focus();
         }}
       >
-        <form onSubmit={handleSubmit} noValidate>
-          <DialogHeader>
-            <DialogTitle>{esEdicion ? "Editar vehículo" : vehiculoCreadoId ? "Vehículo creado" : "Nuevo vehículo"}</DialogTitle>
-            <DialogDescription>
-              {esEdicion
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <CabeceraDialogo
+            icono={Car}
+            titulo={esEdicion ? "Editar vehículo" : vehiculoCreadoId ? "Vehículo creado" : "Nuevo vehículo"}
+            descripcion={
+              esEdicion
                 ? "Actualiza los datos del vehículo."
                 : vehiculoCreadoId
                   ? "Agrega más fotos si las necesitas, y cierra cuando termines."
-                  : "El GPS se asigna después de crear el vehículo, desde su fila en la tabla."}
-            </DialogDescription>
-          </DialogHeader>
+                  : "El GPS se asigna después de crear el vehículo, desde su fila en la tabla."
+            }
+          />
 
-          <div className="grid gap-4 py-4">
+          <div className="grid gap-4">
             <fieldset disabled={!!vehiculoCreadoId} className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="placas">Placas *</Label>
+              <CampoFormulario
+                etiqueta="Placas"
+                htmlFor="placas"
+                obligatorio
+                error={errores.placas}
+              >
                 <div className="flex gap-2">
                   <Input
                     id="placas"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
                     value={form.placas}
                     onChange={(e) => update("placas", e.target.value.toUpperCase())}
                     placeholder="ABC1234"
-                    className="flex-1 uppercase"
+                    className={cn(CAMPO_CLS, "flex-1 uppercase")}
                     {...propsInvalido("placas", errores.placas)}
                   />
                   <Button
@@ -365,17 +399,23 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                   </Button>
                 </div>
                 <input ref={placaInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={onPlacaFotoChange} />
-                <CampoError campo="placas" mensaje={errores.placas} />
                 <p className="text-xs text-muted-foreground">Puedes tomarle una foto a la placa para intentar leerla — siempre revisa el resultado.</p>
-              </div>
+              </CampoFormulario>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="numeroEconomico">Número económico</Label>
-                <Input id="numeroEconomico" value={form.numeroEconomico} onChange={(e) => update("numeroEconomico", e.target.value)} />
-              </div>
+              <CampoFormulario
+                etiqueta="Número económico"
+                htmlFor="numeroEconomico"
+                icono={Hash}
+              >
+                <Input id="numeroEconomico" autoComplete="off" value={form.numeroEconomico} onChange={(e) => update("numeroEconomico", e.target.value)}  className={CAMPO_CLS} />
+              </CampoFormulario>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="marca">Marca *</Label>
+              <CampoFormulario
+                etiqueta="Marca"
+                htmlFor="marca"
+                obligatorio
+                error={errores.marca}
+              >
                 <Select value={marcaSeleccion} onValueChange={onMarcaSeleccionChange}>
                   <SelectTrigger id="marca" {...propsInvalido("marca", errores.marca)}>
                     <SelectValue placeholder="Selecciona una marca" />
@@ -394,14 +434,17 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                     value={marcaPersonalizada}
                     onChange={(e) => onMarcaPersonalizadaChange(e.target.value)}
                     placeholder="Escribe la marca"
-                    className="mt-1.5"
+                    className={cn(CAMPO_CLS, "mt-1.5")}
                   />
                 )}
-                <CampoError campo="marca" mensaje={errores.marca} />
-              </div>
+              </CampoFormulario>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="modelo">Modelo *</Label>
+              <CampoFormulario
+                etiqueta="Modelo"
+                htmlFor="modelo"
+                obligatorio
+                error={errores.modelo}
+              >
                 {marcaSeleccion && marcaSeleccion !== MARCA_OTRA ? (
                   <>
                     <Select value={modeloSeleccion} onValueChange={onModeloSeleccionChange}>
@@ -422,7 +465,7 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                         value={modeloPersonalizada}
                         onChange={(e) => onModeloPersonalizadaChange(e.target.value)}
                         placeholder="Escribe el modelo"
-                        className="mt-1.5"
+                        className={cn(CAMPO_CLS, "mt-1.5")}
                       />
                     )}
                   </>
@@ -434,16 +477,20 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                     placeholder={marcaSeleccion ? "Escribe el modelo" : "Primero elige la marca"}
                     disabled={!marcaSeleccion}
                     {...propsInvalido("modelo", errores.modelo)}
-                  />
+                   className={CAMPO_CLS} />
                 )}
-                <CampoError campo="modelo" mensaje={errores.modelo} />
-              </div>
+              </CampoFormulario>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="anio">Año</Label>
+              <CampoFormulario
+                etiqueta="Año"
+                htmlFor="anio"
+                icono={Calendar}
+                error={errores.anio}
+              >
                 <Input
                   id="anio"
                   type="number"
+                  inputMode="numeric"
                   // Antes era `Number(e.target.value)`: al borrar el contenido, Number("") es 0 y el
                   // campo volvía a pintar literalmente «0». El de kilometraje, dos secciones abajo,
                   // ya lo hacía bien — es el patrón que se copió.
@@ -452,19 +499,36 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                   min={1980}
                   max={ANIO_ACTUAL + 1}
                   {...propsInvalido("anio", errores.anio)}
+                 className={CAMPO_CLS} />
+              </CampoFormulario>
+
+              <CampoFormulario
+                etiqueta="Color"
+                htmlFor="color"
+                icono={Palette}
+              >
+                <Input
+                  id="color"
+                  list="colores-vehiculo"
+                  autoComplete="off"
+                  value={form.color}
+                  onChange={(e) => update("color", e.target.value)}
+                  placeholder="Ej. Blanco"
+                  className={CAMPO_CLS}
                 />
-                <CampoError campo="anio" mensaje={errores.anio} />
-              </div>
+                <datalist id="colores-vehiculo">
+                  {COLORES_VEHICULO.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+              </CampoFormulario>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="color">Color</Label>
-                <Input id="color" value={form.color} onChange={(e) => update("color", e.target.value)} />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="tipoVehiculo">Tipo de vehículo</Label>
+              <CampoFormulario
+                etiqueta="Tipo de vehículo"
+                htmlFor="tipoVehiculo"
+              >
                 <Select value={form.tipoVehiculo} onValueChange={(v) => update("tipoVehiculo", v as TipoVehiculo)}>
-                  <SelectTrigger id="tipoVehiculo">
+                  <SelectTrigger id="tipoVehiculo" className={SELECT_CLS}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -475,13 +539,15 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
+              </CampoFormulario>
 
               {esEdicion && (
-                <div className="space-y-1.5">
-                  <Label htmlFor="estatusVehiculo">Estatus</Label>
+                <CampoFormulario
+                  etiqueta="Estatus"
+                  htmlFor="estatusVehiculo"
+                >
                   <Select value={form.estatus} onValueChange={(v) => update("estatus", v as EstatusVehiculo)}>
-                    <SelectTrigger id="estatusVehiculo">
+                    <SelectTrigger id="estatusVehiculo" className={SELECT_CLS}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -490,11 +556,16 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                       <SelectItem value="En Taller">En Taller</SelectItem>
                     </SelectContent>
                   </Select>
-                </div>
+                </CampoFormulario>
               )}
 
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="clienteId">Cliente propietario *</Label>
+              <CampoFormulario
+                etiqueta="Cliente propietario"
+                htmlFor="clienteId"
+                obligatorio
+                error={errores.clienteId}
+                className="sm:col-span-2"
+              >
                 <Select value={form.clienteId} onValueChange={(v) => update("clienteId", v)}>
                   <SelectTrigger id="clienteId" {...propsInvalido("clienteId", errores.clienteId)}>
                     <SelectValue placeholder="Selecciona un cliente" />
@@ -508,71 +579,91 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                     ))}
                   </SelectContent>
                 </Select>
-                <CampoError campo="clienteId" mensaje={errores.clienteId} />
                 {clientes.length === 0 && (
                   <p className="text-xs text-warning">No hay clientes activos. Crea uno primero en el módulo de Clientes.</p>
                 )}
-              </div>
+              </CampoFormulario>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="numeroSerieVin">VIN / número de serie</Label>
+              <CampoFormulario
+                etiqueta="VIN / número de serie"
+                htmlFor="numeroSerieVin"
+                icono={Fingerprint}
+                error={errores.numeroSerieVin}
+              >
                 <Input
                   id="numeroSerieVin"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
                   value={form.numeroSerieVin}
                   onChange={(e) => update("numeroSerieVin", e.target.value.toUpperCase())}
                   onBlur={() => void onVinBlur()}
-                  className="uppercase"
+                  className={cn(CAMPO_CLS, "uppercase")}
                   maxLength={17}
                   {...propsInvalido("numeroSerieVin", errores.numeroSerieVin)}
                 />
-                <CampoError campo="numeroSerieVin" mensaje={errores.numeroSerieVin} />
                 <p className="text-xs text-muted-foreground">Si pones el VIN completo (17 caracteres), intentamos completar marca/modelo/año.</p>
-              </div>
+              </CampoFormulario>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="kilometrajeActual">Kilometraje actual</Label>
+              <CampoFormulario
+                etiqueta="Kilometraje actual"
+                htmlFor="kilometrajeActual"
+                icono={Gauge}
+              >
                 <Input
                   id="kilometrajeActual"
                   type="number"
+                  inputMode="numeric"
                   min={0}
                   value={form.kilometrajeActual ?? ""}
                   onChange={(e) => update("kilometrajeActual", e.target.value ? Number(e.target.value) : undefined)}
-                />
-              </div>
+                 className={CAMPO_CLS} />
+              </CampoFormulario>
 
-              <div className="space-y-3 rounded-md border bg-muted/20 p-3 sm:col-span-2">
-                <p className="text-xs font-medium text-muted-foreground">
-                  Facturación del servicio de monitoreo (opcional) — solo llénalo si quieres que este vehículo aparezca en Finanzas.
+              <SeccionFormulario
+                titulo="Facturación del servicio"
+                className="sm:col-span-2"
+              >
+                <p className="text-xs text-muted-foreground">
+                  Opcional — solo llénalo si quieres que este vehículo aparezca en Finanzas.
                 </p>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cuotaMensual">Cuota mensual (MXN)</Label>
+                  <CampoFormulario
+                    etiqueta="Cuota mensual (MXN)"
+                    htmlFor="cuotaMensual"
+                    icono={DollarSign}
+                  >
                     <Input
                       id="cuotaMensual"
                       type="number"
+                      inputMode="decimal"
                       min={0}
                       step="0.01"
                       value={form.cuotaMensual ?? ""}
                       onChange={(e) => update("cuotaMensual", e.target.value ? Number(e.target.value) : undefined)}
                       placeholder="Sin cuota configurada"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="fechaInicioCobro">Cobra desde</Label>
+                     className={CAMPO_CLS} />
+                  </CampoFormulario>
+                  <CampoFormulario
+                    etiqueta="Cobra desde"
+                    htmlFor="fechaInicioCobro"
+                    icono={CalendarClock}
+                  >
                     <Input
                       id="fechaInicioCobro"
                       type="date"
                       value={form.fechaInicioCobroStr}
                       max={topeFecha}
                       onChange={(e) => update("fechaInicioCobroStr", e.target.value)}
-                    />
+                     className={CAMPO_CLS} />
                     <p className="text-xs text-muted-foreground">
                       Vacío = se usa la fecha en que se registró el vehículo. No puede ser futura: mientras no llegue
                       esa fecha, el vehículo no genera ningún adeudo.
                     </p>
-                  </div>
+                  </CampoFormulario>
                 </div>
-              </div>
+              </SeccionFormulario>
             </fieldset>
 
             {vehiculoIdEfectivo && (
@@ -580,23 +671,23 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
             )}
           </div>
 
-          <DialogFooter>
+          <PieFormulario>
             {vehiculoCreadoId ? (
-              <Button type="button" onClick={() => onOpenChange(false)}>
+              <Button type="button" onClick={() => onOpenChange(false)} className="h-10 gap-2 rounded-xl px-5 text-xs font-semibold">
                 Listo
               </Button>
             ) : (
               <>
-                <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={guardando}>
+                <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={guardando} className="h-10 rounded-xl px-4 text-xs font-medium">
                   Cancelar
                 </Button>
-                <Button type="submit" disabled={guardando}>
-                  {guardando && <Loader2 className="h-4 w-4 animate-spin" />}
+                <Button type="submit" disabled={guardando} className="h-10 gap-2 rounded-xl px-5 text-xs font-semibold">
+                  {guardando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                   {esEdicion ? "Guardar cambios" : "Crear vehículo"}
                 </Button>
               </>
             )}
-          </DialogFooter>
+          </PieFormulario>
         </form>
       </DialogContent>
 
