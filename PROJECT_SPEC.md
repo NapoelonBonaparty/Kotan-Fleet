@@ -121,8 +121,8 @@ Interface Device): emulan la pulsación de un teclado a velocidad ultra rápida 
   teclas) en cualquier parte de la página, sin necesidad de que un campo tenga foco. Pensado para
   flujos como "escanear un GPS para vincularlo" sin tener que dar clic primero. Implementado en
   `src/hooks/useBarcodeScanner.ts` (listo para usarse en el módulo de Vehículos).
-- **Respaldo con cámara móvil:** pendiente — se sugiere `html5-qrcode` (ya instalado) para técnicos
-  en campo que usen la cámara de su celular.
+- **Respaldo con cámara móvil:** ✅ **hecho** (§9.25) — `CamaraEscaner` lee QR y códigos de barras
+  con la cámara del teléfono, en la recepción de inventario y en el alta de un GPS suelto.
 
 ## 5. Reglas de calidad y UX
 
@@ -185,7 +185,7 @@ src/
 | 1 | Inicializar Vite + React + TS + Tailwind, instalar dependencias | ✅ Hecho |
 | 2 | Crear proyecto en Firebase Console, habilitar Auth + Firestore, `.env` real | ✅ Hecho — proyecto `kotan-seguridad` conectado, `.env` con credenciales reales, documento `usuarios/{uid}` del primer ADMIN (proland@gmail.com) creado en Firestore y `firestore.rules` publicado. Pendiente: `storage.rules` no se pudo publicar porque Storage ahora exige plan Blaze (pago por uso) — no bloquea nada todavía, ver sección 9.1 |
 | 3 | AuthContext, pantalla de Login, layout con sidebar responsiva | ✅ Hecho |
-| 4 | Módulo de dispositivos GPS y escáner (hook + recepción masiva de inventario) | ✅ Hecho el flujo completo de alta por escáner; falta el resto del CRUD de inventario (edición, baja, reparación) |
+| 4 | Módulo de dispositivos GPS y escáner (hook + recepción masiva de inventario) | ✅ Hecho — alta por escáner, edición (`GpsFormDialog`), cambio de estatus incluidos reparación / baja / extraviado (`GpsStatusDialog`), bitácora por equipo (`GpsHistoryDialog`) y borrado con guarda de «no si está instalado». **Sigue pendiente una sola cosa:** escanear con la cámara del celular (ver §9.24) |
 | 5 | Módulos de Clientes y Vehículos (CRUD + vínculo con GPS escaneado) | ✅ Hecho — CRUD completo de ambos, con asignar/quitar GPS (`gpsService.ts`: instalarGpsEnVehiculo, desinstalarGpsDeVehiculo, traspasarGpsAVehiculo, transaccional) |
 | 5.1 | Mapa de flota (extra, no estaba en el plan original) | ✅ Hecho — `/mapa`, geocodifica la dirección de cada cliente con vehículos (Geocoding API) y la ubica en Google Maps JS. No es rastreo en tiempo real, ver sección 9.1 |
 | 5.2 | Evidencias fotográficas (INE + fotos) en Clientes (extra, no estaba en el plan original) | ✅ Hecho — se agregan justo después de crear el cliente; se comprimen en el navegador y se guardan como data URL en Firestore (no usa Storage). Ver sección 9.3 |
@@ -209,6 +209,9 @@ src/
 | 22 | **Overhaul FASE 8 — Móvil de verdad:** las 14 tablas ocultan columnas en pantalla chica y avisan que hay más, botón de cerrar de 44px, pie de los expedientes alcanzable, teclado de marcación en teléfonos, escáner de lote que no tapa la tabla con el teclado, área táctil ampliada y área segura de iPhone | ✅ Hecho — ver sección 9.21 |
 | 23 | **Overhaul FASE 9 — Sistema de diseño y rendimiento:** la descarga inicial a la mitad (644 → ~326 kB gzip) con rutas diferidas y exportadores bajo demanda, listas por tandas de 100, mapa que reconcilia marcadores en vez de recrearlos, geocodificación en lote con freno, el verde KOTAN como color primario con 4.77:1, y tokens de elevación, movimiento y capas | ✅ Hecho — ver sección 9.22 |
 | 24 | **Overhaul FASE 10 — Accesibilidad, animación y pulido:** borrar una evidencia ya es posible con el dedo, los 11 pares de contraste que reprobaban AA corregidos con números medidos, de 0 a 19 nombres accesibles, el parpadeo de la cascada de entrada, `prefers-reduced-motion` respetado, enlace de salto y foco al cambiar de módulo | ✅ Hecho — ver sección 9.23 |
+| 25 | **Cierre del overhaul:** relectura completa de este documento contra el código — cuatro «pendientes» que ya no lo eran, corregidos en su sitio; los ocho que sí lo son, listados con tamaño y motivo | ✅ Hecho — ver sección 9.24 |
+| 26 | **Escanear con la cámara del celular:** el pendiente más viejo del proyecto (anotado en §4 desde el paso 1, con `html5-qrcode` instalado y sin usar). Lectura en cadena en la recepción de inventario y lectura simple en el alta de un GPS, con la librería cargada bajo demanda | ✅ Hecho — ver sección 9.25 |
+| 27 | **Los cuatro remates de §9.24:** traspaso directo de un GPS entre vehículos, estado de cuenta imprimible en Reportes, el último acceso que nada escribía, y quitar la foto de perfil | ✅ Hecho — ver sección 9.26 |
 
 ### 9.1 Mapa de flota: solo direcciones, no rastreo en tiempo real
 
@@ -220,7 +223,7 @@ Teltonika, Sinotrack, Concox). Cuando definan esa fuente (típicamente la plataf
 del fabricante), se puede alimentar el mismo mapa con la posición real en vez de (o junto a) los
 pines por dirección — decisión ya conversada con el usuario el 2026-08-25.
 
-### 9.2 Pendiente: Storage requiere plan Blaze
+### 9.2 ~~Pendiente~~ Resuelto: el proyecto ya está en plan Blaze
 
 Firebase ahora exige que el proyecto esté en el plan **Blaze** (pago por uso, con forma de pago
 registrada) antes de poder crear el bucket de Cloud Storage y publicar `storage.rules`. El plan
@@ -232,6 +235,18 @@ son las que eventualmente lo necesitarán). Blaze conserva una cuota gratuita ge
 Firestore y Auth siguen sin costo dentro de límites amplios); solo se cobra si el uso los supera.
 Cuando decidan actualizar el plan, avisen para publicar `storage.rules` (ya está escrito y listo
 en el repo).
+
+> **Actualización (2026-08-30, fase 2 del overhaul).** El proyecto **ya está en Blaze** y el bucket
+> existe: al abrir el editor de reglas de Storage para publicar, lo vigente resultó ser el andamiaje
+> por defecto de Firebase (`allow read, write: if request.time < timestamp.date(2026, 9, 24)`) — es
+> decir, **el bucket estaba abierto a cualquiera en internet**, sin sesión, por 25 días más. Estaba
+> vacío, así que no había nada expuesto, pero era escritura libre facturable. Se publicó una versión
+> que exige sesión, valida tipo y tamaño (5 MB; jpeg/png/webp/heic/heif) y cierra todo lo demás, y se
+> verificó contra el evaluador real. Ver §9.15.
+>
+> Lo único que queda abierto de este tema es una decisión del dueño: conceder el rol de IAM que
+> permitiría a las reglas de Storage leer `/usuarios/{uid}` para distinguir por rol. Se publicó la
+> versión que **no** lo necesita, que ya quita el peligro.
 
 **Actualización 2026-08-25:** las evidencias fotográficas (INE, fotos de vehículo) ya NO
 necesitan Storage — se resolvieron guardándose comprimidas directamente en Firestore (ver 9.3).
@@ -354,11 +369,14 @@ como completados, ejecutan la acción real sobre el GPS — no es solo una bitá
   como dependencia sin usar, cero paquetes npm nuevos): tabla de solo lectura sobre
   `historial_gps_traspasos`, que hasta ahora se escribía pero no se mostraba en ningún lado de la
   UI.
-- **Pendiente / gap conocido:** `traspasarGpsAVehiculo` (mover un GPS directo de un vehículo a
-  otro, sin pasar por stock) sigue sin un botón/flujo en la UI — hoy el único camino para mover un
-  GPS de un vehículo a otro es desmontarlo (a stock) y luego instalarlo en el otro vehículo vía un
-  segundo ticket. Si KOTAN necesita el traspaso directo como flujo frecuente, es la siguiente
-  mejora natural de este módulo.
+- **Gap conocido, hoy parcialmente resuelto:** el caso frecuente —*este vehículo cambia de GPS*—
+  sí tiene flujo desde la fase 3 del overhaul: un ticket de tipo `CAMBIO_GPS` en Mantenimientos
+  llama a `cambiarGpsDeVehiculo`, que quita el viejo y pone el nuevo **en una sola transacción**
+  (ver §9.16). Lo que sigue sin botón es el otro caso: `traspasarGpsAVehiculo` —*este GPS pasa a
+  otro vehículo*, sin tocar stock— que existe y está probado en `gpsService.ts` pero **no lo llama
+  ninguna pantalla**. Hoy ese movimiento se hace desmontando a stock y volviendo a instalar, que
+  deja dos eventos en la bitácora en vez de uno. Si KOTAN lo necesita seguido, es media hora de
+  trabajo: la función ya está escrita.
 
 ### 9.6 Dashboard con datos reales y Reportes PDF/Excel (Paso 7)
 
@@ -768,10 +786,9 @@ existía. Alcance explícito: **solo el módulo de Clientes**, ningún otro mód
 **Pendiente, fuera de alcance de este paso:**
 - Ningún otro módulo (Finanzas, Mantenimiento, Mapa, Reportes, Vehículos, layout/sidebar) se tocó
   ni se revisó a fondo — quedan fuera del alcance que pidió el usuario para este paso.
-- El expediente (`ClientDetailDialog.tsx`) tiene dos botones "Editar cliente" visibles al mismo
-  tiempo (uno en la barra de acciones de arriba, otro en el pie) — se dejaron ambos por ahora para
-  no quitar una función existente sin que el usuario lo pida explícitamente, pero es una redundancia
-  visual que se podría simplificar a uno solo en una futura pasada si el usuario está de acuerdo.
+- ~~El expediente tiene dos botones "Editar cliente" visibles al mismo tiempo.~~ **Resuelto en la
+  fase 5 del overhaul** (§9.18): quedó uno solo, en el pie, y además se reparó — el de arriba abría
+  el formulario sobre un cliente que ya no era el seleccionado.
 
 **Continuación — ajustes pedidos por el usuario ya viendo la app corriendo:**
 
@@ -2170,3 +2187,214 @@ estaban bien: el audit lo marcó explícitamente como «correcto, conviene no ro
   una leía la primera capa del `box-shadow` (el `ring-offset` blanco) en vez del anillo, y la otra
   medía el TAB partiendo de un foco que ya estaba a media página. El código estaba bien las dos
   veces.
+
+---
+
+## 9.24 · Cierre del overhaul: revisión de todo lo que el plan dejaba pendiente (Paso 25)
+
+Con las diez fases hechas, se releyó **este documento completo** buscando cada «Pendiente» y cada
+«falta», y se comprobó **contra el código actual** cuáles seguían siendo ciertos. Cuatro ya no lo
+eran y se corrigieron arriba, en su sitio: el CRUD de inventario (fila 4 del plan), el plan Blaze
+(§9.2), el traspaso de GPS (§9.5) y los dos botones «Editar cliente» (§9.11).
+
+Esto es lo que **de verdad** queda.
+
+### A. Fuera del código — solo lo puede hacer el dueño del proyecto
+
+0. **Publicar `firestore.rules`** (añadido en §9.26): trae una excepción acotada para que cada quien
+   pueda sellar su propio `ultimoLogin`. Sin publicarla, la columna «Último acceso» muestra un guion
+   para todos menos los Admin — nada más se rompe.
+1. **Rotar la clave de Google Maps / Vision en GCP.** La vieja sigue siendo válida y sigue dentro
+   del bundle publicado. Al rotarla: restringir por API y por referente HTTP, y poner alerta de
+   presupuesto. **Es el único punto con costo real abierto.**
+2. **Verificar los 7 secretos del repositorio** en GitHub (Settings → Secrets and variables →
+   Actions).
+3. **Decidir el rol de IAM** que permitiría a las reglas de Storage leer Firestore (§9.2). Sin
+   prisa: la versión publicada ya cierra el bucket sin necesitarlo.
+4. **Commitear el overhaul.** Los 24 pasos viven como cambios sin commitear; el último commit del
+   repositorio sigue siendo el del rediseño del Login.
+
+### B. Funcionalidad que este documento promete y todavía no existe
+
+| # | Qué falta | Dónde se prometió | Tamaño |
+|---|---|---|---|
+| 1 | ~~Escanear con la cámara del celular.~~ **Hecho** — ver §9.25. | §4 | ✅ |
+| 2 | ~~Traspaso directo de un GPS entre vehículos.~~ **Hecho** — ver §9.26. | §9.5 | ✅ |
+| 3 | ~~Estado de cuenta imprimible por cliente.~~ **Hecho** — ver §9.26. | §9.8 | ✅ |
+| 4 | ~~`ultimoLogin` nunca se escribe.~~ **Hecho** — ver §9.26. Ojo: necesita publicar la regla nueva de `/usuarios`. | §9.7 | ✅ |
+| 5 | **Los permisos por módulo son visibilidad, no permisos de acción.** Un Técnico con «Clientes» habilitado ve la lista, pero al intentar escribir recibe el error crudo de Firestore en vez de un mensaje que explique por qué no puede. | §9.7 | Chico |
+| 6 | ~~Quitar la foto de perfil de un cliente.~~ **Hecho** — ver §9.26. | §9.9 | ✅ |
+| 7 | **Facturación solo mensual.** No hay cuotas quincenales ni anuales, ni recargos automáticos por pago tardío. | §9.8 | Grande |
+| 8 | **La heurística de OCR de la INE nunca se probó con credenciales reales.** Quedó escrita con criterio de «mejor esfuerzo»; el primer uso en campo hay que mirarlo con calma. | §9.9 | Verificación |
+
+### C. Deuda técnica que el overhaul decidió no pagar, con su motivo
+
+- **Tres implementaciones de tarjeta KPI, ~103 usos de `emerald-*` y doce tamaños de texto**
+  (§9.22): refactor visual ancho, sin ningún error detrás, con riesgo de romper contrastes puntuales.
+- **Firebase en la descarga inicial** (626 kB, la mitad de lo que se baja al abrir): `AuthContext` lo
+  necesita desde el primer render; diferirlo exigiría refactorizar todos los servicios.
+- **Virtualización real de listas**: se resolvió con tandas de 100 sin dependencias nuevas (§9.22).
+  Con 3,000 filas y «Mostrar todos», la pantalla sigue pudiendo tardar.
+- **Unificar los dos expedientes** sobre un mismo esqueleto y **deduplicar las cinco copias del
+  diálogo de borrado**.
+- Una escritura de cualquier usuario **reinicia el «mostrar más»** de las listas, porque el snapshot
+  cambia la identidad del arreglo (§9.22).
+
+### D. Ya no aplica
+
+La carpeta `_to_delete/` que arrastraba el proyecto **ya no está** en la raíz.
+
+---
+
+**Recomendación.** De todo lo anterior, lo único que cambia el trabajo diario de alguien es **B1, el
+escaneo con la cámara del celular**: es la pieza que le falta al técnico en campo, la librería ya
+está instalada (cero dependencias nuevas) y encaja exactamente con lo que se acaba de arreglar en
+la fase 8. Lo demás son remates o decisiones de negocio.
+
+---
+
+## 9.25 · Escanear con la cámara del celular (Paso 26)
+
+> El pendiente más viejo del proyecto: la sección 4 lo anotaba desde el paso 1 —«Respaldo con
+> cámara móvil: pendiente»— y `html5-qrcode` llevaba instalado desde entonces con **cero usos**.
+
+Hasta ahora el IMEI solo se podía capturar de dos formas: con pistola lectora USB o escribiéndolo a
+mano. El técnico en campo trabaja con el teléfono en la mano, junto al vehículo, que es justo el
+escenario que la fase 8 acababa de arreglar en todo lo demás.
+
+Nuevo componente **`src/components/scanner/CamaraEscaner.tsx`**, disponible en dos sitios:
+
+- **Recepción de inventario** (`InventoryIntakePage`): botón «Escanear con la cámara» junto al
+  lector. Lee **en cadena** —sin cerrarse entre equipo y equipo— porque el flujo real es «me llegó
+  una caja de veinte». Cada lectura entra por el mismo `handleScan` que la pistola: las mismas
+  validaciones, el mismo beep, el mismo control de duplicados.
+- **Alta de un GPS suelto** (`GpsFormDialog`): botón de cámara junto al campo de IMEI; al leer,
+  llena el campo y se cierra.
+
+### Tres cosas que las pruebas encontraron y que habrían llegado a campo
+
+**1. El `qrbox` que hacía que nunca leyera un código de barras.** La configuración «bonita» —un
+recuadro de guía— recorta la zona que se decodifica. Un QR es cuadrado y un código de barras de
+IMEI es largo y bajo: ninguna caja fija sirve para los dos. Con recuadro, la cámara se veía
+encendida y **no leía nunca**. Se decodifica el fotograma completo.
+
+**2. La resolución de decodificación, que es la del CSS y no la de la cámara.** `html5-qrcode`
+dibuja el fotograma en un canvas del tamaño **del elemento**, medido en píxeles de CSS. En un
+teléfono el diálogo mide ~380 px, así que un CODE_128 de 15 dígitos (~210 módulos) quedaba a
+**1.5 px por módulo** y era indecodificable. El QR sí pasaba, por tener muchos menos módulos — o
+sea que probando solo con QR el problema no aparece.
+
+La solución: el visor se maqueta a **1280 px de ancho lógico** y se encoge con `transform: scale()`,
+que no cambia `clientWidth`. La persona ve un recuadro del tamaño del diálogo; el decodificador ve
+HD. La escala se recalcula con un `ResizeObserver`. Detalle a recordar: la envoltura con el
+`absolute` y la escala tiene que ser **un div propio**, porque la librería le pone
+`position: relative` a su contenedor y se llevaría el `absolute` por delante — cuando eso pasaba, el
+visor de 1280 px estiraba el diálogo entero.
+
+**3. El regaño por sostener el equipo.** La librería avisa en cada fotograma que decodifica, unas
+diez veces por segundo. Sin control, dejar el GPS quieto frente al lente disparaba el mismo código
+otra vez y el lote respondía «ya fue escaneado en este lote»: un reclamo por algo que la persona no
+hizo. Ahora hay antirrebote por tiempo **y** memoria de lo ya leído en la sesión, que se avisa en el
+panel sin sonido de error.
+
+### Otros detalles del diseño
+
+- **`import()` dinámico.** La librería pesa 369 kB; meterla en el paquete inicial habría deshecho la
+  mitad de lo que ganó la fase 9. La descarga inicial sube de 1,101 a **1,103 kB** — dos kilobytes,
+  el componente. Los 369 kB solo viajan cuando alguien abre la cámara.
+- **Origen seguro.** El navegador solo entrega la cámara en `https://` o `localhost`. Es la causa
+  número uno de «no funciona» al probar desde el celular contra la IP de la computadora, así que se
+  detecta antes de intentar y se explica con esas palabras.
+- **Linterna**, cuando el equipo la expone: en un estacionamiento de noche o bajo el tablero es la
+  diferencia entre leer la etiqueta o no.
+- **Se suelta la cámara al cerrar** y al desmontar. Un lector que deja la cámara encendida es un
+  teléfono con el led prendido y la batería bajando.
+- El diálogo se dibuja en `z-toast` porque puede abrirse **dentro** del alta de un GPS; para eso
+  `DialogContent` acepta ahora `classNameFondo`, que sube también el fondo oscuro. Sin eso los dos
+  modales empataban en `z-modal` y solo funcionaba por el orden del DOM.
+
+### Verificación
+
+- `tsc -b`: **0 errores**. `npm run build`: ✓, con `html5-qrcode` en su propio archivo de 369 kB
+  que no entra en la carga inicial. `oxlint`: **0 errores**, 27 avisos (uno nuevo, del mismo patrón
+  `set-state-in-effect` que usan los 26 formularios del proyecto para reiniciarse al abrirse).
+- **6 aserciones por formato, contra una cámara falsa de Chromium** alimentada con un video
+  generado a partir de un **QR** y de un **CODE_128** reales, ambos con el IMEI `865123045678901`:
+  se detecta la cámara, arranca el visor, **decodifica y entrega el código**, el antirrebote deja
+  una sola lectura en cinco segundos con el código fijo frente al lente, el diálogo no se desborda a
+  390 px, y al cerrar no queda ningún `<video>` vivo. Cero errores de página.
+
+---
+
+## 9.26 · Los cuatro remates de la lista §9.24 (Paso 27)
+
+Los cuatro puntos «chicos» que quedaban en la lista B. Ninguno era una función nueva de fondo: en
+tres de los cuatro, la lógica ya estaba escrita y lo que faltaba era el camino para llegar a ella.
+
+### Traspaso directo de un GPS entre vehículos
+
+`traspasarGpsAVehiculo` existía en `gpsService.ts` desde el paso 6, con su transacción y su
+validación de «el vehículo destino no debe traer otro GPS»… y **ninguna pantalla la llamaba**. Mover
+un equipo de una unidad a otra obligaba a desmontarlo a stock y volverlo a instalar: dos operaciones
+y **dos eventos en la bitácora para un solo movimiento físico**.
+
+Ahora el diálogo de GPS de Vehículos, cuando la unidad ya trae equipo, ofrece —además de
+«Quitar GPS»— un selector con los vehículos que **hoy no tienen ninguno** y un botón «Traspasar».
+La lista la arma `VehiclesPage`, que es quien ya tiene los datos cargados; se excluyen el propio
+vehículo y los inactivos. Confirma antes, como todo lo que mueve inventario físico, y deja **un
+solo** evento `TRASPASO_VEHICULO`.
+
+### Estado de cuenta imprimible
+
+Reportes exportaba la bitácora cruda de pagos —quién pagó qué y cuándo— pero lo que de verdad se le
+manda a un cliente o se lleva a una junta —**quién debe, cuántos meses y qué unidades**— solo existía
+dentro de la pantalla de Finanzas, sin forma de imprimirlo ni enviarlo.
+
+Nueva pestaña **Estado de cuenta** en `/reportes`, con las columnas Cliente · Empresa · Unidades ·
+Estatus · Meses de atraso · Adeudo · Detalle por unidad, y con el detalle desglosado
+(«AAA-111: jun 2026, jul 2026, ago 2026»). Filtra por atrasados / al corriente / todos —abre en
+**atrasados**, que es a lo que se entra— y muestra la suma de lo que se debe con los filtros
+puestos.
+
+No recalcula nada por su cuenta: usa el mismo `calcularResumenFinanzas` que el Dashboard y
+Finanzas, así que los tres números siempre cuadran entre sí.
+
+### El último acceso
+
+`ultimoLogin` estaba en el tipo `Usuario` y se creaba en `null`, pero **nada lo escribía nunca**: si
+alguien lo hubiera puesto en la tabla, habría mostrado un guion para siempre. Ahora se sella al
+iniciar sesión, **sin esperar la escritura y sin propagar el error**: si falla, lo peor que pasa es
+que la columna muestre un guion; bloquear la entrada por un dato informativo sería mucho peor.
+
+Y se le dio uso: la tabla de Usuarios tiene ahora columna **«Último acceso»** (visible de tablet en
+adelante; en móvil se sigue mostrando solo Nombre · Estatus · Acciones, y los índices del ocultado
+por `nth-child` se recorrieron para la columna nueva).
+
+> **Necesita publicar reglas.** `/usuarios` solo admitía escritura de un Admin, así que un Operador
+> o un Técnico no podría sellar su propio acceso. Se agregó a `firestore.rules` una excepción
+> acotada: cualquiera puede actualizar **su propio** documento **y solo el campo `ultimoLogin`**,
+> con `affectedKeys().hasOnly(['ultimoLogin'])` — no abre la puerta a cambiarse el rol ni a
+> reactivarse la cuenta. **Mientras esa regla no se publique en la consola, la columna seguirá
+> mostrando un guion para todos menos los Admin**, sin ningún otro efecto.
+
+### Quitar la foto de perfil
+
+Reemplazarla siempre se pudo —volver a escanear la INE o subir otra— pero **quitarla no había
+forma**, así que una foto equivocada se quedaba para siempre. Y aquí el servicio también sabía
+hacerlo: `setFotoPerfilCliente(id, null)` ya borraba los campos del documento padre **y** el
+original de la subcolección, en batch. Faltaba el botón. Ahora aparece junto a «Cambiar foto» cuando
+hay una, con confirmación que avisa que no hay papelera.
+
+### Verificación
+
+- `tsc -b`: **0 errores**. `npm run build`: ✓. `oxlint`: **0 errores, 27 avisos, ninguno nuevo** —
+  el reinicio del selector de destino se hace en `onOpenChange` y no en un efecto justamente para
+  no agregar uno.
+- **11 aserciones en navegador real.** Las del estado de cuenta comparan la fila **completa** contra
+  el valor esperado, calculado con el mismo `Intl` del navegador para que un cambio de locale no
+  produzca una falla falsa: un vehículo que cobra desde mayo, con hoy en agosto y **mayo pagado**,
+  debe `jun, jul, ago` = **3 meses × $300 = $900** (`mesesEntre` incluye ambos extremos). El cliente
+  cuyo único vehículo no tiene cuota **no aparece nunca**, ni con el filtro en «Todos». En el
+  traspaso: el selector solo aparece si hay destinos, «Traspasar» está apagado hasta elegir uno, la
+  confirmación nombra IMEI, origen y destino y avisa de la bitácora, y al confirmar se llama a
+  `traspasarGpsAVehiculo`.

@@ -115,6 +115,22 @@ export default function VehiclesPage() {
 
   const clientesPorId = useMemo(() => new Map(clientes.map((c) => [c.id, c])), [clientes]);
   const dispositivosPorId = useMemo(() => new Map(dispositivos.map((d) => [d.id, d])), [dispositivos]);
+
+  /** A qué vehículos se puede mover directo un GPS instalado: los que hoy no tienen ninguno.
+   *  Se excluye el vehículo abierto (moverlo a sí mismo no es un movimiento) y los inactivos. */
+  const destinosSinGps = useMemo(
+    () =>
+      vehiculos
+        .filter((v) => !v.gpsId && v.id !== vehiculoParaGps?.id && v.estatus !== "Inactivo")
+        .map((v) => {
+          const duenio = clientesPorId.get(v.clienteId);
+          return {
+            id: v.id,
+            etiqueta: `${v.placas} — ${v.marca} ${v.modelo}${duenio ? ` · ${duenio.nombreCompleto}` : ""}`,
+          };
+        }),
+    [vehiculos, vehiculoParaGps, clientesPorId],
+  );
   const clientesActivos = useMemo(() => clientes.filter((c) => c.estatus === "Activo"), [clientes]);
 
   // Estadísticas para KPI Pills
@@ -722,6 +738,7 @@ export default function VehiclesPage() {
         onOpenChange={setGpsDialogAbierto}
         vehiculo={vehiculoParaGps}
         gpsInstalado={vehiculoParaGps?.gpsId ? (dispositivosPorId.get(vehiculoParaGps.gpsId) ?? null) : null}
+        vehiculosDestino={destinosSinGps}
       />
 
       {/* Diálogo de confirmación para eliminar vehículo */}

@@ -3,6 +3,7 @@ import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User as F
 import { doc, onSnapshot } from "firebase/firestore";
 
 import { auth, db } from "@/lib/firebase";
+import { sellarUltimoLogin } from "@/services/usuarioService";
 import { COLLECTIONS } from "@/lib/collections";
 import type { Usuario } from "@/types";
 
@@ -61,7 +62,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [firebaseUser]);
 
   async function login(correo: string, password: string) {
-    await signInWithEmailAndPassword(auth, correo, password);
+    const credencial = await signInWithEmailAndPassword(auth, correo, password);
+    // Sella el último acceso sin esperarlo: es un dato informativo para la tabla de Usuarios y
+    // jamás debe demorar ni impedir la entrada. Ver `sellarUltimoLogin`.
+    sellarUltimoLogin(credencial.user.uid);
   }
 
   async function logout() {

@@ -14,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAuth } from "@/context/AuthContext";
 import { UserFormDialog } from "@/modules/auth/UserFormDialog";
 import { enviarCorreoRestablecerPassword, setActivoUsuario, subscribeUsuarios } from "@/services/usuarioService";
+import { formatFechaHora } from "@/utils/format";
 import { modulosDeUsuario } from "@/utils/permisos";
 import { incluyeTexto, normalizarTexto } from "@/utils/format";
 import { MODULO_LABELS, ROL_LABELS, type RolUsuario, type Usuario } from "@/types";
@@ -163,13 +164,14 @@ export default function UsersAdminPage() {
 
           <div className="overflow-x-auto rounded-md border">
             {/* Nombre|Correo|Rol|Módulos|Estatus|Acciones -> móvil: Nombre|Estatus|Acciones */}
-            <Table className="col-movil-2 col-movil-3 col-tableta-4">
+            <Table className="col-movil-2 col-movil-3 col-tableta-4 col-tableta-5">
               <TableHeader>
                 <TableRow>
                   <TableHead>Nombre</TableHead>
                   <TableHead>Correo</TableHead>
                   <TableHead>Rol</TableHead>
                   <TableHead>Módulos</TableHead>
+                  <TableHead>Último acceso</TableHead>
                   <TableHead>Estatus</TableHead>
                   <TableHead className="text-right">Acciones</TableHead>
                 </TableRow>
@@ -177,14 +179,14 @@ export default function UsersAdminPage() {
               <TableBody>
                 {cargando && (
                   <TableRow>
-                    <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
+                    <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
                       <Loader2 className="mx-auto h-5 w-5 animate-spin" />
                     </TableCell>
                   </TableRow>
                 )}
                 {!cargando && usuariosFiltrados.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
+                    <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
                       {busqueda ? "No hay usuarios que coincidan con la búsqueda." : "Aún no hay usuarios registrados."}
                     </TableCell>
                   </TableRow>
@@ -211,6 +213,9 @@ export default function UsersAdminPage() {
                               </Badge>
                             ))}
                           </div>
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {u.ultimoLogin ? formatFechaHora(u.ultimoLogin) : "—"}
                         </TableCell>
                         <TableCell>
                           <BadgeEstatus texto={u.activo ? "Activo" : "Inactivo"} tono={u.activo ? "activo" : "inactivo"} />

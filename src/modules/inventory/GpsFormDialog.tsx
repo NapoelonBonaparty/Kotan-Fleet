@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import { Loader2, Radio, Save } from "lucide-react";
+import { Camera, Loader2, Radio, Save } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
+import { CamaraEscaner } from "@/components/scanner/CamaraEscaner";
+import { hayCamaraDisponible } from "@/utils/camara";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -29,6 +31,7 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
   const isEditing = !!gps;
 
   const [imei, setImei] = useState("");
+  const [camaraAbierta, setCamaraAbierta] = useState(false);
   const [marcaSelect, setMarcaSelect] = useState<string>("Coban");
   const [modeloDetalle, setModeloDetalle] = useState("");
   const [numeroSerie, setNumeroSerie] = useState("");
@@ -173,19 +176,35 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
             <Label htmlFor="gps-imei" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               IMEI / Identificador del GPS <span className="text-destructive">*</span>
             </Label>
-            <Input
-              id="gps-imei"
-              value={imei}
-              onChange={(e) => setImei(e.target.value)}
-              placeholder="Ej. 865123045678901 o serie"
-              className="font-mono"
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              required
-              autoFocus
-            />
+            <div className="flex gap-2">
+              <Input
+                id="gps-imei"
+                value={imei}
+                onChange={(e) => setImei(e.target.value)}
+                placeholder="Ej. 865123045678901 o serie"
+                className="flex-1 font-mono"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                required
+                autoFocus
+              />
+              {/* Dar de alta un equipo suelto también pasa en campo, no solo en el mostrador. */}
+              {hayCamaraDisponible() && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="shrink-0"
+                  onClick={() => setCamaraAbierta(true)}
+                  aria-label="Escanear el IMEI con la cámara"
+                  title="Escanear con la cámara"
+                >
+                  <Camera className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
@@ -340,6 +359,18 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
           </DialogFooter>
         </form>
       </DialogContent>
+
+      <CamaraEscaner
+        abierto={camaraAbierta}
+        onOpenChange={setCamaraAbierta}
+        titulo="Escanear el IMEI"
+        descripcion="Apunta al código de barras del equipo. Al leerlo se llena el campo y se cierra."
+        onLeer={(codigo) => {
+          setTocado(true);
+          setImei(codigo);
+          setCamaraAbierta(false);
+        }}
+      />
 
       <ConfirmarDescarte
         open={guarda.confirmandoDescarte}

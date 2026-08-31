@@ -28,7 +28,7 @@ import {
   type Usuario,
   type Vehiculo,
 } from "@/types";
-import { etiquetaPeriodo } from "@/utils/facturacion";
+import { calcularResumenFinanzas, etiquetaPeriodo } from "@/utils/facturacion";
 import { coincideTelefono, formatFecha, formatMoneda, incluyeTexto, normalizarTexto } from "@/utils/format";
 
 // ---------- Vehículos ----------
@@ -532,6 +532,133 @@ export function PagosReportTab({ pagos, clientesPorId, vehiculosPorId, cargando 
           vacioMensaje="No hay pagos que coincidan con los filtros."
           onExportarPDF={() => exportarPDF("Reporte de pagos", COLUMNAS_PAGOS, filas, nombreConFecha("pagos"))}
           onExportarExcel={() => exportarExcel("Pagos", COLUMNAS_PAGOS, filas, nombreConFecha("pagos"))}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
+// ---------- Estado de cuenta ----------
+
+const COLUMNAS_ESTADO_CUENTA = [
+  "Cliente",
+  "Empresa",
+  "Unidades",
+  "Estatus",
+  "Meses de atraso",
+  "Adeudo",
+  "Detalle por unidad",
+];
+
+interface EstadoCuentaReportTabProps {
+  clientes: Cliente[];
+  vehiculos: Vehiculo[];
+  pagos: Pago[];
+  /** "YYYY-MM" de hoy. Se calcula fuera del render (ver la nota de pureza en facturacion.ts). */
+  periodoHoy: string | null;
+  cargando: boolean;
+}
+
+/**
+ * El estado de cuenta, imprimible.
+ *
+ * Hasta ahora Reportes solo exportaba la bitácora cruda de pagos: quién pagó qué y cuándo. Lo que
+ * de verdad se le manda a un cliente o se lleva a una junta —quién debe, cuántos meses y qué
+ * unidades— solo existía dentro de la pantalla de Finanzas, sin forma de imprimirlo ni enviarlo.
+ *
+ * No recalcula nada por su cuenta: usa el mismo `calcularResumenFinanzas` que el Dashboard y
+ * Finanzas, así que los tres números siempre cuadran entre sí.
+ */
+export function EstadoCuentaReportTab({ clientes, vehiculos, pagos, periodoHoy, cargando }: EstadoCuentaReportTabProps) {
+  const [busqueda, setBusqueda] = useState("");
+  const [filtro, setFiltro] = useState<"Todos" | "Atrasados" | "Al corriente">("Atrasados");
+
+  const resumen = useMemo(
+    () => (periodoHoy ? calcularResumenFinanzas(clientes, vehiculos, pagos, periodoHoy) : null),
+    [clientes, vehiculos, pagos, periodoHoy],
+  );
+
+  const filtradas = useMemo(() => {
+    const texto = normalizarTexto(busqueda);
+    return (resumen?.filas ?? [])
+      .filter((f) => {
+        if (filtro === "Atrasados" && f.resumen.alCorriente) return false;
+        if (filtro === "Al corriente" && !f.resumen.alCorriente) return false;
+        if (!texto) return true;
+        return incluyeTexto(f.cliente.nombreCompleto, texto) || incluyeTexto(f.cliente.empresaRazonSocial ?? "", texto);
+      })
+      .slice()
+      // Mismo orden que en Finanzas: primero quien más debe, y los que están al día hasta abajo.
+      .sort((a, b) => {
+        if (a.resumen.alCorriente !== b.resumen.alCorriente) return a.resumen.alCorriente ? 1 : -1;
+        return b.resumen.montoAdeudado - a.resumen.montoAdeudado;
+      });
+  }, [resumen, busqueda, filtro]);
+
+  const filas = useMemo(
+    () =>
+      filtradas.map((f) => {
+        const detalle = f.vehiculos
+          .filter(({ estado }) => estado.facturable && estado.mesesAtrasados > 0)
+          .map(({ vehiculo, estado }) => `${vehiculo.placas}: ${estado.periodosVencidos.map(etiquetaPeriodo).join(", ")}`)
+          .join(" | ");
+        return [
+          f.cliente.nombreCompleto,
+          f.cliente.empresaRazonSocial ?? "—",
+          f.resumen.vehiculosFacturables,
+          f.resumen.alCorriente ? "Al corriente" : "Atrasado",
+          f.resumen.alCorriente ? "—" : f.resumen.mesesAtrasoMax,
+          formatMoneda(f.resumen.montoAdeudado),
+          detalle || "—",
+        ];
+      }),
+    [filtradas],
+  );
+
+  const totalAdeudado = useMemo(() => filtradas.reduce((sum, f) => sum + f.resumen.montoAdeudado, 0), [filtradas]);
+
+  return (
+    <Card>
+      <CardContent className="space-y-4 pt-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative sm:max-w-sm sm:flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              placeholder="Buscar por cliente o empresa…"
+              className="pl-9"
+            />
+          </div>
+          <Select value={filtro} onValueChange={(v) => setFiltro(v as "Todos" | "Atrasados" | "Al corriente")}>
+            <SelectTrigger className="sm:w-48" aria-label="Filtrar el estado de cuenta">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="Atrasados">Solo atrasados</SelectItem>
+              <SelectItem value="Al corriente">Solo al corriente</SelectItem>
+              <SelectItem value="Todos">Todos</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        {!cargando && filas.length > 0 && (
+          <p className="text-xs text-muted-foreground">
+            Suma de lo que se debe con los filtros actuales: <span className="font-semibold text-foreground">{formatMoneda(totalAdeudado)}</span>
+          </p>
+        )}
+
+        <ReportTable
+          columnas={COLUMNAS_ESTADO_CUENTA}
+          filas={filas}
+          cargando={cargando || !periodoHoy}
+          vacioMensaje={
+            filtro === "Atrasados"
+              ? "Nadie está atrasado con los filtros actuales."
+              : "No hay clientes que coincidan con los filtros."
+          }
+          onExportarPDF={() => exportarPDF("Estado de cuenta", COLUMNAS_ESTADO_CUENTA, filas, nombreConFecha("estado_de_cuenta"))}
+          onExportarExcel={() => exportarExcel("Estado de cuenta", COLUMNAS_ESTADO_CUENTA, filas, nombreConFecha("estado_de_cuenta"))}
         />
       </CardContent>
     </Card>

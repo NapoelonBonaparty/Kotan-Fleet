@@ -92,6 +92,12 @@ service cloud.firestore {
     match /usuarios/{userId} {
       allow read: if isStaff();
       allow create, update: if isAdmin() && usuarioValido();
+      // Excepción acotada: cualquiera puede sellar su PROPIO último acceso al iniciar sesión, y
+      // nada más. `affectedKeys` limita la escritura a ese único campo, así que esto no abre la
+      // puerta a que alguien se cambie el rol o se reactive la cuenta.
+      allow update: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ultimoLogin']);
       // No hay borrado de cuentas desde la UI (solo desactivar), y borrar el perfil dejaría una
       // identidad en Auth sin forma de gestionarla. Se cierra explícitamente.
       allow delete: if false;

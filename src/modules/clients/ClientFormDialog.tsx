@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Save,
   ShieldCheck,
+  Trash2,
   User,
   UserPlus,
   Users,
@@ -101,6 +102,7 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
   /** Vista previa optimista del avatar — se llena al escanear una INE, antes de que la
    *  suscripción a Firestore refleje el nuevo fotoPerfilDataUrl. */
   const [fotoPerfilPreview, setFotoPerfilPreview] = useState<string | null>(null);
+  const [confirmarQuitarFoto, setConfirmarQuitarFoto] = useState(false);
   /** Cuando se escanea una INE ANTES de crear el cliente (sin id todavía), la lectura se guarda
    *  aquí y se persiste justo después de crearCliente — ver handleSubmit. */
   const [ineParaGuardarAlCrear, setIneParaGuardarAlCrear] = useState<LecturaIne | null>(null);
@@ -271,6 +273,29 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
     } catch (error) {
       console.error(error);
       toast.error(error instanceof Error ? error.message : "No se pudo procesar la foto.");
+    } finally {
+      setSubiendoFoto(false);
+    }
+  }
+
+  /**
+   * Quitar la foto de perfil. Reemplazarla siempre se pudo —volver a escanear la INE o subir otra—
+   * pero quitarla no había forma, y una foto equivocada o subida por error se quedaba para siempre.
+   * El servicio ya sabía hacerlo (`setFotoPerfilCliente(id, null)` borra los campos del documento
+   * y el original de la subcolección); lo que faltaba era el botón.
+   */
+  async function quitarFoto() {
+    setConfirmarQuitarFoto(false);
+    setSubiendoFoto(true);
+    try {
+      if (clienteIdEfectivo) await setFotoPerfilCliente(clienteIdEfectivo, null);
+      setFotoPerfilPreview(null);
+      setFotoManualParaGuardarAlCrear(null);
+      setIneParaGuardarAlCrear(null);
+      toast.success("Foto de perfil quitada.");
+    } catch (error) {
+      console.error(error);
+      toast.error("No se pudo quitar la foto. Intenta de nuevo.");
     } finally {
       setSubiendoFoto(false);
     }
@@ -652,8 +677,18 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
                     >
                       {subiendoFoto ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}
-                      <span>{subiendoFoto ? "Subiendo…" : "Elegir foto"}</span>
+                      <span>{subiendoFoto ? "Subiendo…" : fotoPerfilPreview ? "Cambiar foto" : "Elegir foto"}</span>
                     </button>
+                    {fotoPerfilPreview && !subiendoFoto && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmarQuitarFoto(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:border-destructive hover:text-destructive dark:border-slate-700 dark:text-slate-300"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Quitar</span>
+                      </button>
+                    )}
                     <span className="text-xs text-slate-600 dark:text-slate-400 truncate font-medium">
                       {subiendoFoto
                         ? "Procesando…"
@@ -753,6 +788,19 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onSaved }: Clien
         que="el alta del cliente"
       />
     </Dialog>
+
+      <ConfirmDialog
+        open={confirmarQuitarFoto}
+        onOpenChange={setConfirmarQuitarFoto}
+        peligro
+        titulo="Quitar la foto de perfil"
+        descripcion="El cliente se quedará con el avatar genérico en las listas y en su expediente."
+        aviso="La imagen vive únicamente aquí: no hay papelera. Si era el recorte de la INE, habrá que volver a escanearla."
+        textoConfirmar="Sí, quitarla"
+        textoCancelar="Cancelar"
+        cargando={subiendoFoto}
+        onConfirmar={() => void quitarFoto()}
+      />
 
       <ConfirmDialog
         open={!!posibleDuplicado}

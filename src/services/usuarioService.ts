@@ -1,6 +1,6 @@
 import { deleteApp, initializeApp } from "firebase/app";
 import { createUserWithEmailAndPassword, getAuth, sendPasswordResetEmail, signOut } from "firebase/auth";
-import { collection, doc, getDocs, onSnapshot, orderBy, query, setDoc, updateDoc, where, type Unsubscribe } from "firebase/firestore";
+import { collection, doc, getDocs, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, type Unsubscribe } from "firebase/firestore";
 
 import { auth, db, firebaseConfig } from "@/lib/firebase";
 import { COLLECTIONS } from "@/lib/collections";
@@ -130,6 +130,19 @@ export async function actualizarUsuarioPerfil(uid: string, datos: EditarUsuarioF
 }
 
 /** Activa/desactiva una cuenta sin abrir el diálogo completo — para el botón rápido de la tabla. */
+/**
+ * Sella el último acceso de quien acaba de iniciar sesión.
+ *
+ * A propósito NO se espera ni se propaga el error: si falla —porque las reglas todavía no traen la
+ * excepción de `ultimoLogin`, o porque no hay red— lo peor que pasa es que la columna muestre un
+ * guion. Bloquear el inicio de sesión por un dato informativo sería mucho peor.
+ */
+export function sellarUltimoLogin(uid: string): void {
+  updateDoc(doc(db, COLLECTIONS.USUARIOS, uid), { ultimoLogin: serverTimestamp() }).catch((error) => {
+    console.warn("No se pudo registrar el último acceso:", error);
+  });
+}
+
 export async function setActivoUsuario(uid: string, activo: boolean): Promise<void> {
   await updateDoc(doc(db, COLLECTIONS.USUARIOS, uid), { activo });
 }

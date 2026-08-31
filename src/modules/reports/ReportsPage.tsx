@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Car, CreditCard, History, Radio, Users, Wrench } from "lucide-react";
+import { Car, CreditCard, History, Radio, Receipt, Users, Wrench } from "lucide-react";
 import { toast } from "sonner";
 
 import { PageContainer } from "@/components/layout/PageContainer";
@@ -7,6 +7,7 @@ import { useFiltroEnUrl } from "@/hooks/useUrlEstado";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ClientesReportTab,
+  EstadoCuentaReportTab,
   HistorialReportTab,
   InventarioReportTab,
   MantenimientosReportTab,
@@ -21,9 +22,11 @@ import { subscribePagos } from "@/services/pagoService";
 import { listarStaffActivo } from "@/services/usuarioService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
 import type { Cliente, DispositivoGps, HistorialGpsTraspaso, Mantenimiento, Pago, Usuario, Vehiculo } from "@/types";
+import { periodoDeFecha } from "@/utils/facturacion";
 
 /**
- * Módulo de Reportes: exportación a PDF/Excel de las 5 colecciones principales, cada una en su
+ * Módulo de Reportes: exportación a PDF/Excel de las colecciones principales más el estado de
+ * cuenta, cada una en su
  * propia pestaña con búsqueda/filtro — "lo que ves filtrado es lo que se exporta" (ver
  * ReportTable.tsx y reportService.ts). Todas las suscripciones viven aquí arriba y se pasan como
  * props a cada pestaña, para no repetir 5 veces la misma lectura de Firestore.
@@ -40,6 +43,9 @@ export default function ReportsPage() {
   const [historial, setHistorial] = useState<HistorialGpsTraspaso[]>([]);
   const [tecnicos, setTecnicos] = useState<Usuario[]>([]);
   const [pagos, setPagos] = useState<Pago[]>([]);
+  // "Hoy" en formato "YYYY-MM". Se fija al llegar la primera instantánea de pagos y nunca dentro
+  // de un useMemo — misma razón que en Finanzas (ver la nota de pureza en facturacion.ts).
+  const [periodoHoy, setPeriodoHoy] = useState<string | null>(null);
 
   const [cargado, setCargado] = useState({
     clientes: false,
@@ -84,6 +90,7 @@ export default function ReportsPage() {
     }, manejarError("el historial de traspasos"));
     const unsubPagos = subscribePagos((data) => {
       setPagos(data);
+      setPeriodoHoy(periodoDeFecha(new Date()));
       marcarCargado("pagos");
     }, manejarError("los pagos"));
     listarStaffActivo()
@@ -134,6 +141,10 @@ export default function ReportsPage() {
             <CreditCard className="h-3.5 w-3.5" />
             Pagos
           </TabsTrigger>
+          <TabsTrigger value="estado-cuenta">
+            <Receipt className="h-3.5 w-3.5" />
+            Estado de cuenta
+          </TabsTrigger>
           </TabsList>
         </div>
 
@@ -164,6 +175,10 @@ export default function ReportsPage() {
 
         <TabsContent value="pagos">
           <PagosReportTab pagos={pagos} clientesPorId={clientesPorId} vehiculosPorId={vehiculosPorId} cargando={cargando} />
+        </TabsContent>
+
+        <TabsContent value="estado-cuenta">
+          <EstadoCuentaReportTab clientes={clientes} vehiculos={vehiculos} pagos={pagos} periodoHoy={periodoHoy} cargando={cargando} />
         </TabsContent>
       </Tabs>
     </PageContainer>

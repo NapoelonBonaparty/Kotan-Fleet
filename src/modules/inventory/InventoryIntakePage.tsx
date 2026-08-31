@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Camera,
   Car,
   Check,
   CheckCircle2,
@@ -25,6 +26,8 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { QuickScanBar } from "@/components/scanner/QuickScanBar";
+import { CamaraEscaner } from "@/components/scanner/CamaraEscaner";
+import { hayCamaraDisponible } from "@/utils/camara";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -114,6 +117,7 @@ export default function InventoryIntakePage() {
   const [rowParaEditar, setRowParaEditar] = useState<{ id: number; imei: string; marca: string } | null>(null);
   const [editRowOpen, setEditRowOpen] = useState(false);
   const idCounter = useRef(0);
+  const [camaraAbierta, setCamaraAbierta] = useState(false);
   const [confirmarVaciar, setConfirmarVaciar] = useState(false);
   /**
    * Códigos ya tomados en este lote. Es un ref y NO estado, a propósito: handleScan lo consulta y lo
@@ -834,6 +838,21 @@ export default function InventoryIntakePage() {
                     Lector de Código de Barras / IMEI
                   </Label>
                   <QuickScanBar id="lectorImei" onScan={handleScan} />
+                  {/* Pistola USB, teclado… y ahora la cámara del celular, que es lo que trae en la
+                      mano quien está junto al vehículo. Mismo `handleScan`: las mismas validaciones,
+                      el mismo beep y el mismo control de duplicados. */}
+                  {hayCamaraDisponible() && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="w-full gap-1.5"
+                      onClick={() => setCamaraAbierta(true)}
+                    >
+                      <Camera className="h-3.5 w-3.5" />
+                      Escanear con la cámara
+                    </Button>
+                  )}
                 </div>
               </div>
 
@@ -964,6 +983,14 @@ export default function InventoryIntakePage() {
       </Tabs>
 
       {/* MODAL: CREAR O EDITAR GPS */}
+      <CamaraEscaner
+        abierto={camaraAbierta}
+        onOpenChange={setCamaraAbierta}
+        onLeer={handleScan}
+        titulo="Escanear equipos con la cámara"
+        descripcion="Apunta al código de barras del IMEI. Cada lectura entra al lote de abajo con las mismas validaciones que la pistola lectora."
+      />
+
       <GpsFormDialog
         open={formOpen}
         onOpenChange={setFormOpen}

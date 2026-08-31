@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Loader2, Satellite, Unlink } from "lucide-react";
+import { ArrowRightLeft, Loader2, Satellite, Unlink } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/context/AuthContext";
-import { desinstalarGpsDeVehiculo, instalarGpsEnVehiculo, listarGpsEnStock } from "@/services/gpsService";
+import { desinstalarGpsDeVehiculo, instalarGpsEnVehiculo, listarGpsEnStock, traspasarGpsAVehiculo } from "@/services/gpsService";
 import type { DispositivoGps, Vehiculo } from "@/types";
 
 interface GpsAssignDialogProps {
@@ -17,10 +17,13 @@ interface GpsAssignDialogProps {
   vehiculo: Vehiculo | null;
   /** El dispositivo actualmente instalado en "vehiculo", si tiene uno. */
   gpsInstalado: DispositivoGps | null;
+  /** Vehículos a los que se podría mover este GPS: los que hoy no tienen ninguno. La lista la
+   *  arma quien abre el diálogo, que es el que ya tiene los datos cargados. */
+  vehiculosDestino?: { id: string; etiqueta: string }[];
   onChanged?: () => void;
 }
 
-export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, onChanged }: GpsAssignDialogProps) {
+export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, vehiculosDestino = [], onChanged }: GpsAssignDialogProps) {
   const { firebaseUser } = useAuth();
   const [enStock, setEnStock] = useState<DispositivoGps[]>([]);
   const [seleccionado, setSeleccionado] = useState<string>("");
@@ -45,6 +48,31 @@ export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, on
   /** Quitar un GPS mueve inventario físico y deja un evento en la bitácora, que es inmutable: no
    *  hay forma de deshacerlo desde la interfaz. Por eso pregunta antes. */
   const [confirmarQuitar, setConfirmarQuitar] = useState(false);
+
+  /** Traspaso directo a otro vehículo, sin pasar por stock. `traspasarGpsAVehiculo` existía en el
+   *  servicio desde el paso 6 pero ninguna pantalla la llamaba: mover un equipo obligaba a
+   *  desmontarlo y volverlo a instalar, dos tickets y dos eventos en la bitácora para un solo
+   *  movimiento físico. */
+  const [destino, setDestino] = useState("");
+  const [confirmarTraspaso, setConfirmarTraspaso] = useState(false);
+
+
+  async function handleTraspasar() {
+    if (!gpsInstalado || !destino) return;
+    setConfirmarTraspaso(false);
+    setProcesando(true);
+    try {
+      await traspasarGpsAVehiculo(gpsInstalado.id, destino, { tecnicoId: firebaseUser?.uid });
+      toast.success("GPS traspasado al otro vehículo.");
+      onOpenChange(false);
+      onChanged?.();
+    } catch (error) {
+      console.error(error);
+      toast.error(error instanceof Error ? error.message : "No se pudo traspasar el GPS.");
+    } finally {
+      setProcesando(false);
+    }
+  }
 
   async function handleAsignar() {
     if (!vehiculo || !seleccionado) return;
@@ -89,7 +117,15 @@ export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, on
 
   return (
     <>
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(abierto) => {
+        // El destino elegido se limpia al cerrar, aquí y no en un efecto: es consecuencia directa
+        // de la acción de cerrar, no un estado que haya que sincronizar con nada de fuera.
+        if (!abierto) setDestino("");
+        onOpenChange(abierto);
+      }}
+    >
       <DialogContent className="max-w-md">
         <form onSubmit={handleSubmit} noValidate>
         <DialogHeader>
@@ -111,6 +147,42 @@ export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, on
             <p className="text-xs text-muted-foreground">
               Al quitarlo, el dispositivo regresa a stock y queda disponible para instalarse en otro vehículo.
             </p>
+
+            {vehiculosDestino.length > 0 && (
+              <div className="space-y-1.5 rounded-md border border-dashed p-3">
+                <Label htmlFor="vehiculoDestino" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  O moverlo directo a otro vehículo
+                </Label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Select value={destino} onValueChange={setDestino}>
+                    <SelectTrigger id="vehiculoDestino" className="flex-1">
+                      <SelectValue placeholder="Elige el vehículo que lo recibe" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {vehiculosDestino.map((v) => (
+                        <SelectItem key={v.id} value={v.id}>
+                          {v.etiqueta}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setConfirmarTraspaso(true)}
+                    disabled={!destino || procesando}
+                    className="shrink-0"
+                  >
+                    <ArrowRightLeft className="h-4 w-4" />
+                    Traspasar
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Un solo movimiento: no pasa por stock y queda un solo evento en la bitácora. Solo aparecen los vehículos
+                  que hoy no tienen GPS.
+                </p>
+              </div>
+            )}
           </div>
         ) : (
           <div className="space-y-3 py-2">
@@ -178,6 +250,24 @@ export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, on
         textoCancelar="Cancelar"
         cargando={procesando}
         onConfirmar={handleQuitar}
+      />
+
+      <ConfirmDialog
+        open={confirmarTraspaso}
+        onOpenChange={setConfirmarTraspaso}
+        titulo="Traspasar el GPS a otro vehículo"
+        descripcion={
+          <>
+            El dispositivo <span className="font-mono font-semibold">{gpsInstalado?.imei}</span> dejará de rastrear a{" "}
+            <span className="font-semibold">{vehiculo?.placas}</span> y pasará a{" "}
+            <span className="font-semibold">{vehiculosDestino.find((v) => v.id === destino)?.etiqueta ?? "el otro vehículo"}</span>.
+          </>
+        }
+        aviso="Queda registrado en la bitácora de equipos, que no se puede editar ni borrar."
+        textoConfirmar="Sí, traspasarlo"
+        textoCancelar="Cancelar"
+        cargando={procesando}
+        onConfirmar={handleTraspasar}
       />
     </>
   );
