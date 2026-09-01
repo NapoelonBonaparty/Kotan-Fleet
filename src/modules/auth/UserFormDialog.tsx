@@ -390,6 +390,7 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
                       disabled={!form.password}
                       aria-label="Copiar la contraseña temporal"
                       className="h-10 w-10 shrink-0 rounded-xl"
+                      title="Copiar la contraseña"
                       onClick={() => {
                         navigator.clipboard.writeText(form.password).catch((err) => console.error(err));
                         toast.success("Contraseña copiada.");

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { ArrowRightLeft, CheckCircle2, History, Loader2, Radio, Trash2, Wrench } from "lucide-react";
+import { ArrowRightLeft, CheckCircle2, History, Radio, Trash2, Wrench } from "lucide-react";
 
+import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -81,7 +82,7 @@ export function GpsHistoryDialog({ open, onOpenChange, gps }: GpsHistoryDialogPr
         <div className="max-h-[380px] overflow-y-auto pr-1">
           {cargando ? (
             <div className="flex flex-col items-center justify-center py-12 text-muted-foreground gap-2">
-              <Loader2 className="h-6 w-6 animate-spin text-primary" />
+              <CargandoKotan />
               <p className="text-sm">Cargando bitácora del equipo...</p>
             </div>
           ) : historial.length === 0 ? (

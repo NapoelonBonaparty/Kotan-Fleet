@@ -11,6 +11,10 @@ export interface DispositivoGps {
   simCardNumero?: string;
   simCarrier?: SimCarrier;
   simIccid?: string;
+  /** Línea SIM de la colección `lineas_sim` (paso 36). Los tres campos de arriba se conservan
+   *  a propósito: son los que tienen los equipos dados de alta antes de que existiera esa
+   *  colección, y borrarlos habría roído datos reales sin ganar nada. */
+  simId?: string | null;
   estatus: EstatusGPS;
   /** Vehículo donde está instalado, o null si está en stock/reparación/baja. */
   vehiculoId: string | null;

@@ -12,7 +12,7 @@ import {
 } from "@/components/common/Formulario";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SelectorBuscable } from "@/components/common/SelectorBuscable";
 import { useAuth } from "@/context/AuthContext";
 import { desinstalarGpsDeVehiculo, instalarGpsEnVehiculo, listarGpsEnStock, traspasarGpsAVehiculo } from "@/services/gpsService";
 import type { DispositivoGps, Vehiculo } from "@/types";
@@ -172,18 +172,17 @@ export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, ve
               >
                 <CampoFormulario etiqueta="Vehículo que lo recibe" htmlFor="vehiculoDestino">
                   <div className="flex flex-col gap-2 sm:flex-row">
-                    <Select value={destino} onValueChange={setDestino}>
-                      <SelectTrigger id="vehiculoDestino" className={`flex-1 ${SELECT_CLS}`}>
-                        <SelectValue placeholder="Elige el vehículo que lo recibe" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {vehiculosDestino.map((v) => (
-                          <SelectItem key={v.id} value={v.id}>
-                            {v.etiqueta}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <div className="flex-1">
+                      <SelectorBuscable
+                        id="vehiculoDestino"
+                        valor={destino}
+                        opciones={vehiculosDestino.map((v) => ({ valor: v.id, etiqueta: v.etiqueta }))}
+                        placeholder="Elige el vehículo que lo recibe"
+                        textoVacio="Ningún vehículo coincide."
+                        onCambio={setDestino}
+                        className={SELECT_CLS}
+                      />
+                    </div>
                     <Button
                       type="button"
                       variant="secondary"
@@ -216,18 +215,19 @@ export function GpsAssignDialog({ open, onOpenChange, vehiculo, gpsInstalado, ve
                 obligatorio
                 ayuda="Solo se listan los equipos con estatus «En stock»."
               >
-                <Select value={seleccionado} onValueChange={setSeleccionado}>
-                  <SelectTrigger id="gpsStock" className={SELECT_CLS}>
-                    <SelectValue placeholder="Selecciona un GPS en stock" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {enStock.map((d) => (
-                      <SelectItem key={d.id} value={d.id}>
-                        IMEI {d.imei} — {d.marcaModelo}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <SelectorBuscable
+                  id="gpsStock"
+                  valor={seleccionado}
+                  opciones={enStock.map((d) => ({
+                    valor: d.id,
+                    etiqueta: `IMEI ${d.imei}`,
+                    detalle: d.marcaModelo,
+                  }))}
+                  placeholder="Selecciona un GPS en stock"
+                  textoVacio="Ningún GPS coincide."
+                  onCambio={setSeleccionado}
+                  className={SELECT_CLS}
+                />
               </CampoFormulario>
             )}
           </div>

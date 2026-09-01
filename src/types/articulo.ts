@@ -49,6 +49,8 @@ export interface Articulo {
   minimo: number;
   ubicacion?: string;
   costoUnitario?: number;
+  /** Miniatura de 128 px en data URL. Va en el documento porque la rejilla la pinta. */
+  foto?: string | null;
   /** Dar de baja un artículo no lo borra: su historial de movimientos tiene que seguir en pie. */
   activo: boolean;
   fechaAlta: Timestamp;

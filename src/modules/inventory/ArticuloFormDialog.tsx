@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Barcode, Loader2, MapPin, Package, Save, Tag } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Barcode, ImagePlus, Loader2, MapPin, Package, Save, Tag, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { propsInvalido } from "@/components/common/CampoError";
@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { mensajeErrorFirestore } from "@/utils/erroresFirestore";
+import { compressImageToDataUrl, generarMiniatura, MINIATURA_ARTICULO } from "@/utils/imageCompression";
 import { useAuth } from "@/context/AuthContext";
 import { useCierreSeguro } from "@/hooks/useCierreSeguro";
 import { useErroresCampo } from "@/hooks/useErroresCampo";
@@ -58,6 +59,9 @@ export function ArticuloFormDialog({ open, onOpenChange, articulo, codigoInicial
   const [ubicacion, setUbicacion] = useState("");
   const [costoUnitario, setCostoUnitario] = useState("");
   const [existenciaInicial, setExistenciaInicial] = useState("");
+  const [foto, setFoto] = useState<string | null>(null);
+  const [procesandoFoto, setProcesandoFoto] = useState(false);
+  const fotoInputRef = useRef<HTMLInputElement>(null);
   const [guardando, setGuardando] = useState(false);
   const [tocado, setTocado] = useState(false);
 
@@ -75,9 +79,27 @@ export function ArticuloFormDialog({ open, onOpenChange, articulo, codigoInicial
     setUbicacion(articulo?.ubicacion ?? "");
     setCostoUnitario(articulo?.costoUnitario != null ? String(articulo.costoUnitario) : "");
     setExistenciaInicial("");
+    setFoto(articulo?.foto ?? null);
   }, [open, articulo, codigoInicial, limpiarTodos]);
 
   const guarda = useCierreSeguro(tocado && !guardando, onOpenChange);
+
+  /** La foto se guarda como miniatura de 128 px DENTRO del documento: es lo que pinta la rejilla.
+   *  No se conserva el original — la foto de un cable sirve para reconocerlo, no para documentarlo. */
+  async function manejarFoto(file: File) {
+    setProcesandoFoto(true);
+    try {
+      const completa = await compressImageToDataUrl(file);
+      const mini = await generarMiniatura(completa.dataUrl, MINIATURA_ARTICULO);
+      setFoto(mini.dataUrl);
+      setTocado(true);
+    } catch (error) {
+      console.error(error);
+      toast.error(error instanceof Error ? error.message : "No se pudo procesar la foto.");
+    } finally {
+      setProcesandoFoto(false);
+    }
+  }
 
   async function handleGuardar(e: React.FormEvent) {
     e.preventDefault();
@@ -108,6 +130,7 @@ export function ArticuloFormDialog({ open, onOpenChange, articulo, codigoInicial
         minimo: minimo ? Number(minimo) : 0,
         ubicacion: ubicacion.trim() || undefined,
         costoUnitario: costoUnitario ? Number(costoUnitario) : undefined,
+        foto,
       };
 
       if (articulo) {
@@ -146,6 +169,59 @@ export function ArticuloFormDialog({ open, onOpenChange, articulo, codigoInicial
                 : "Cable, arneses, relés, antenas — todo lo que se gasta en una instalación."
             }
           />
+
+          <div className="flex items-center gap-4">
+            {/* La foto va primero y grande: en el almacén se reconoce un arnés de un vistazo mucho
+                antes que leyendo «Arnés universal 6 vías». */}
+            <button
+              type="button"
+              onClick={() => fotoInputRef.current?.click()}
+              disabled={procesandoFoto}
+              className="relative flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-dashed border-slate-300 bg-slate-50 text-slate-400 transition-all hover:border-primary/50 hover:text-primary disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900"
+              aria-label={foto ? "Cambiar la foto del artículo" : "Agregar una foto del artículo"}
+            >
+              {procesandoFoto ? (
+                <Loader2 className="h-5 w-5 animate-spin" />
+              ) : foto ? (
+                <img src={foto} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <ImagePlus className="h-6 w-6" />
+              )}
+            </button>
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Foto del artículo
+              </p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Opcional, pero es lo que hace que se encuentre rápido en la rejilla.
+              </p>
+              {foto && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFoto(null);
+                    setTocado(true);
+                  }}
+                  className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-destructive hover:underline"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Quitar la foto
+                </button>
+              )}
+            </div>
+            <input
+              ref={fotoInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (file) void manejarFoto(file);
+              }}
+            />
+          </div>
 
           <CampoFormulario etiqueta="Nombre del artículo" htmlFor="articulo-nombre" icono={Tag} obligatorio error={errores.nombre}>
             <Input

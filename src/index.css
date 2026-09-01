@@ -330,6 +330,15 @@
     animation: spin 1.6s linear infinite !important;
   }
 
+  /* Y el latido y las ondas del cargador, por lo mismo: son la señal de carga. */
+  .movimiento-del-sistema .animate-latido-kotan {
+    animation: latido-kotan 2.4s ease-in-out infinite !important;
+  }
+
+  .movimiento-del-sistema .animate-onda-kotan {
+    animation: onda-kotan 3.2s ease-out infinite !important;
+  }
+
   /* Y la pastilla de las pestañas sigue viajando: sin recorrido, el indicador salta
      y no se entiende de dónde a dónde fue. */
   .movimiento-del-sistema .pastilla-pestana {
@@ -342,7 +351,8 @@
    —selector de descendencia— para ganarle por especificidad al `px-3` del componente Input sin
    tener que acordarse de escribir `pl-10` en cada campo. */
 .campo-con-icono input,
-.campo-con-icono textarea {
+.campo-con-icono textarea,
+.campo-con-icono [data-selector-buscable] {
   padding-left: 2.5rem;
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { History, Loader2, Pencil, Plus, Search, Trash2, Wrench } from "lucide-react";
 import { toast } from "sonner";
 
+import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { useFiltroEnUrl } from "@/hooks/useUrlEstado";
 import { Badge } from "@/components/ui/badge";
@@ -175,7 +176,7 @@ export default function MaintenancePage() {
                   <Input
                     value={busqueda}
                     onChange={(e) => setBusqueda(e.target.value)}
-                    placeholder="Buscar por placa, servicio o técnico…"
+                    data-busqueda="" title="Atajo: tecla /" placeholder="Buscar por placa, servicio o técnico…"
                     className="pl-9"
                   />
                 </div>
@@ -209,7 +210,7 @@ export default function MaintenancePage() {
                     {cargando && (
                       <TableRow>
                         <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
-                          <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                          <CargandoKotan tamano="sm" />
                         </TableCell>
                       </TableRow>
                     )}

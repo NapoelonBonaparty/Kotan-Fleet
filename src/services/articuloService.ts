@@ -39,6 +39,7 @@ export interface ArticuloFormData {
   minimo: number;
   ubicacion?: string;
   costoUnitario?: number;
+  foto?: string | null;
 }
 
 /** Suscripción en tiempo real al catálogo, alfabético. */
@@ -79,6 +80,9 @@ export async function actualizarArticulo(id: string, data: ArticuloFormData): Pr
     ...data,
     codigo: data.codigo?.trim() || null,
     nombre: data.nombre.trim(),
+    // `null` explícito y no `undefined`: es lo que permite QUITAR una foto ya guardada, porque
+    // Firestore está configurado con ignoreUndefinedProperties y omitiría el campo.
+    foto: data.foto ?? null,
   });
 }
 

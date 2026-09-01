@@ -9,4 +9,7 @@ export const COLLECTIONS = {
   PAGOS: "pagos",
   ARTICULOS: "articulos",
   MOVIMIENTOS_INVENTARIO: "movimientos_inventario",
+  LINEAS_SIM: "lineas_sim",
+  /** Documentos sueltos de configuración compartida (hoy: las plantillas de WhatsApp). */
+  CONFIGURACION: "configuracion",
 } as const;

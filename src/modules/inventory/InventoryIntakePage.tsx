@@ -12,6 +12,7 @@ import {
   PackageCheck,
   Package,
   PackagePlus,
+  Smartphone,
   Pencil,
   Plus,
   Radio,
@@ -24,6 +25,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { QuickScanBar } from "@/components/scanner/QuickScanBar";
@@ -40,7 +42,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FilaMostrarMas } from "@/components/common/FilaMostrarMas";
 import { ConsumiblesSection } from "./ConsumiblesSection";
+import { SimsSection } from "./SimsSection";
 import { usePaginacion } from "@/hooks/usePaginacion";
+import { useFiltroEnUrl } from "@/hooks/useUrlEstado";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GpsFormDialog } from "@/modules/inventory/GpsFormDialog";
 import { GpsHistoryDialog } from "@/modules/inventory/GpsHistoryDialog";
@@ -88,7 +92,7 @@ const ESTATUS_BADGE_VARIANT: Record<EstatusGPS, "success" | "default" | "warning
 };
 
 export default function InventoryIntakePage() {
-  const [activeTab, setActiveTab] = useState<string>("inventario");
+  const [activeTab, setActiveTab] = useFiltroEnUrl<string>("tab", "inventario");
 
   // Estado general de Inventario
   const [dispositivos, setDispositivos] = useState<DispositivoGps[]>([]);
@@ -98,7 +102,7 @@ export default function InventoryIntakePage() {
 
   // Filtros de búsqueda
   const [busqueda, setBusqueda] = useState("");
-  const [filtroEstatus, setFiltroEstatus] = useState<"Todos" | EstatusGPS>("Todos");
+  const [filtroEstatus, setFiltroEstatus] = useFiltroEnUrl<"Todos" | EstatusGPS>("estatus", "Todos");
   const [filtroMarca, setFiltroMarca] = useState<string>("Todas");
 
   // Modales
@@ -394,7 +398,7 @@ export default function InventoryIntakePage() {
   return (
     <PageContainer
       title="Inventario"
-      description="Rastreadores, consumibles de instalación y recepción con pistola escáner."
+      description="Equipos GPS, líneas SIM, consumibles de instalación y alta masiva con pistola escáner."
       actions={
         <div className="flex flex-wrap items-center gap-2">
           {activeTab === "inventario" && (
@@ -461,11 +465,15 @@ export default function InventoryIntakePage() {
           <TabsList className="w-max min-w-full sm:w-fit sm:min-w-0">
             <TabsTrigger value="inventario" className="gap-2">
               <Radio className="h-4 w-4" />
-              <span>Rastreadores ({metricas.total})</span>
+              <span>GPS ({metricas.total})</span>
             </TabsTrigger>
             <TabsTrigger value="consumibles" className="gap-2">
               <Package className="h-4 w-4" />
               <span>Consumibles</span>
+            </TabsTrigger>
+            <TabsTrigger value="sims" className="gap-2">
+              <Smartphone className="h-4 w-4" />
+              <span>Líneas SIM</span>
             </TabsTrigger>
             <TabsTrigger value="masivo" className="gap-2">
               <PackagePlus className="h-4 w-4" />
@@ -541,7 +549,7 @@ export default function InventoryIntakePage() {
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
-                    placeholder="Buscar por IMEI, modelo, SIM, placas de vehículo o técnico..."
+                    data-busqueda="" title="Atajo: tecla /" placeholder="Buscar por IMEI, modelo, SIM, placas de vehículo o técnico..."
                     value={busqueda}
                     onChange={(e) => setBusqueda(e.target.value)}
                     className="pl-9"
@@ -607,7 +615,7 @@ export default function InventoryIntakePage() {
                       <TableRow>
                         <TableCell colSpan={7} className="py-12 text-center text-sm text-muted-foreground">
                           <div className="flex flex-col items-center justify-center gap-2">
-                            <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                            <CargandoKotan />
                             <span>Cargando inventario de GPS...</span>
                           </div>
                         </TableCell>
@@ -794,6 +802,14 @@ export default function InventoryIntakePage() {
         {/* ======================================================== */}
         <TabsContent value="consumibles" className="space-y-4">
           <ConsumiblesSection />
+        </TabsContent>
+
+        {/* ======================================================== */}
+        {/* PESTAÑA: LÍNEAS SIM — los chips, aparte del equipo que los lleva puesto, porque   */}
+        {/* una línea sobrevive al rastreador. Ver types/sim.ts.                             */}
+        {/* ======================================================== */}
+        <TabsContent value="sims" className="space-y-4">
+          <SimsSection />
         </TabsContent>
 
         {/* ======================================================== */}

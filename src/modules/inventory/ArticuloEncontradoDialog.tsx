@@ -60,6 +60,15 @@ export function ArticuloEncontradoDialog({
           />
 
           <div className="rounded-2xl border border-slate-200/90 bg-slate-50/50 p-4 dark:border-slate-800 dark:bg-slate-900/30">
+            <div className="flex items-start gap-3.5">
+              {articulo.foto && (
+                <img
+                  src={articulo.foto}
+                  alt=""
+                  className="h-16 w-16 shrink-0 rounded-xl border border-slate-200/90 object-cover dark:border-slate-800"
+                />
+              )}
+              <div className="min-w-0 flex-1">
             <p className="text-base font-bold">{articulo.nombre}</p>
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <span
@@ -79,6 +88,8 @@ export function ArticuloEncontradoDialog({
                   </Badge>
                 )
               )}
+            </div>
+              </div>
             </div>
 
             <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-200/80 pt-3 dark:border-slate-800">

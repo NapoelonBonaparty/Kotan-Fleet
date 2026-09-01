@@ -2,6 +2,8 @@ import { NavLink } from "react-router-dom";
 import {
   Car,
   FileBarChart2,
+  ClipboardList,
+  HardHat,
   LayoutDashboard,
   LogOut,
   Map,
@@ -27,10 +29,20 @@ interface NavItem {
   section: "operacion" | "gestion" | "sistema";
   modulo?: ModuloApp;
   soloAdmin?: boolean;
+  /** Solo lo ve el rol TECNICO. */
+  soloTecnico?: boolean;
+  /** Lo ve todo el mundo MENOS el TECNICO. */
+  ocultarTecnico?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: "/", label: "Dashboard", icon: LayoutDashboard, section: "operacion" },
+  /* El técnico entra a «Mi trabajo» y no al tablero del negocio (paso 49). Se distinguen con
+     `soloTecnico`/`ocultarTecnico` en vez de duplicar la lista. */
+  { to: "/", label: "Mi trabajo", icon: ClipboardList, section: "operacion", soloTecnico: true },
+  { to: "/", label: "Dashboard", icon: LayoutDashboard, section: "operacion", ocultarTecnico: true },
+  /* Paso 50: la oficina también entra a la pantalla de campo, para supervisar lo que hacen los
+     instaladores VIENDO LO MISMO que ellos. Al técnico no se le repite: para él ya es su inicio. */
+  { to: "/mi-trabajo", label: "Trabajo de campo", icon: HardHat, modulo: "mantenimientos", section: "gestion", ocultarTecnico: true },
   { to: "/clientes", label: "Clientes", icon: Users, modulo: "clientes", section: "operacion" },
   { to: "/vehiculos", label: "Vehículos", icon: Car, modulo: "vehiculos", section: "operacion" },
   { to: "/mapa", label: "Mapa de flota", icon: Map, modulo: "mapa", section: "operacion" },
@@ -112,6 +124,8 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const items = NAV_ITEMS.filter((item) => {
     if (!usuario) return false;
     if (item.soloAdmin) return usuario.rol === "ADMIN";
+    if (item.soloTecnico && usuario.rol !== "TECNICO") return false;
+    if (item.ocultarTecnico && usuario.rol === "TECNICO") return false;
     if (item.modulo) return tieneAccesoModulo(usuario, item.modulo);
     return true;
   });

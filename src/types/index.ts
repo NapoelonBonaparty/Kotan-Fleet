@@ -7,3 +7,4 @@ export * from "./mantenimiento";
 export * from "./usuario";
 export * from "./pago";
 export * from "./articulo";
+export * from "./sim";

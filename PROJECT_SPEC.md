@@ -3031,3 +3031,1064 @@ Y en la consola, la pestaña **Datos** del proyecto debe mostrar `clientes`, `ve
 
 Queda anotado para quien siga: **antes de publicar reglas, verificar el proyecto contra el `.env`,
 no contra lo que la consola tenga abierto.**
+
+---
+
+## 9.34 · Consumibles con foto: la rejilla como vista principal (Paso 35)
+
+Con las reglas ya publicadas, Rodrigo pidió que dar salida y dar de alta fuera fácil, que **se vean**
+los productos, y que la foto fuera lo principal.
+
+### La decisión
+
+**La rejilla con foto pasa a ser la vista por omisión**, y la tabla queda a un clic. El motivo es de
+almacén, no de gusto: quien está frente al estante no busca «Arnés universal 6 vías», busca *ese*
+arnés. Una foto se reconoce de un vistazo; un renglón de tabla hay que leerlo. La tabla sigue siendo
+mejor para comparar existencias y revisar ubicaciones, así que se conserva con un interruptor.
+
+En la tarjeta van **las dos acciones que se hacen mil veces**: Salida y Entrada, a un toque. Todo lo
+demás —conteo, historial, editar— vive un toque más adentro, en la ficha que ya existía desde el paso
+33. Tocar la tarjeta abre esa ficha: no hubo que inventar ninguna pantalla nueva.
+
+En un artículo agotado el botón de Salida queda deshabilitado, coherente con la regla del servicio de
+que no se puede sacar lo que no está.
+
+### La foto: dónde vive y por qué
+
+`MINIATURA_ARTICULO` es de **128 px al 70 %** y se guarda **dentro del documento del artículo**.
+
+Es justo lo contrario de lo que se hizo en la fase 2 con la foto del cliente, y a propósito: allá la
+imagen se sacó del documento porque la lista **no la usaba** y estaba costando ~46 KB por cliente en
+cada snapshot. Aquí la rejilla **sí la necesita** para pintarse, así que sacarla obligaría a una
+lectura por tarjeta. A 128 px pesa ~5 KB en base64; un almacén realista tiene entre 20 y 60 artículos,
+o sea unos cientos de KB para el catálogo completo. No se guarda el original: la foto de un cable es
+para **reconocerlo**, no para documentar nada.
+
+Al editar, la foto se escribe como `null` explícito y no `undefined` — es lo que permite **quitarla**,
+porque Firestore está configurado con `ignoreUndefinedProperties` y omitiría el campo.
+
+### No hace falta volver a publicar reglas
+
+`articuloValido()` está escrita con afirmaciones positivas sobre los campos que importan; **no** usa
+`hasOnly`, así que un campo nuevo como `foto` pasa sin tocar nada. Los tres `hasOnly` del archivo son
+para `ultimoLogin`, los campos de campo del técnico en vehículos, y `existencia` — ninguno afectado.
+
+### Verificación
+
+Nueve aserciones en navegador real: arranca en rejilla con una tarjeta por artículo y las fotos
+pintadas; la tabla no se renderiza en ese modo; el agotado tiene Salida deshabilitada y los demás no;
+la Salida de una tarjeta abre el movimiento de **ese** artículo; tocar la tarjeta abre la ficha y ahí
+se ve la foto; y el interruptor devuelve la tabla con los mismos cuatro.
+
+`tsc` limpio en contenedor y equipo, `build` ✓, `oxlint` 30 avisos, ninguno nuevo.
+
+Nota de método: dos aserciones fallaron por el selector, no por el código — `button[aria-label^="Ver "]`
+también atrapaba los dos botones del interruptor («Ver como tarjetas», «Ver como lista») y los de
+historial de la tabla («Ver movimientos de …»). **Octava vez que la falla es de la prueba.**
+
+---
+
+## 9.35 · Líneas SIM: el chip deja de vivir dentro del rastreador (Paso 36)
+
+Era el pendiente que quedó abierto en el paso 32 y el hueco de modelo más serio del proyecto.
+
+### El problema
+
+`simCardNumero`, `simCarrier` e `simIccid` eran tres campos sueltos **dentro** del documento del GPS.
+El asunto de fondo: **una línea sobrevive al equipo**. Cuando un rastreador se daña, el chip se pasa
+a otro, y con los datos metidos en el equipo esa historia se perdía. Tampoco se podía contestar nada
+del negocio —qué líneas tengo, cuáles están libres, cuánto pago al mes en telefonía— y **nada impedía
+capturar el mismo chip en dos equipos**, con lo que dos rastreadores «tenían» la misma línea.
+
+### La migración es ADITIVA, y es lo importante
+
+Los tres campos viejos **se quedan intactos** en el documento del GPS. Son los que tienen los equipos
+dados de alta antes de que existiera la colección, y borrarlos habría roído datos reales sin ganar
+nada. Lo que se agrega es `simId`, y `asignarSimAGps` **también** llena los tres campos viejos, para
+que las pantallas y reportes que los leen sigan funcionando igual.
+
+El **importador** (`importarSimsDesdeGps`) crea las líneas a partir de lo ya capturado. Es idempotente
+por diseño: un GPS que ya tiene `simId` se salta, y un número que ya existe como línea se reutiliza en
+vez de duplicarse. **No borra nada.** Si encuentra el mismo número en dos equipos lo reporta, porque
+físicamente es imposible y alguien tiene que decidir cuál lo tiene de verdad.
+
+### Decisiones que vale la pena tener escritas
+
+- **Asignar va en transacción**, misma razón que `instalarGpsEnVehiculo`: son dos documentos que
+  tienen que quedar de acuerdo. Si se escribieran por separado y fallara el segundo, quedaría un chip
+  «asignado» a un GPS que no lo reconoce, y nadie se enteraría hasta ir a buscarlo físicamente. Las
+  precondiciones se revisan **dentro** de la transacción: entre que se pinta la lista y se pulsa el
+  botón, alguien más pudo haber tomado esa línea.
+- **Liberar funciona aunque el GPS ya no exista.** Lo contrario dejaría la línea atrapada para siempre.
+- **El gasto mensual excluye las dadas de baja**: una línea cancelada ya no cuesta.
+- **Permisos:** poner y quitar un chip es trabajo de campo, así que el staff puede mover `gpsId` y
+  `estatus` —y solo eso, vía `hasOnly`—. El número, el ICCID, la compañía y el costo son de oficina,
+  porque implican un contrato.
+- **El importador usa lotes de 400.** Un `writeBatch` admite 500 operaciones y cada equipo gasta hasta
+  dos; con ~250 rastreadores el commit habría fallado entero.
+
+### Verificación
+
+Nueve aserciones en navegador real, con los KPI calculados a mano: 3 líneas, 1 libre, 1 en equipo, y
+**$219** de gasto —120 + 99, dejando fuera los 150 de la cancelada—. La línea asignada ofrece quitarla
+y no ponerla; una dada de baja no se puede asignar; se ve el IMEI del equipo que la trae; y el diálogo
+de asignación **solo ofrece equipos sin chip** (uno de los dos del banco de pruebas).
+
+`tsc` limpio en contenedor y equipo, `build` ✓. `oxlint` pasa de 30 a 31: un `set-state-in-effect` del
+formulario nuevo, el mismo patrón de los otros once diálogos.
+
+### PENDIENTE DE RODRIGO
+
+`lineas_sim` es una colección nueva, así que **hay que volver a publicar `firestore.rules`** o la
+pestaña dará permiso denegado. Es el mismo procedimiento del paso 34, en el proyecto
+**kotan-seguridad** (no en el del padrón).
+
+### Añadido: la SIM se elige desde el alta del GPS, y la pestaña se llama GPS
+
+La pestaña «Rastreadores» pasa a llamarse **GPS**, que es como le dice todo el mundo.
+
+**El cambio de fondo está en la sección «Conectividad celular (SIM)»** del alta de un equipo. Eran
+tres campos de texto libre —número, compañía, ICCID— y ahora es **un selector de las líneas ya
+registradas**, más una opción «＋ Registrar una línea nueva…» que abre el alta de línea encima y, al
+guardarla, la deja elegida sola. Al escoger una, sus datos aparecen debajo sin teclear nada: compañía,
+ICCID y costo mensual.
+
+Solo se ofrecen las líneas **en stock** más la que ese equipo ya trae. Una línea puesta en otro
+rastreador no aparece — que es justo lo que impide el problema que motivó todo esto: el mismo chip
+capturado en dos equipos.
+
+**Al guardar, la vinculación NO la hace este formulario.** Se crea o actualiza el GPS y después se
+llama a `asignarSimAGps` / `liberarSimDeGps`, que son los que escriben los dos documentos en una
+transacción. Duplicar esa lógica aquí habría sido la forma segura de que algún día se
+desincronizaran.
+
+**Equipos viejos con el chip escrito a mano:** los dados de alta antes de que existiera la colección
+traen el número en el propio documento. El formulario lo detecta, lo muestra tal cual y ofrece
+**«Convertir en línea»** — lo mismo que hace el importador, pero para un equipo suelto. Nada se
+pierde y nada se borra.
+
+**Verificación.** Once aserciones en navegador real: el selector ofrece exactamente «Sin chip», las
+dos líneas en stock y la de registrar —**la que ya está en otro equipo no se ofrece**—; al elegir una
+se ven su compañía, su ICCID y sus $120.00 sin teclear nada; al guardar se llama a `asignarSimAGps`
+con la línea elegida y el id del GPS **recién creado**; y un equipo con chip heredado muestra el aviso
+con su número y el botón de convertir.
+
+`tsc` limpio en contenedor y equipo, `build` ✓, `oxlint` 31 avisos, ninguno nuevo.
+
+---
+
+## 9.36 · El Dashboard deja de ser solo de lectura (Paso 37)
+
+**Petición:** que las tarjetas se puedan pulsar y lleven a donde corresponde.
+
+### Lo que se hizo, y el detalle que importa
+
+Cada tarjeta no solo **lleva a su módulo: llega ya filtrada**. Ver «1 vehículo sin GPS» y tener que
+entrar a Vehículos y armar el filtro a mano era el final del camino en esta pantalla.
+
+| Tarjeta | A dónde va |
+|---|---|
+| Clientes activos | `/clientes?estatus=Activo` |
+| Vehículos activos | `/vehiculos?estatus=Activo` |
+| GPS instalados | `/inventario?estatus=INSTALADO` |
+| Vehículos sin GPS | `/vehiculos?estatus=Activo&gps=SinGps` |
+| Mantenimientos abiertos | `/mantenimientos` |
+| GPS necesitan atención | `/inventario?estatus=EN_REPARACION` |
+| Cartera vencida | `/reportes?tab=estado-cuenta` |
+
+Las barras de **«Inventario GPS por estatus»** también: cada renglón lleva a su propio filtro.
+
+Para que el inventario aceptara el filtro por URL hubo que mover su `activeTab` y su `filtroEstatus`
+de `useState` a **`useFiltroEnUrl`** — el mismo hook que ya usaban Clientes, Vehículos, Finanzas,
+Mantenimientos y Reportes desde la fase 5. Efecto secundario bienvenido: ahora el estado del
+inventario también sobrevive a recargar y se puede compartir por enlace.
+
+### Detalles de implementación
+
+- La zona pulsable es un **`<Link>` de verdad** superpuesto, no un `div` con `onClick`: así funciona
+  con teclado, se puede abrir en pestaña nueva con el clic central y un lector de pantalla lo anuncia
+  como enlace, con `aria-label` que incluye la etiqueta y el valor.
+- El texto «Ver …» asoma solo al pasar el ratón o al enfocar con teclado, para no ensuciar la
+  lectura del tablero cuando solo se está mirando.
+- Una tarjeta sin destino sigue siendo una tarjeta normal, sin afordancia falsa de clic.
+
+### Verificación
+
+Nueve aserciones en navegador real: los siete destinos comprobados **uno por uno contra su `href`**
+—incluida la de cartera, que va a `tab=estado-cuenta` y no a `tab=cuenta`, que fue lo primero que
+escribí y verifiqué contra `ReportsPage` antes de darlo por bueno—, la barra de «En reparación», y un
+clic real que navega con los **dos** filtros a la vez.
+
+`tsc` limpio en contenedor y equipo, `build` ✓, `oxlint` 31 avisos, ninguno nuevo.
+
+Nota de método: el banco de pruebas no montaba porque al stub le faltaban dos exports que el
+Dashboard importa. Segunda vez que pasa lo mismo — cuando una pantalla no monta, lo primero es leer
+el error del módulo en consola, no el componente.
+
+---
+
+## 9.37 · Las fotos del instalador, donde se da de alta la unidad (Paso 38)
+
+**Petición:** «en la parte de nuevo vehículo, que también tenga la opción de agregar pruebas de
+instalación, porque el instalador es el que manda fotos, y que también estén las fotos del vehículo
+como tal».
+
+### Primero la auditoría: la mitad ya existía, pero no se veía
+
+El diálogo de alta **ya se quedaba abierto después de guardar** y mostraba la sección de Evidencias
+(`vehiculoCreadoId` → `vehiculoIdEfectivo` → `<EvidenciasSection>`, con un pie que dice «Listo»).
+Nada de eso había que construirlo. El problema era que **solo aparece después de guardar**, así que
+al llenar el formulario por primera vez no hay ninguna señal de que las fotos vayan a caber ahí, y
+la conclusión natural es que no se pueden subir.
+
+Así que no se tocó el mecanismo. Se atacaron los dos huecos reales.
+
+### Hueco 1 — el grupo que faltaba era justo el del instalador
+
+Los grupos de evidencia estaban **definidos dos veces, y no coincidían**:
+
+| | Alta de vehículo | Expediente del vehículo |
+|---|---|---|
+| Placa | «Placa» | «Placas / Matrícula del vehículo» |
+| Vehículo | «Fotos del vehículo» | «Fotografías generales de la unidad» |
+| Instalación | **no existía** | «Instalación de GPS y Servicios» |
+
+O sea: la foto que manda el instalador al terminar el trabajo —la evidencia con más valor
+operativo— no se podía subir desde la pantalla donde se registra la unidad, solo entrando después
+al expediente. Y las dos pantallas le decían cosas distintas a la misma foto.
+
+Se extrajo **una sola definición** a `src/modules/vehicles/evidenciasVehiculo.ts`, con los tres
+grupos y etiquetas idénticas en las dos pantallas:
+
+```ts
+export const GRUPOS_EVIDENCIAS_VEHICULO: GrupoEvidencia[] = [
+  { tipo: "Vehiculo", etiqueta: "Fotos de la unidad", icono: ImagePlus },
+  { tipo: "Placa", etiqueta: "Placas / matrícula", icono: IdCard },
+  { tipo: "Trabajo", etiqueta: "Evidencia de la instalación", icono: Radio },
+];
+```
+
+**Las fotos ya subidas no se tocan.** `EvidenciasSection` agrupa por `ev.tipo === grupo.tipo`, no
+por la etiqueta: cambian los títulos en pantalla, no los datos. Ningún documento de Firestore se
+migró ni hacía falta migrarlo.
+
+### Hueco 2 — anunciarlo antes de guardar
+
+En el estado «nuevo», donde antes no había nada, ahora va un recuadro punteado que dice qué va a
+pasar: *«Fotos de la unidad y de la instalación — al guardar, este mismo formulario se queda abierto
+para que el instalador suba las fotos de la unidad, de las placas y de la instalación del GPS, sin
+tener que buscar el vehículo otra vez.»* Es texto y un icono; no cambia el flujo ni agrega estado.
+
+Se descartó a propósito permitir subir fotos **antes** de guardar: obligaría a sostenerlas en
+memoria y a inventar un camino de rescate para cuando el guardado falla. El vehículo se crea en un
+clic y el formulario no se cierra — el costo real de esperar es cero.
+
+### Verificación
+
+Banco de pruebas en navegador real (Playwright + Chromium), con los servicios sustituidos por stubs:
+
+- **Antes de guardar:** aparecen el título del aviso y la explicación de cuándo se podrán subir.
+- **Después de guardar:** el diálogo pasa a «Vehículo creado» y salen **los tres** grupos —«Fotos de
+  la unidad», «Placas / matrícula» y «Evidencia de la instalación»— con su botón «Subir», más el pie
+  «Listo». Comprobado también en captura, no solo en texto.
+
+`tsc` limpio en contenedor **y en el equipo**, `build` ✓, `oxlint` 31 avisos, ninguno nuevo.
+
+Nota de método: las cuatro aserciones de «después de guardar» fallaron en la primera corrida y **no
+era un defecto del código** — el banco llenaba placas, marca y cliente, pero no **modelo**, que
+también es obligatorio, así que la validación bloqueaba el envío y el diálogo seguía diciendo «Nuevo
+vehículo». Novena falla del lado de la prueba y no del producto. Sirve de recordatorio: cuando una
+aserción falla, primero volcar el estado real de la pantalla (aquí lo delató el título) antes de ir
+a buscar el error en el componente.
+
+---
+
+## 9.38 · Marca, modelo y año se buscan escribiendo (Paso 39)
+
+**Petición:** «agrégale un estilo buscador de marcas y también de modelos para que no sea tan
+tardado, y en año igual, que te lo autocomplete».
+
+### El problema
+
+El catálogo tiene 53 marcas y el `<Select>` de Radix solo ofrece la rueda del ratón o su
+"typeahead" invisible (escribir rápido con la lista abierta), que nadie descubre. El año era un
+input numérico libre: rápido de teclear, pero sin ayuda ninguna.
+
+### Por qué se construyó un componente propio (`SelectorBuscable.tsx`)
+
+Lo estándar aquí sería el combobox de shadcn (Popover + cmdk), pero **ninguno de los dos está
+instalado** y la regla del proyecto es cero dependencias nuevas. Las alternativas con lo que sí
+hay, todas con su porqué:
+
+- **¿Un input dentro del Select o del DropdownMenu de Radix?** No funciona: su typeahead se roba
+  las teclas y mueve el foco a los items mientras escribes.
+- **¿Un panel con portal hecho a mano?** Pelea con el diálogo del formulario: su FocusScope
+  regresa el foco de un jalón al primer parpadeo y su DismissableLayer lee el clic en el panel
+  como "clic afuera" — y cierra el formulario entero.
+- **¿Un `Dialog` de Radix anidado?** Compone todo eso gratis: se apila sobre el diálogo padre,
+  Escape y el clic afuera cierran SOLO el panel, y el scroll queda bloqueado mientras está
+  abierto — o sea que el ancla no se mueve y no hay que perseguirla. Se le quita el fondo oscuro,
+  se posiciona junto al campo con `getBoundingClientRect` al abrir, y por fuera se ve y se siente
+  como un desplegable con buscador.
+
+Detalles que importan:
+
+- **Filtra sin acentos ni mayúsculas** (`normalize("NFD")`): «leon» encuentra «León».
+- **Teclado completo:** flechas, Home/End, Enter elige, Escape cierra solo el panel. El Enter hace
+  `preventDefault` SIEMPRE — sin eso, llegaba al `<form>` y lo enviaba.
+- **«Otra marca/otro modelo» siguen ancladas al final**, visibles aunque el filtro no deje nada. Y
+  si eliges «Otra» después de escribir algo sin coincidencias (p. ej. «Tesla»), **lo escrito pasa
+  directo al campo libre** para no teclearlo dos veces.
+- **Año:** misma pieza con la lista 1980…año próximo (el rango exacto que `validar()` acepta, así
+  que un año inválido ya ni se puede elegir), `inputMode="numeric"` para el teclado del celular, y
+  escribir «199» deja 1999…1990.
+- Si no cabe abajo, **abre hacia arriba**; en ventanas angostas se ajusta al ancho disponible.
+- El botón replica las clases de `SelectTrigger` (idéntico a los Select que quedan al lado) y
+  acepta `propsInvalido` — la validación campo a campo no se tocó. `.campo-con-icono` ganó un
+  selector para `[data-selector-buscable]`, porque solo cubría `input` y `textarea` y el botón del
+  año lleva el ícono de calendario.
+- `onCloseAutoFocus` regresa el foco al campo a mano: con FocusScopes anidados el foco caía en
+  `<body>` al cerrar (medido en navegador, no supuesto).
+
+Tipo de vehículo, estatus y cliente **siguen siendo Select normales**: tres, tres y pocas opciones
+— un buscador ahí sería ruido. El autocompletar por VIN no se tocó: escribe los mismos estados de
+siempre y el botón nuevo los refleja igual.
+
+### Verificación
+
+29 aserciones en navegador real (Playwright + Chromium), en tres tandas:
+
+- **Alta (18):** el foco cae solo en el buscador al abrir; «nis» deja Nissan + «Otra»; Enter elige
+  y cierra sin cerrar el formulario; «marc» encuentra March; «199» deja exactamente 1999…1990;
+  Escape cierra el panel, el formulario sigue abierto y el foco vuelve al campo; «Tesla» + «Otra
+  marca» hereda el texto al campo libre; y el guardado completo funciona con valores elegidos así.
+- **Extras (4):** modo oscuro (el panel no es blanco), móvil de 375px (cabe entero), y con el campo
+  pegado al fondo el panel abre hacia arriba sin salirse.
+- **Edición (7):** un vehículo del catálogo muestra sus tres valores en los botones; cambiar el año
+  con el buscador y guardar cierra sin errores; una marca fuera del catálogo cae en «Otra marca»
+  con su texto libre traído.
+
+`tsc` limpio, `build` ✓, `oxlint` 31 avisos (los mismos). En la primera corrida de las pruebas de
+geometría, la aserción de "abrir hacia arriba" falló **por la prueba, no por el código**: el campo
+nunca quedó de verdad al fondo (362px de 700) y abrir hacia abajo era lo correcto — décima falla
+del lado de la prueba; se corrigió achicando la ventana a 520px en vez de tocar el componente.
+
+**Pendiente de sincronización:** al momento de escribir esto el equipo estaba desconectado del
+puente; `SelectorBuscable.tsx`, `VehicleFormDialog.tsx`, `index.css` y este archivo deben copiarse
+a `C:\Users\Napoleon\Documents\AAAAaProgramacion\Kotan seguridad` en cuanto vuelva el enlace.
+
+---
+
+## 9.39 · La flota de verdad: camiones, combis y mototaxis en el catálogo — y el formulario respira (Paso 40)
+
+**Petición:** «hay una variedad tremenda — camiones de carga, combis, taxis — encuentra una
+solución para poder llenarlos; y si puedes, haz más ancha la parte de nuevo vehículo».
+
+### Auditoría primero
+
+- El catálogo (`vehiculosCatalogo.ts`) cubría autos, pickups y motos; de trabajo pesado solo
+  Hino/International/Freightliner/Kenworth/Isuzu. **Ni una combi de colectivo** (Hiace, H100,
+  Combi), ni Foton/Scania/MAN/Fuso, ni mototaxis — en Chiapas, medio parque vehicular.
+- Los TIPOS ya tenían «Taxi», «Camión» y «Moto» — lo único sin categoría era la van/combi, que
+  caía en «Otro».
+- Las reglas de Firestore **solo validan `tipoVehiculo` y `estatus` con lista cerrada**; marca y
+  modelo son texto libre (`textoLleno`). O sea: ampliar el catálogo no exige republicar nada;
+  agregar un TIPO nuevo sí.
+
+### Lo que se hizo
+
+1. **Catálogo +6 marcas y ~45 modelos de trabajo.** Nuevas: Foton, Scania, MAN, DINA, Mitsubishi
+   Fuso (Canter) y TVS (King — mototaxi). Ampliadas: Toyota (Hiace, Coaster), VW (Transporter,
+   **Combi**, Caddy, Delivery, Constellation), Hyundai (H100, Staria), Ford (F-350, F-450,
+   Econoline), Chevrolet (Express, N300, Tornado), Nissan (NT400 Cabstar), Mercedes (Vito, Actros,
+   Accelo, Atego), Renault (Master, Kangoo), Fiat (Ducato, Fiorino), Peugeot (Expert, Boxer), RAM
+   (4000), Dodge (H100), Isuzu (Forward), Kenworth (T370, T270), Volvo (VNL, 9700), JAC (X250),
+   Italika (DT150) y Bajaj (RE — el mototaxi clásico). Con el buscador del paso 39, 59 marcas
+   cuestan lo mismo que 10: escribes «fot» y ya.
+2. **Tipo nuevo «Van / Combi»** (valor guardado: `Van`). Tocó `common.ts` (unión + lista +
+   etiquetas — los Record exhaustivos obligan por tsc) y **una línea de `firestore.rules`**
+   (la lista blanca de `vehiculoValido()`). El filtro de VehiclesPage se genera de
+   `TIPOS_VEHICULO`, así que apareció solo; ReportTabs imprime el valor crudo. **Hasta republicar
+   las reglas, registrar una Van da «permiso denegado»** — falla cerrado y con aviso, no corrompe
+   nada. La republicación ya estaba pendiente por `lineas_sim`: es UNA sola pegada para las dos
+   cosas.
+3. **El diálogo pasó de `sm:max-w-2xl` a `sm:max-w-3xl lg:max-w-4xl`** (672 → 768/896px). Misma
+   retícula de dos columnas, solo que ya respira. En móvil no cambia nada (sigue a 96vw).
+
+### Verificación
+
+8 aserciones en navegador real: el diálogo mide ~896px en pantalla grande; «foton», «scania» y
+«fuso» encuentran sus marcas; Toyota+«hia» da Hiace y VW+«combi» da Combi; TVS trae King; el tipo
+«Van / Combi» aparece y **se guardó un vehículo completo con él** (TVS King, tipo Van). `tsc`
+limpio, `build` ✓, `oxlint` 31 avisos (los mismos). Una falla intermedia fue de la prueba (11.ª):
+abrí la lista de modelos, comprobé King y cerré con Escape sin elegirlo — el guardado se bloqueó
+por validación, que era exactamente lo que debía pasar.
+
+**Acción pendiente de Rodrigo:** pegar el `firestore.rules` actualizado en la consola de Firebase
+del proyecto kotan-seguridad (cubre `lineas_sim` del paso 36 **y** el tipo `Van` de este paso).
+
+---
+
+## 9.40 · El buscador llega a todas las listas que crecen (Paso 41)
+
+**Petición:** seguir con lo pendiente; elegido de la lista: «buscador en más listas — cliente
+propietario y las demás listas largas».
+
+### Auditoría: siete listas crecen, el resto no
+
+Se revisaron los 20 archivos con `SelectContent`. Siete selects mapean colecciones que crecen con
+el negocio; todo lo demás son enums de 3-6 valores que se quedan como Select normal (un buscador
+ahí sería ruido), incluido el técnico asignado (~3 personas).
+
+| Pantalla | Campo | Se busca por |
+|---|---|---|
+| Alta/edición de vehículo | Cliente propietario | nombre **y empresa** |
+| Registrar pago (Finanzas) | Cliente | nombre y empresa |
+| Mantenimiento | Vehículo | placas **y marca/modelo** |
+| Mantenimiento | GPS que se instaló | IMEI y marca/modelo |
+| Asignar GPS | Vehículo destino | su etiqueta |
+| Asignar GPS | GPS en stock | IMEI y marca/modelo |
+| Alta de GPS | Línea SIM | teléfono y compañía |
+
+### Lo que cambió en el componente (`SelectorBuscable`)
+
+- **Opciones con identidad:** además de strings puros (marca, año), ahora acepta
+  `{valor, etiqueta, detalle}` — se guarda el id, se muestra el nombre, y el `detalle` (la empresa
+  del cliente, el modelo del GPS, la compañía de la línea) se pinta como segunda línea gris **y
+  también se busca**: «taxis comitán» encuentra a María aunque el nombre no diga taxis, «hiace»
+  encuentra la combi por su modelo aunque se busque entre placas.
+- **Renglones fijos** (`opcionesFijas`): anclados al final del panel, visibles aunque el filtro no
+  deje nada. Es la generalización de «Otra marca…» que pedía la línea SIM, que trae dos: «Sin
+  chip» y «＋ Registrar una línea nueva…».
+- Si el valor guardado no está en ninguna lista (un dato viejo), el botón lo enseña tal cual —
+  feo pero honesto, nunca en blanco (el Select de Radix lo dejaba como si no hubiera nada).
+
+### El regalo del cambio: el número viaja al alta
+
+En la línea SIM, si tecleas un número que no está registrado y eliges «Registrar una línea
+nueva…», **ese número llega ya escrito** al formulario de la línea (prop nueva `numeroInicial` en
+`SimFormDialog`, solo para alta; en edición se ignora). Antes había que teclearlo dos veces con el
+formulario encima. Lo mismo aplica a cualquier opción fija elegida sin coincidencias, que es la
+misma mecánica de «Tesla → Otra marca» del paso 39.
+
+### Compatibilidad
+
+- Las siete conversiones conservan su `id`, su `propsInvalido` (errores campo a campo), sus avisos
+  («No hay clientes activos…») y sus efectos (`setTocado`, limpiar modelo al cambiar marca, etc.).
+- El picker de vehículo del mantenimiento vive dentro de un `<fieldset disabled>` cuando el
+  mantenimiento ya se creó: el botón nuevo es un `<button>` nativo, así que el fieldset lo
+  deshabilita igual que antes sin código extra.
+- GpsAssignDialog ya no importa nada de select.tsx (era su único uso); los demás archivos siguen
+  usando Select para sus enums.
+
+### Verificación
+
+16 aserciones en navegador real sobre los CINCO diálogos montados de verdad (stubs de servicios):
+buscar cliente por apellido y por empresa sin acentos; el botón muestra el nombre y no el id; el
+vehículo del mantenimiento se encuentra por modelo; el GPS por pedazo de IMEI; la línea SIM filtra
+por teléfono, «Sin chip» limpia, la línea ASIGNADA a otro equipo no aparece, sin coincidencias
+solo quedan los dos renglones fijos, y el número no registrado llega ya puesto al alta de la
+línea (verificado también en captura). `tsc` limpio, `build` ✓, `oxlint` 31 avisos (los mismos).
+La única falla intermedia fue de la prueba (12.ª): supuse `#numero` como id del campo y es
+`#sim-numero`.
+
+---
+
+## 9.41 · Color sin lista negra, tope en placas y el cliente se crea sin salir (Paso 42)
+
+**Petición:** «arregla esa tabla para que en color salga como en las demás; en placas pon un cap
+para que no puedan poner letras infinitas; y en seleccionar cliente ponle crear cliente, que se
+ponga la pestaña encima sin cerrar el nuevo vehículo, con lo que ya trabajamos en nuevo cliente».
+
+### 1. Color: fuera el único `<datalist>` de la app
+
+El campo Color era un Input con `<datalist>` — **el último desplegable nativo que quedaba**: Chrome
+lo pinta con su lista negra del sistema, ajena por completo al lenguaje visual del resto. Ahora usa
+el mismo `SelectorBuscable` que marca/modelo: 12 colores sugeridos filtrables, **«Sin especificar»**
+como renglón fijo que limpia (el campo es opcional) y **«Otro color (escribir)»** que hereda lo
+tecleado — escribes «Perla», Enter, y el campo libre aparece con «Perla» puesto. Sigue sin ser
+lista cerrada: cualquier color raro entra por «Otro», igual que siempre.
+
+**Defecto real que destapó la prueba** (no de la prueba, del componente): con DOS renglones fijos y
+cero coincidencias, el resaltado inicial caía en el PRIMERO — «Sin especificar» — y el Enter
+LIMPIABA el campo en vez de heredar lo escrito. Regla corregida en `SelectorBuscable`: sin
+coincidencias, el resaltado cae en el **último** renglón fijo, que por convención es el de acción
+(«Otra marca…», «＋ Registrar una línea nueva…», «Otro color…»). Esto también corrige el caso
+latente de la línea SIM (teclear un número no registrado y dar Enter elegía «Sin chip»).
+
+### 2. Placas con tope (y el VIN ya lo tenía)
+
+`maxLength={8}` en el input de placas — exactamente el máximo que `isValidPlaca` acepta
+(`[A-Za-z0-9-]{5,8}`), así que el navegador corta donde la validación iba a decir que no. La
+validación de 5-8 sigue intacta para el mínimo. El VIN **ya traía** `maxLength={17}`; el intento
+de agregárselo lo dupliqué y tsc lo atrapó (TS17001) — quedó como estaba.
+
+### 3. «＋ Crear un cliente nuevo…» dentro del alta de vehículo
+
+Renglón fijo en el buscador de cliente. Al elegirlo, **se apila `ClientFormDialog` encima sin
+cerrar el vehículo** — el mismo formulario completo del módulo de Clientes, con su escaneo de INE,
+su detección de duplicados y sus fotos. Tres piezas ya existían y se reusaron tal cual:
+
+- `onCreado(id)` (paso 33): al guardarse el cliente, el vehículo lo **elige solo**.
+- El patrón de apilar Radix Dialogs (paso 36, la línea SIM sobre el alta de GPS).
+- La herencia del texto (paso 39): si tecleaste «Rodrigo Figueroa» y no existe, el alta abre
+  **con ese nombre ya puesto** (prop nueva `nombreInicial`, solo alta, igual que `numeroInicial`
+  de SimFormDialog).
+
+Lo único nuevo de verdad: `clienteReciente` — el recién creado se inyecta a las opciones hasta que
+el refresco de la suscripción de la página lo trae, para que el botón muestre su nombre al
+instante y nunca un id crudo.
+
+### Verificación
+
+12 aserciones en navegador real: teclear 21 caracteres en placas deja 8; no queda ningún
+`<datalist>` en el DOM; «bla» → Blanco; «Sin especificar» regresa al placeholder; «Perla» → Enter
+→ campo libre con «Perla»; el renglón «Crear un cliente nuevo» aparece, sin coincidencias queda
+solo, y al elegirlo el alta se apila (2 diálogos) con el nombre heredado; se llena teléfono, se
+crea, **el alta se cierra, el vehículo sigue abierto y el cliente queda elegido por nombre**.
+Verificado también en captura. `tsc` limpio, `build` ✓, `oxlint` 31 avisos (los mismos).
+
+---
+
+## 9.42 · WhatsApp con plantillas que se rellenan solas (Paso 43)
+
+**Petición:** «en la parte de enviar mensaje tengamos 3 presets o algo, que se abran y también se
+puedan editar — "tal señor apellido, le quería preguntar si su auto tal" — o sea personalizable y
+que se complete».
+
+### Lo que había
+
+El botoncito verde en los DOS expedientes (cliente y vehículo) era un enlace pelón a
+`wa.me/52<tel>`: abría el chat vacío y cada mensaje se tecleaba desde cero.
+
+### Lo que hay ahora
+
+El botón abre un diálogo apilado sobre el expediente con:
+
+- **Las plantillas como chips** — 3 de fábrica: Recordatorio de pago, Aviso de su unidad,
+  Coordinar servicio. Un toque y el mensaje se rearma.
+- **Relleno automático** con marcadores: `{nombre} {empresa} {vehiculo} {placas} {marca} {modelo}
+  {anio}`. Desde el expediente del cliente, si tiene varias unidades se elige con el
+  `SelectorBuscable`; desde el expediente de un vehículo, la unidad es esa y no se pregunta. Un
+  marcador sin dato se borra limpio (sin «(placas )» huérfanos ni dobles espacios) —
+  `rellenarPlantilla` vive en `utils/plantillas.ts`, pura, y el banco de pruebas la ejercita de
+  verdad porque utils no se sustituye por stubs.
+- **El texto es editable** antes de enviar, y el botón «Abrir en WhatsApp» es un **enlace real**
+  (`wa.me/52…?text=…` codificado), no un `window.open`: funciona con teclado, clic central y en
+  el celular.
+- **«Personalizar»**: editor de las plantillas (título + mensaje, agregar hasta 6, eliminar hasta
+  dejar 1). Se guardan **para todo el equipo** en `configuracion/plantillas_whatsapp`.
+
+### Decisiones de diseño
+
+- **Las 3 de fábrica viven en código**, no en la base: el botón funciona aunque el documento no
+  exista o las reglas no estén publicadas — `obtenerPlantillasMensaje` NUNCA lanza y cae a las de
+  fábrica. Guardar sí lanza, y el error pasa por `mensajeErrorFirestore` (si las reglas no están
+  publicadas, el mensaje lo dice con claridad).
+- **Un solo documento**, no una colección: media docena de textos que cambian una vez al mes no
+  ameritan suscripción; una lectura al abrir, una escritura al guardar.
+- No hay marcador `{apellido}` a propósito: `nombreCompleto` es un solo string y el orden varía
+  (la INE da APELLIDOS NOMBRE, la captura manual al revés) — partirlo adivinando saldría mal la
+  mitad de las veces. `{nombre}` pone el nombre completo y el texto se retoca si hace falta.
+- Reglas nuevas: `match /configuracion/{docId}` — leer es de staff, **escribir es de oficina**
+  (un texto mal puesto aquí le llega a clientes con el nombre de la empresa).
+
+### Verificación
+
+13 aserciones en navegador real, montando el expediente completo: el botón abre el diálogo
+apilado; la plantilla llega rellenada con nombre y primera unidad, sin ningún `{marcador}` vivo;
+el enlace lleva `52`+teléfono y el texto codificado; cambiar de chip rearma el texto; elegir la
+otra unidad cambia placas y modelo; editar a mano se refleja en el enlace; el editor enseña las 3,
+guardar publica el título nuevo («Cobranza») y la plantilla editada rellena con los datos.
+`tsc` limpio, `build` ✓, `oxlint` 31 (la exportación de la función desde el componente agregó un
+aviso de fast-refresh y se movió a utils, donde además el banco la prueba real).
+
+**La republicación de reglas pendiente ahora cubre TRES cosas: `lineas_sim`, el tipo `Van` y
+`configuracion`.** Sigue siendo una sola pegada del archivo `firestore.rules`.
+
+---
+
+## 9.43 · Calidad de vida: el plan, y la tanda micro implementada (Paso 44)
+
+**Petición:** «mejoras de vida para hacer la accesibilidad más placentera y fácil; primero el plan
+e implementación micro».
+
+### La auditoría primero — y lo que YA existía (no se rehízo nada de esto)
+
+- **Ir al primer campo con error** al fallar la validación: `useErroresCampo.mostrar()` hace
+  scroll + foco desde la fase 7, en los nueve formularios.
+- **Copiar con un toque**: IMEI en inventario (con palomita), ID/CURP/teléfono en expedientes,
+  contraseña en usuarios.
+- **Saltar al contenido** con teclado y **foco anunciado al cambiar de módulo** (AppLayout).
+- **Foco inicial en «Nombre completo»** en el alta de cliente (no en «Escanear INE»).
+- Dos de los tooltips que parecían faltar ya estaban, en otra línea del JSX.
+
+Moraleja repetida: la mitad de la lista de deseos ya estaba construida — auditar antes de
+construir ahorró cuatro cambios redundantes.
+
+### La tanda MICRO implementada
+
+Un solo archivo nuevo — `hooks/useAtajosGlobales.ts`, montado UNA vez en AppLayout — y un
+marcador `data-busqueda` en las 16 cajas de búsqueda de la app (9 archivos):
+
+1. **«/» enfoca la búsqueda** de la página actual: el primer input `[data-busqueda]` VISIBLE
+   (con pestañas, el de la pestaña activa). No hace nada si ya estás escribiendo en un campo o
+   si hay un diálogo abierto tapando la búsqueda. Al enfocar, selecciona el texto para
+   reemplazarlo directo. Cada caja lleva `title="Atajo: tecla /"`.
+2. **Escape en la búsqueda la limpia** (si tiene texto) y deja el foco ahí. Detalle técnico: el
+   input lo controla React, así que se escribe por el **setter nativo** y se dispara un evento
+   `input` con burbujeo — un `.value = ""` a secas vaciaría el campo pero la tabla seguiría
+   filtrada. La prueba lo verifica contra el ESTADO, no contra el campo.
+3. **Ctrl+Enter (⌘+Enter) guarda** el diálogo de hasta arriba: busca su `<form>` y le hace
+   `requestSubmit()` — pasa por el mismo onSubmit y la misma validación que el botón. Si el
+   diálogo de hasta arriba no tiene formulario (el panel del buscador, una confirmación), no
+   hace nada. Dentro del panel del selector, Ctrl+Enter elige la opción resaltada — el Enter del
+   panel corre primero, y es el comportamiento razonable.
+4. **Tooltips que faltaban**: «Limpiar la búsqueda (Esc)» en Clientes y Vehículos, «Copiar la
+   contraseña» en Usuarios.
+
+### El plan MACRO (queda para elegir)
+
+- **Búsqueda global Ctrl+K**: teclear nombre/placa/IMEI desde cualquier pantalla y saltar al
+  expediente.
+- **Deshacer al eliminar**: aviso con «Deshacer» unos segundos, además de la confirmación.
+- **Atajos de navegación** (g + letra por módulo) y hoja de atajos con «?».
+- **Teléfonos formateados en vivo** al capturar.
+- **Contraste del modo oscuro** medido formalmente (el claro se midió en fase 10).
+
+### Verificación
+
+9 aserciones en navegador real con una búsqueda CONTROLADA de verdad: «/» enfoca; lo tecleado
+llega al estado; Escape limpia estado y conserva el foco; «/» dentro de un campo es texto; con
+diálogo abierto «/» no roba el foco; Ctrl+Enter dispara la validación (brotan TODOS los errores);
+con el panel del buscador abierto Ctrl+Enter elige sin enviar el formulario, y elegir limpió el
+error de marca. Dos fallas intermedias fueron de la prueba (la «/» del paso 4 cayó en Placas y
+cambió el mensaje esperado; y esperaba «no pasa nada» donde el panel elige — el comportamiento
+real es correcto). `tsc` limpio, `build` ✓, `oxlint` 31 avisos (los mismos). Dos duplicados de
+`title` que metí los atrapó tsc (TS17001) — los botones del lote ya lo traían en otra línea.
+
+---
+
+## 9.44 · El expediente del cliente con datos de verdad (Paso 45)
+
+**Petición:** «se ve bien vacío, pero ¿cómo se vería cargado? Revisa qué se dejaría de ver bien
+con más vehículos y qué cambios se necesitan».
+
+### El método: estresarlo antes de opinar
+
+Se montó el expediente REAL con un cliente pesado: 25 unidades, 60 pagos, nombre de 8 palabras,
+razón social kilométrica, dirección de 3 renglones y correo larguísimo. Primero medir, luego tocar.
+
+**Lo que aguantó bien sin cambios** (y no se tocó): el nombre y la empresa envuelven a 2-3
+renglones sin romper nada; la dirección envuelve dentro de su recuadro; el correo se recorta con
+puntos suspensivos; **cero desbordes horizontales** medidos en todo el diálogo; las columnas de
+las tablas siguen alineadas con 25 y 60 filas.
+
+**Lo que sí se degradaba, medido:**
+
+1. Con 25 vehículos el contenido medía **1,717px** (y 2,982px con los pagos): el diálogo entero
+   era un rollo de scroll. Al llegar a la fila 10 ya no se veían **ni las pestañas, ni los
+   encabezados de columna, ni el nombre del cliente** — puros montos sueltos sin contexto, con
+   la columna del panel lateral muerta en blanco.
+2. Los pagos se pintaban TODOS: con años de historia (300+) eso es peso de DOM sin tope.
+3. El panel lateral pintaba las 25 placas (y pintaría 100).
+
+### Los tres cambios, mínimos
+
+1. **Cada tabla desplaza DENTRO de su tarjeta** (`max-h-[55vh]`) con **encabezados pegajosos** de
+   fondo sólido: las pestañas y la identidad del cliente ya no se van nunca de pantalla, y las
+   columnas siempre tienen nombre. Tropiezo técnico documentado: el `<Table>` de shadcn envuelve
+   la tabla en su propio `div overflow-auto`, y `position: sticky` se ancla al **ancestro
+   desplazable más cercano** — ese div, que no desplaza — así que el encabezado se iba de largo.
+   Se neutraliza con `[&>div]:overflow-visible` en el contenedor (aquí no pierde nada: el
+   envoltorio anterior era `overflow-hidden` y las columnas móviles ya se ocultan con
+   `col-movil-*`).
+2. **Pagos con carga progresiva**: se pintan los 50 recientes y un botón «Mostrar los N pagos
+   anteriores» trae el resto. Los vehículos no llevan tope a propósito: ni un flotillero grande
+   pasa de decenas, y capar ahí sería fricción sin beneficio.
+3. **El panel lateral resume**: 15 placas y un chip «+N más» que abre y cierra. El panel es para
+   reconocer al cliente; la lista completa vive en su pestaña.
+
+Dos avisos nuevos de oxlint (leer un estado antes de declararlo) fueron legítimos: el reset vivía
+en un efecto arriba de las declaraciones — se reubicó el estado, no se silenció el aviso.
+
+### Verificación
+
+8 aserciones con los MISMOS datos pesados: el contenido bajó de 1,717px a menos de 1,400; la
+tabla desplaza por dentro; el encabezado queda pegado arriba del área al bajar (medido con
+getBoundingClientRect, no a ojo); el chip «+10 más» existe, abre y ofrece «ver menos»; pagos
+pinta exactamente 50, el botón dice «Mostrar los 10 pagos anteriores» y al tocarlo se ven 60.
+`tsc` limpio, `build` ✓, `oxlint` 31 (los mismos). La primera corrida del encabezado pegajoso
+falló **por el código, no por la prueba** — el envoltorio de shadcn — y la medición fue la que
+lo delató (13.ª falla real atrapada por el banco).
+
+---
+
+## 9.45 · Finanzas: cobrar en un toque, comprobante y confirmación (Paso 46)
+
+**Petición:** «el módulo de finanzas de la forma más cómoda y hermosa posible para registrar
+pagos — cuánto debe, cómo pagó, evidencias, fácil también en el celular; algo completo».
+
+### Lo que ya había (auditoría) — la base era mejor de lo esperado
+
+Método de pago, referencia y notas ya se capturaban; el monto ya se sugería (cuota × meses); ya
+se avisaba si un mes ya estaba cobrado (candado antidoble-cobro del paso 21); la página ya traía
+KPIs de cartera vencida y cobrado del mes con su tabla de estado de cuenta. Nada de eso se tocó.
+
+### 1. El adeudo aparece ANTES de preguntar — y se cobra en un toque
+
+Antes, el adeudo solo se calculaba de los vehículos YA marcados: había que saber de antemano
+quién debía. Ahora, al elegir el cliente aparece su adeudo completo — por unidad, con los meses
+exactos y el total — y cada renglón trae un botón **«Cobrar»** que llena vehículo + meses +
+**monto real adeudado** (no la sugerencia cuota×meses) en un toque. Si está al corriente, lo dice
+en verde.
+
+**Decisión con dientes:** «Cobrar todo» solo se ofrece cuando TODAS las unidades deben
+exactamente los mismos meses. El pago guarda UNA lista de meses para todos sus vehículos; con
+historiales dispares esa lista marcaría meses que alguna unidad ya tenía cubiertos (y el candado
+antidoble-cobro lo bloquearía). Con deudas dispares se cobra por unidad — un toque cada una — y
+cada pago queda exacto. El formulario lo explica en una línea.
+
+### 2. El comprobante, pegado al pago
+
+Al registrar, **el diálogo ya no se cierra**: pasa a «Pago registrado» con el monto en grande y
+la sección **Comprobante** (la foto de la transferencia o el voucher), reutilizando
+`EvidenciasSection` tal cual — comprimida a Firestore, sin Storage, como todas las evidencias.
+En edición también aparece, para adjuntarle el comprobante a un pago viejo. Cambios de soporte:
+`"Comprobante"` en el union `TipoEvidencia` (nada lo indexa por Record, tsc limpio) y la
+subcolección `pagos/{id}/evidencias` en las reglas — leer staff, escribir oficina, con su
+`original/` como en clientes.
+
+### 3. Confirmación por WhatsApp
+
+En la misma pantalla de registrado: **«Confirmar por WhatsApp»** — un enlace real a `wa.me` con
+el mensaje ya armado: monto, método, fecha, placas y meses cubiertos, con la despedida de KOTAN.
+El cobrador registra, toca dos botones y el cliente ya tiene su comprobante en el chat.
+
+### 4. Para el jefe: cómo pagaron, de un vistazo
+
+Bajo el KPI «Cobrado este mes», el desglose por método como pastillas: Efectivo $X ·
+Transferencia $Y · Tarjeta $Z, ordenado de mayor a menor.
+
+### Verificación
+
+15 aserciones en navegador real con deudas DISPARES a propósito (una unidad debe jul+ago, la
+otra solo ago): el total marca $1,300; cada renglón trae sus meses y su monto; NO se ofrece
+«Cobrar todo» y sí la explicación; «Cobrar» llena monto 800, meses jul+ago y marca solo esa
+unidad; registrar deja el modo «Pago registrado» con resumen, sección de comprobante y el enlace
+de WhatsApp con monto/placas/meses dentro; «Listo» cierra sin pedir descarte; y en **390px** la
+caja cabe y no hay ni un desborde horizontal. `tsc` limpio, `build` ✓, `oxlint` 31 (los mismos).
+Fallas intermedias: dos de la prueba (el CSS-uppercase en `innerText` — la MISMA lección del paso
+28 — y asumir checkbox de Radix donde es nativo).
+
+**La republicación de reglas pendiente suma su cuarta pieza: `pagos/{id}/evidencias`** (junto a
+`lineas_sim`, el tipo `Van` y `configuracion`). Sigue siendo una sola pegada del archivo.
+
+---
+
+## 9.46 · Estado de cuenta: el botón se ve, los cobros se ven, y el celular cobra (Paso 47)
+
+**Petición:** «en acciones, una parte para que se vean los cobros — que sea más fácil verlo; que
+en el celular sea más fácil cobrar o marcar que ya te pagaron; y que se note que eso es un botón,
+porque no parece».
+
+### 1. «Registrar pago» no parecía botón porque no lo parecía
+
+Era `variant="ghost"`: sin fondo ni borde, un texto más de la tabla. Ahora es un botón de verdad
+y **dice lo que hace según el caso**:
+
+- Cliente atrasado → botón principal (con su resplandor verde) que dice **«Cobrar $1,000.00»** —
+  el monto exacto, sin tener que leer la columna de al lado.
+- Cliente al corriente → botón `outline` **«Registrar pago»**, para un cobro suelto.
+
+### 2. Los cobros, donde está la pregunta
+
+El desplegable mostraba solo las unidades. Después de «¿cuánto debe?» venía siempre «¿y qué me ha
+pagado?», y eso obligaba a cambiar de pestaña y buscar el cliente a mano. Ahora el desplegable
+tiene dos columnas: **Sus unidades** y **Últimos cobros** (fecha, método y monto de los 5 más
+recientes, con un pie que remite al historial completo si hay más). Cero lecturas nuevas: se
+agrupa `pagos`, que la página ya tenía suscrito.
+
+### 3. El celular cobra de verdad
+
+En móvil la app oculta columnas (fase 8) y aquí eso dejaba cuatro columnas apretadas con el botón
+de cobrar diminuto en la orilla — justo lo que el cobrador usa todo el día, en la calle, con una
+mano. Se sustituyó por **lista de tarjetas** (`sm:hidden`; la tabla de escritorio no se tocó,
+solo se guardó tras `hidden sm:block`):
+
+- Nombre, empresa y una insignia con los meses de atraso.
+- El **adeudo en grande**, y la tarjeta entera tintada de ámbar si debe.
+- **Botón de ancho completo y 44px de alto** — la medida de dedo de la fase 8 — que dice
+  «Cobrar $X».
+- Un «Ver unidades y cobros» que despliega el mismo detalle, resumido.
+
+El estado de expandido es el mismo objeto para las dos vistas: girar el teléfono no pierde lo que
+se estaba viendo.
+
+### Verificación
+
+17 aserciones en navegador real, montando **la página completa** de Finanzas:
+
+- El botón del atrasado dice «Cobrar $1,000.00», **tiene fondo sólido** (medido con
+  `getComputedStyle`, que es lo que delataba al fantasma) y su resplandor; el del cliente al
+  corriente dice «Registrar pago» y lleva borde.
+- El desplegable trae «Últimos cobros» con monto y método — comprobado en los dos clientes: el
+  atrasado con su único cobro, el al corriente con sus tres (Efectivo, Transferencia, Tarjeta).
+- En **390px**: se ven las tarjetas y NO la tabla; el botón mide ≥44px de alto y llena su tarjeta;
+  el detalle abre y cierra; cero desbordes horizontales.
+- Tocar «Cobrar» abre el registro **con el cliente precargado y su adeudo listo** (el flujo del
+  paso 46 encadenado).
+
+`tsc` limpio, `build` ✓, `oxlint` 31 (los mismos). Tres fallas intermedias, **todas de la
+prueba**: asumí el orden de las filas, la placa del cliente equivocado, y medí el ancho del botón
+contra la ventana en vez de contra su tarjeta (308px de tarjeta → 278 de botón es exactamente
+lleno). Una cuarta fue no prever que el estado de expandido se comparte entre las dos vistas —
+comportamiento correcto del código.
+
+---
+
+## 9.47 · El logo de KOTAN como cargador de toda la app (Paso 48)
+
+**Petición:** «que cuando esté cargando, el logo de KOTAN se muestre y empiece como a girar en el
+centro, pero que se vea profesional, para que en cualquier parte de carga salga el logo».
+
+### La decisión de diseño: ondas de radar, no un anillo girando
+
+El logo de KOTAN es un candado. Un candado dando vueltas de campana queda de cabeza la mitad del
+tiempo, deja de leerse y —esto es lo importante— se ve casero, que es justo lo contrario de lo que
+se pidió. Así que **el logo se queda derecho** y el movimiento va alrededor.
+
+**La primera versión puso un arco girando y Rodrigo la rechazó**: se sentía genérica, un spinner
+cualquiera con el logo encajado. Se le presentaron cuatro propuestas en un GIF comparativo (radar,
+doble arco contrarrotante, barrido de luz tipo escáner, y puntos en órbita) y eligió el **radar**:
+tres ondas concéntricas que salen del logo y se desvanecen, desfasadas 0.7s cada una para que el
+pulso se vea continuo y no a tirones.
+
+Por qué es el correcto para esta empresa: **dice lo que KOTAN hace —rastrear— sin escribirlo**, y
+al ser concéntrico el logo nunca se desplaza ni pierde el centro. El candado solo respira (4% de
+escala).
+
+### El salto que Rodrigo detectó — y era un defecto de verdad
+
+«Se pone primero en medio y luego sube.» Eran **dos cargadores en secuencia en contextos
+distintos**: «verificando sesión» pinta centrado en la VENTANA completa, y en cuanto la sesión
+resuelve aparece el armazón (menú lateral + barra superior) y el cargador de módulo vive DENTRO
+del panel — más abajo y más a la derecha. Encima, `py-20` le sumaba 80px arriba y abajo al
+centrado, empujándolo todavía más. Ahora el de módulo ocupa el alto disponible (`min-h-[70vh]`) y
+se centra en él, sin relleno que lo desplace.
+
+### Decisiones técnicas
+
+- **El SVG va EN LÍNEA, no `<img src={logo}>`.** Este cargador aparece antes que nada — el
+  arranque de la app, cada módulo diferido — y un `<img>` es un viaje más a la red justo cuando
+  todavía no ha llegado nada: se vería el hueco antes que el logo.
+- **Cero JavaScript**: dos animaciones CSS de `transform`/`opacity`, que el navegador compone en
+  la GPU sin recalcular el diseño. Ningún temporizador, ninguna dependencia nueva.
+- **El latido se registró en `tailwind.config.js`** (no como valor arbitrario), por la lección del
+  paso 29: un valor arbitrario con `/` y comas se descarta en silencio.
+- **Respeta el interruptor del §9.29**: con las animaciones de Windows apagadas el cargador
+  SIGUE girando (congelarlo sería mentir sobre si algo está pasando) — el latido solo se vuelve
+  más lento, misma regla que ya tenía el spinner.
+
+### Dónde se aplicó — y dónde NO
+
+**16 sustituciones** en 14 archivos: el arranque de la app (`App.tsx`, `ProtectedRoute`), las
+filas de «cargando» de las seis tablas grandes (Clientes, Vehículos, Finanzas ×3, Mantenimientos,
+Usuarios, Reportes), los paneles de Inventario (consumibles, líneas SIM, historiales, lote) y el
+mapa de flota.
+
+**Los `<Loader2>` dentro de los botones NO se tocaron**, a propósito: el spinner de «Guardando…»
+vive dentro de un botón de 32px junto a su texto, y meter ahí el logo de la empresa sería ruido.
+El cargador de marca es para cuando la pantalla —o una sección entera— está esperando.
+
+Tres formas para no repetir clases: `CargandoKotan` (sm/md/lg), `CargandoPantalla` (ventana
+completa, centrado) y `CargandoBloque` (dentro de una sección, con aire).
+
+### Verificación
+
+10 aserciones en navegador real, **midiendo la matriz de transformación** en dos instantes — no a
+ojo, que fue el error del paso 29:
+
+- Las ondas cambian de escala entre dos lecturas → se expanden de verdad; son **tres** y en un
+  mismo instante tienen escalas distintas → están desfasadas.
+- El logo se queda en **0°** → no da vueltas.
+- **El centro del logo no se mueve** entre dos lecturas separadas medio segundo — la comprobación
+  que nació del reclamo de Rodrigo.
+- Su escala sí cambia (late) y **nunca pasa de 1.05** → es un latido, no un rebote.
+- Los tres tamaños crecen; lleva `role="status"` para lectores de pantalla.
+- En **modo oscuro** conserva el fondo de marca; en pantalla completa queda centrado a menos de
+  5px del centro real.
+- Con `prefers-reduced-motion: reduce` **y** el interruptor del sistema activo, **sigue girando**.
+
+`tsc` limpio, `build` ✓, `oxlint` 31 avisos (los mismos). Los cinco imports de `Loader2` que
+quedaron sin uso los detectó tsc y se limpiaron.
+
+**Tropiezo de método que vale documentar:** al probar las ondas, las tres aserciones de movimiento
+fallaron con escala 1 — parecían no animar. La causa NO era el código: el servidor de pruebas tenía
+el CSS viejo porque **Vite no recargó `tailwind.config.js`**. Se detectó compilando el CSS aparte y
+comprobando que `.animate-onda-kotan` y su `@keyframes` sí existían — la misma disciplina del paso
+29 (grep al CSS compilado antes de culpar al componente), pero al revés: ahí la clase no existía,
+aquí existía y el servidor mentía. **Si una animación no se mueve en el banco, reiniciar Vite antes
+de tocar nada.**
+
+Segundo tropiezo: las clases de Tailwind usadas SOLO en `pruebas/` no se generan — el `content` de
+la config apunta a `./src/**`. La demo comparativa se armó con estilos en línea.
+
+---
+
+## 9.48 · El módulo del instalador: trabajar sin señal, con evidencia (Paso 49)
+
+**Petición:** «el módulo del instalador — lo que literal vería él. Va a dios sabe dónde, no siempre
+tiene la mejor conexión, pero que pueda tomar fotos, completar el perfil del carro, hacer la
+instalación; que se automatice lo más posible pero que pueda editar; que solo vea sus módulos; y
+modo offline que suba todo cuando haya internet. Esto es muy importante».
+
+### La auditoría encontró cinco cosas — tres eran defectos que YA existían
+
+1. **✅ El offline estaba medio construido.** `lib/firebase.ts` ya usa `persistentLocalCache` con
+   IndexedDB: los datos se leen sin red y las escrituras se encolan solas. No hizo falta inventar
+   ningún motor de sincronización — y no se inventó, a propósito: una cola paralela sería una
+   segunda fuente de verdad que se desincroniza de la primera.
+
+2. **🔴 Las fotos se colgaban sin señal.** `evidenciaService` hacía `await batch.commit()`, y
+   Firestore **no resuelve esa promesa hasta que el servidor confirma**. Sin red la foto SÍ se
+   guardaba (IndexedDB) pero el botón giraba para siempre y el instalador daba por perdido su
+   trabajo. Defecto vivo desde antes de este paso.
+
+3. **🔴 La instalación era imposible sin señal.** `instalarGpsEnVehiculo` usa `runTransaction`, y
+   **las transacciones exigen servidor: no se encolan**.
+
+4. **🔴 El técnico veía el tablero del negocio** — cartera vencida, cobros del mes, clientes. El
+   menú filtraba módulos, pero la raíz `/` no filtraba por rol.
+
+5. **🔴 Un técnico solo podía tocar 3 campos del vehículo** (`gpsId`, `estatus`,
+   `kilometrajeActual`): completar el perfil le habría dado «permiso denegado».
+
+### Cómo se resolvió cada uno
+
+**Las fotos (2).** Se lanza el commit y **no se espera su confirmación** para devolver el control:
+la escritura local se aplica de inmediato y el listener de la galería dispara al instante con
+`hasPendingWrites`. Se conserva lo bueno de esperar con red mediante una **carrera contra un
+respiro de 1.2s**: con internet el servidor contesta en decenas de milisegundos y su error llega a
+la persona; sin internet se devuelve al vencer el respiro y el commit sigue su vida en la cola.
+
+**La instalación (3) — sin quitar una sola validación.** Se separó lo que el instalador HACE de lo
+que el sistema ENLAZA:
+- Su trabajo (perfil del vehículo, observaciones, estado de la orden, fotos) va con
+  `updateDoc`/`writeBatch`, que **sí se encolan**. Termina y se va, tenga señal o no.
+- El enlace GPS↔vehículo intenta **la transacción completa, con todos sus candados**. Si no hay
+  red, no se fuerza nada: la orden guarda `enlaceGpsPendiente` y `useEnlacesPendientes` (montado
+  una sola vez en AppLayout) lo aplica al reconectar, con la misma transacción.
+- Un fallo que **no** sea de red —el GPS ya no está en stock, el vehículo ya tiene otro equipo— se
+  relanza tal cual: es un candado real del negocio y la persona debe verlo, no disfrazarse de
+  «pendiente». Si al reintentar el candado lo rechaza, se anota el motivo en la orden para la
+  oficina y se deja de reintentar en ciclo.
+
+**La raíz (4).** `InicioSegunRol`: el TECNICO entra a «Mi trabajo», los demás al Dashboard. El
+menú gana `soloTecnico`/`ocultarTecnico` en vez de duplicar la lista.
+
+**Las reglas (5).** `soloCamposDeCampo()` se amplió con los DESCRIPTIVOS que el instalador
+completa en sitio (`marca`, `modelo`, `anio`, `color`, `numeroSerieVin`, `tipoVehiculo`). **La
+intención original queda intacta**: el dinero (`cuotaMensual`, `fechaInicioCobro`) y el dueño
+(`clienteId`) siguen fuera de la lista, y `camposDineroValidos()` los sigue validando en toda
+actualización.
+
+### Lo que ve el instalador
+
+- **«Mi trabajo»**: solo sus órdenes (`tecnicoId === su uid`), en tarjetas — **las placas primero y
+  grandes**, porque es con lo que identifica la unidad al llegar, no con el nombre del servicio.
+  Cliente, dirección y fecha debajo; botón de 44px. Separadas en «Por hacer» y «Terminadas».
+- **El trabajo en 4 pasos** (Unidad → Equipo → Fotos → Cierre), porque está de pie junto al carro
+  con una mano ocupada: cada pantalla pide UNA cosa y siempre se puede regresar. El paso «Equipo»
+  se salta solo cuando el servicio no lleva GPS.
+- **Automatizado, editable**: el vehículo viene de la orden; el IMEI se escanea con la cámara y el
+  equipo se identifica solo; marca y modelo salen del catálogo con buscador. Todo corregible.
+- **La barra de conexión** aparece SOLO cuando hay algo que decir («sin señal — N registros
+  guardados, se suben solos» / «subiendo…»). Cuando todo está bien no se muestra nada: una barra
+  permanente de «conectado» se vuelve decorado y deja de leerse el día que cambia a rojo. El
+  contador sale de `metadata.hasPendingWrites`, no de `navigator.onLine` — es la fuente honesta.
+
+Cero colecciones nuevas: lee los mismos mantenimientos, vehículos y clientes que ya existían.
+
+### Verificación
+
+**18 aserciones en pantalla de celular real (390px), cortando la red de verdad** con
+`context.setOffline(true)`:
+
+- Ve sus 2 órdenes y **no la del otro técnico**; placas, cliente y dirección presentes; separadas
+  por estado; botón de ≥44px.
+- **Con red**: los 4 pasos; el IMEI identifica el Teltonika y lo marca «En stock»; al entregar se
+  guarda el perfil con el color capturado y se cierra con el GPS enlazado.
+- **Sin red**: aparece el aviso y dice que el trabajo **no se pierde**; el equipo no se puede
+  validar y **no truena**; avisa que quedó sin identificar; **el perfil igual se guarda y la orden
+  igual se cierra**; y se le explica al instalador que el GPS se enlaza al volver el internet.
+- Cero desbordes horizontales en 390px.
+
+`tsc` limpio, `build` ✓, `oxlint` 32 avisos — uno nuevo, del mismo tipo (`set-state-in-effect`) que
+los 31 existentes: es el patrón de inicializar el formulario al abrir que usan los nueve diálogos.
+
+**La republicación de reglas pendiente suma su quinta pieza: `soloCamposDeCampo()` ampliado.**
+Hasta que se publique, el instalador podrá tomar fotos y cerrar órdenes, pero **completar el perfil
+del vehículo le dará «permiso denegado»** (falla cerrado, sin perder lo demás).
+
+---
+
+## 9.49 · El SuperAdmin ve el trabajo de campo — la misma pantalla, no una copia (Paso 50)
+
+**Petición:** «pero como está, quiero que desde mi perfil de super admin pueda ver pues todo de
+todo».
+
+### El hueco era real: el admin no podía ni entrar
+
+En el paso 49 la pantalla de campo quedó marcada `soloTecnico`, así que **Rodrigo no tenía acceso a
+ella**. La tabla de Mantenimientos sí lista todas las órdenes con su técnico, pero no muestra dos
+cosas que solo existen en la vista de campo.
+
+### La decisión: una sola pantalla, con dos caras
+
+Se hizo `MiTrabajoPage` consciente del rol en lugar de crear una pantalla de supervisión aparte.
+**El motivo no es ahorrar código**: lo que el jefe supervisa tiene que ser exactamente lo que el
+instalador ve, o acaban discutiendo sobre dos versiones distintas de la misma orden. Duplicar el
+archivo habría garantizado que con el tiempo se separaran.
+
+| | Técnico | Admin / Operador |
+|---|---|---|
+| Título | «Mi trabajo» | «Trabajo de campo» |
+| Qué órdenes | solo las suyas (`tecnicoId === uid`) | **todas**, con filtro por instalador |
+| Nombre del técnico en la tarjeta | no (sabe quién es) | sí |
+| Filtro por persona | no | sí |
+| Aviso de cerradas sin señal | no | sí |
+| Verbo del botón | «Empezar» / «Continuar» | «Revisar la orden» / «Ver lo que entregó» |
+
+Ese último renglón importa: decirle «Empezar» al jefe sería invitarlo a hacer un trabajo que no le
+toca. El instalador **ejecuta**; la oficina **revisa**.
+
+**Lo que NO cambió:** un instalador sigue viendo solo lo suyo. Eso no era un límite cosmético y no
+se relajó.
+
+### Lo que la oficina gana y su tabla no podía dar
+
+1. **Órdenes cerradas sin señal con el GPS todavía sin enlazar** (`enlaceGpsPendiente`). Dicen
+   COMPLETADO, pero el equipo aún no figura instalado — es justo el hueco donde se pierde el rastro
+   de un GPS. Sale como aviso arriba con su conteo, y marcado en la tarjeta. Con su explicación:
+   *«se aplica solo cuando el instalador recupere internet — no hay que hacer nada»*, porque el
+   jefe no debe salir a perseguir algo que se arregla solo.
+2. **Ver lo que entregó cada quien**: abrir la orden da acceso a sus evidencias, sus observaciones
+   y el equipo que puso.
+
+El campo `enlaceGpsPendiente` se agregó al tipo `Mantenimiento` (antes solo lo escribía el servicio
+y TypeScript no lo conocía). Las reglas de mantenimientos usan aserciones positivas, sin `hasOnly`,
+así que el campo nuevo no exige republicar nada.
+
+### Verificación
+
+**19 aserciones, probando los dos roles con el mismo banco** (el rol se elige por la URL):
+
+- **Como técnico** (390px): sigue viendo solo sus 2 órdenes y NO la del otro; con su saludo
+  personal; sin filtro, sin su propio nombre repetido y sin el aviso de oficina.
+- **Como admin** (1280px): ve las 3 órdenes de los dos técnicos; el título cambia; cada tarjeta
+  dice de quién es; el aviso de «1 orden cerrada sin señal» con su conteo y la tarjeta marcada;
+  filtrar por «Miguel» deja solo la suya y se puede volver a todas; abrir la orden del otro
+  técnico muestra sus evidencias; y **ningún botón le dice «Empezar»** — todos dicen revisar o ver.
+
+`tsc` limpio, `build` ✓, `oxlint` 32 (los mismos del paso 49).

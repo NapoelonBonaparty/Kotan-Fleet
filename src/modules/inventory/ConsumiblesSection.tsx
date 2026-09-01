@@ -1,19 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  AlertTriangle,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  ClipboardCheck,
-  History,
-  Loader2,
-  Package,
-  Pencil,
-  Plus,
-  Search,
-  Trash2,
-} from "lucide-react";
+import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, History, Package, Pencil, Plus, LayoutGrid, List, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { FilaMostrarMas } from "@/components/common/FilaMostrarMas";
 import { Badge } from "@/components/ui/badge";
@@ -35,6 +24,7 @@ import {
   type CategoriaArticulo,
   type TipoMovimiento,
 } from "@/types";
+import { TarjetaArticulo } from "./TarjetaArticulo";
 import { ArticuloEncontradoDialog } from "./ArticuloEncontradoDialog";
 import { ArticuloFormDialog } from "./ArticuloFormDialog";
 import { MovimientoDialog } from "./MovimientoDialog";
@@ -57,6 +47,8 @@ export function ConsumiblesSection() {
   const [busqueda, setBusqueda] = useState("");
   const [categoria, setCategoria] = useState<CategoriaArticulo | "TODAS">("TODAS");
   const [soloBajos, setSoloBajos] = useState(false);
+  /** La rejilla es la vista por omisión: en el almacén se busca por foto, no por renglón. */
+  const [vista, setVista] = useState<"tarjetas" | "lista">("tarjetas");
 
   const [formOpen, setFormOpen] = useState(false);
   const [editando, setEditando] = useState<Articulo | null>(null);
@@ -200,7 +192,7 @@ export function ConsumiblesSection() {
                 ref={busquedaRef}
                 value={busqueda}
                 onChange={(e) => setBusqueda(e.target.value)}
-                placeholder="Buscar por nombre, código o ubicación… o dispara la pistola"
+                data-busqueda="" title="Atajo: tecla /" placeholder="Buscar por nombre, código o ubicación… o dispara la pistola"
                 className="pl-9"
                 autoComplete="off"
               />
@@ -245,13 +237,60 @@ export function ConsumiblesSection() {
             <p className="text-xs text-muted-foreground">{filtrados.length} artículo(s) con los filtros actuales.</p>
             {/* Que se vea que aquí la pistola sirve sin tener que enfocar nada: `useBarcodeScanner`
                 escucha el teclado de toda la pantalla, no un campo en particular. */}
+            <div className="flex items-center gap-2">
+              <div className="flex items-center rounded-lg border bg-muted/40 p-0.5" role="group" aria-label="Forma de ver el catálogo">
+                {([["tarjetas", LayoutGrid, "Ver como tarjetas con foto"], ["lista", List, "Ver como lista"]] as const).map(
+                  ([modo, Icono, titulo]) => (
+                    <button
+                      key={modo}
+                      type="button"
+                      onClick={() => setVista(modo)}
+                      aria-pressed={vista === modo}
+                      title={titulo}
+                      aria-label={titulo}
+                      className={`flex h-7 w-8 items-center justify-center rounded-md transition-colors ${
+                        vista === modo ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <Icono className="h-4 w-4" />
+                    </button>
+                  ),
+                )}
+              </div>
             <span className="flex items-center gap-2 rounded-full border bg-muted/40 px-3 py-1 text-[11px] text-muted-foreground">
               <span className="flex h-2 w-2 rounded-full bg-success" />
               <span className="font-medium text-foreground">Pistola activa</span>
               <span className="hidden sm:inline">— dispara sobre la caja sin hacer clic en ningún lado</span>
             </span>
+            </div>
           </div>
 
+          {vista === "tarjetas" && !cargando && !errorCarga && filtrados.length > 0 && (
+            <>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {paginacion.visibles.map((a) => (
+                  <TarjetaArticulo
+                    key={a.id}
+                    articulo={a}
+                    onAbrir={() => setEncontrado(a)}
+                    onEntrada={() => setMovimiento({ articulo: a, tipo: "ENTRADA" })}
+                    onSalida={() => setMovimiento({ articulo: a, tipo: "SALIDA" })}
+                  />
+                ))}
+              </div>
+              {paginacion.hayMas && (
+                <div className="flex justify-center">
+                  <Button type="button" variant="outline" onClick={paginacion.mostrarMas} className="gap-2">
+                    Mostrar más artículos
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* La tabla se sigue usando para el estado de carga, el de error y el vacío: son mensajes
+              que valen igual en las dos vistas y no tiene sentido escribirlos dos veces. */}
+          {(vista === "lista" || cargando || errorCarga || filtrados.length === 0) && (
           <div className="tabla-desplazable overflow-x-auto rounded-lg border">
             <Table className="col-movil-3 col-movil-5 col-tableta-5">
               <TableHeader>
@@ -268,7 +307,7 @@ export function ConsumiblesSection() {
                 {cargando ? (
                   <TableRow>
                     <TableCell colSpan={6} className="py-12 text-center text-sm text-muted-foreground">
-                      <Loader2 className="mx-auto h-6 w-6 animate-spin text-primary" />
+                      <CargandoKotan />
                     </TableCell>
                   </TableRow>
                 ) : errorCarga ? (
@@ -417,6 +456,7 @@ export function ConsumiblesSection() {
               </TableBody>
             </Table>
           </div>
+          )}
         </CardContent>
       </Card>
 

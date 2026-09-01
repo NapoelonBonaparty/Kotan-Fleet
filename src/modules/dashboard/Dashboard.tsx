@@ -67,11 +67,15 @@ interface KpiTileProps {
   icon: LucideIcon;
   /** Resalta la tarjeta en ámbar cuando el número representa algo que requiere atención. */
   alerta?: boolean;
+  /** A dónde lleva al pulsarla, ya con el filtro puesto. Sin esto la tarjeta no es pulsable. */
+  a?: string;
+  /** Texto del enlace que asoma al pasar el ratón. */
+  verTexto?: string;
 }
 
-function KpiTile({ label, value, hint, icon: Icon, alerta }: KpiTileProps) {
-  return (
-    <Card>
+function KpiTile({ label, value, hint, icon: Icon, alerta, a, verTexto }: KpiTileProps) {
+  const contenido = (
+    <>
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
         <CardTitle className="text-sm font-medium text-muted-foreground">{label}</CardTitle>
         <Icon className={cn("h-4 w-4", alerta ? "text-warning" : "text-muted-foreground")} />
@@ -79,7 +83,24 @@ function KpiTile({ label, value, hint, icon: Icon, alerta }: KpiTileProps) {
       <CardContent>
         <div className={cn("text-2xl font-bold", alerta && "text-warning")}>{value}</div>
         <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+        {a && (
+          <p className="mt-2 flex items-center gap-1 text-[11px] font-medium text-primary opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+            {verTexto ?? "Ver"}
+            <ArrowRight className="h-3 w-3" />
+          </p>
+        )}
       </CardContent>
+    </>
+  );
+
+  // Sin destino la tarjeta es solo un dato; con destino es un <Link> de verdad, no un div con
+  // onClick: así funciona con teclado, se puede abrir en pestaña nueva y un lector de pantalla la
+  // anuncia como enlace.
+  if (!a) return <Card>{contenido}</Card>;
+  return (
+    <Card className="group relative transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md focus-within:border-primary/40">
+      <Link to={a} className="absolute inset-0 z-10 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${label}: ${value}. ${verTexto ?? "Ver"}`} />
+      {contenido}
     </Card>
   );
 }
@@ -235,15 +256,38 @@ export default function Dashboard() {
       ) : (
         <div className="space-y-6">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            <KpiTile label="Clientes activos" value={kpis.clientesActivos} hint={`de ${kpis.clientesTotal} registrados`} icon={Users} />
-            <KpiTile label="Vehículos activos" value={kpis.vehiculosActivos} hint={`de ${kpis.vehiculosTotal} registrados`} icon={Car} />
-            <KpiTile label="GPS instalados" value={kpis.gpsInstalados} hint={`${kpis.gpsEnStock} en stock`} icon={Satellite} />
+            <KpiTile
+              label="Clientes activos"
+              value={kpis.clientesActivos}
+              hint={`de ${kpis.clientesTotal} registrados`}
+              icon={Users}
+              a="/clientes?estatus=Activo"
+              verTexto="Ver clientes activos"
+            />
+            <KpiTile
+              label="Vehículos activos"
+              value={kpis.vehiculosActivos}
+              hint={`de ${kpis.vehiculosTotal} registrados`}
+              icon={Car}
+              a="/vehiculos?estatus=Activo"
+              verTexto="Ver vehículos activos"
+            />
+            <KpiTile
+              label="GPS instalados"
+              value={kpis.gpsInstalados}
+              hint={`${kpis.gpsEnStock} en stock`}
+              icon={Satellite}
+              a="/inventario?estatus=INSTALADO"
+              verTexto="Ver equipos instalados"
+            />
             <KpiTile
               label="Vehículos sin GPS"
               value={kpis.vehiculosSinGps}
               hint="activos sin rastreador"
               icon={AlertTriangle}
               alerta={kpis.vehiculosSinGps > 0}
+              a="/vehiculos?estatus=Activo&gps=SinGps"
+              verTexto="Ver cuáles"
             />
             <KpiTile
               label="Mantenimientos abiertos"
@@ -251,6 +295,8 @@ export default function Dashboard() {
               hint={kpis.mantenimientosVencidos > 0 ? `${kpis.mantenimientosVencidos} vencidos` : "al día"}
               icon={Wrench}
               alerta={kpis.mantenimientosVencidos > 0}
+              a="/mantenimientos"
+              verTexto="Ver órdenes"
             />
             <KpiTile
               label="GPS necesitan atención"
@@ -258,6 +304,8 @@ export default function Dashboard() {
               hint="en reparación, extraviados o de baja"
               icon={PackageX}
               alerta={kpis.gpsAtencion > 0}
+              a="/inventario?estatus=EN_REPARACION"
+              verTexto="Ver equipos"
             />
             <KpiTile
               label="Cartera vencida"
@@ -269,6 +317,8 @@ export default function Dashboard() {
               }
               icon={Wallet}
               alerta={(resumenFinanzas?.totalAdeudado ?? 0) > 0}
+              a="/reportes?tab=estado-cuenta"
+              verTexto="Ver estado de cuenta"
             />
           </div>
 
@@ -286,7 +336,14 @@ export default function Dashboard() {
                   const cantidad = gpsPorEstatus[estatus];
                   const porcentaje = dispositivos.length > 0 ? (cantidad / dispositivos.length) * 100 : 0;
                   return (
-                    <div key={estatus} className="space-y-1">
+                    // Cada renglón lleva a su propio filtro: ver «3 en reparación» y no poder pulsar
+                    // para saber CUÁLES era el final del camino en esta pantalla.
+                    <Link
+                      key={estatus}
+                      to={`/inventario?estatus=${estatus}`}
+                      className="block space-y-1 rounded-md px-1 py-0.5 transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-label={`Ver los ${cantidad} GPS con estatus ${ESTATUS_GPS_LABELS[estatus]}`}
+                    >
                       <div className="flex items-center justify-between text-sm">
                         <span className="text-muted-foreground">{ESTATUS_GPS_LABELS[estatus]}</span>
                         <span className="font-medium">{cantidad}</span>
@@ -299,7 +356,7 @@ export default function Dashboard() {
                           style={{ transform: `scaleX(${porcentaje / 100})` }}
                         />
                       </div>
-                    </div>
+                    </Link>
                   );
                 })}
                 <Link to="/reportes" className="inline-flex items-center gap-1 pt-2 text-xs font-medium text-primary hover:underline">

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, History, Loader2 } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, History } from "lucide-react";
 
+import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { CabeceraDialogo } from "@/components/common/Formulario";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { subscribeMovimientos } from "@/services/articuloService";
@@ -61,7 +62,7 @@ export function MovimientosDialog({ open, onOpenChange, articulo }: MovimientosD
 
           {cargando ? (
             <div className="flex justify-center py-10">
-              <Loader2 className="h-6 w-6 animate-spin text-primary" />
+              <CargandoKotan />
             </div>
           ) : movimientos.length === 0 ? (
             <p className="py-10 text-center text-sm text-muted-foreground">

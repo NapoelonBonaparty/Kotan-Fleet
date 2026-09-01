@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import { propsInvalido } from "@/components/common/CampoError";
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
+import { SelectorBuscable } from "@/components/common/SelectorBuscable";
 import {
   CabeceraDialogo,
   CampoFormulario,
@@ -22,7 +23,9 @@ import { useCierreSeguro } from "@/hooks/useCierreSeguro";
 import { useErroresCampo } from "@/hooks/useErroresCampo";
 import { COLLECTIONS } from "@/lib/collections";
 import { MARCA_OTRA, MARCAS_VEHICULO, MODELO_OTRO, MODELOS_POR_MARCA } from "@/data/vehiculosCatalogo";
-import { EvidenciasSection, type GrupoEvidencia } from "@/modules/clients/EvidenciasSection";
+import { ClientFormDialog } from "@/modules/clients/ClientFormDialog";
+import { EvidenciasSection } from "@/modules/clients/EvidenciasSection";
+import { GRUPOS_EVIDENCIAS_VEHICULO } from "@/modules/vehicles/evidenciasVehiculo";
 import { subirEvidenciaComprimida } from "@/services/evidenciaService";
 import { leerPlacaDesdeImagen } from "@/services/plateOcrService";
 import { actualizarVehiculo, crearVehiculo, placaExists, type VehiculoFormData } from "@/services/vehiculoService";
@@ -34,6 +37,10 @@ import { TIPO_VEHICULO_LABELS, TIPOS_VEHICULO } from "@/types";
 import type { Cliente, EstatusVehiculo, TipoVehiculo, Vehiculo } from "@/types";
 
 const ANIO_ACTUAL = new Date().getFullYear();
+
+/** Todos los años que la validación acepta (1980 … año próximo), del más reciente al más viejo.
+ *  Es la lista del selector de Año: al cubrir el rango completo, un año inválido ya ni se puede elegir. */
+const ANIOS_VEHICULO: string[] = Array.from({ length: ANIO_ACTUAL + 1 - 1980 + 1 }, (_, i) => String(ANIO_ACTUAL + 1 - i));
 
 /** Sugerencias del campo «Color». No es una lista cerrada: el campo sigue admitiendo lo que sea. */
 const COLORES_VEHICULO = [
@@ -51,10 +58,11 @@ const COLORES_VEHICULO = [
   "Vino",
 ] as const;
 
-const GRUPOS_EVIDENCIAS_VEHICULO: GrupoEvidencia[] = [
-  { tipo: "Placa", etiqueta: "Placa", icono: Camera },
-  { tipo: "Vehiculo", etiqueta: "Fotos del vehículo", icono: ImagePlus },
-];
+/** Sentinelas del selector de Color (paso 42). El campo sigue admitiendo lo que sea vía «Otro». */
+const COLOR_OTRO = "Otro color (escribir)";
+const SIN_COLOR = "__SIN_COLOR__";
+/** Renglón fijo del buscador de cliente que abre el alta de cliente encima. */
+const CLIENTE_NUEVO = "__CLIENTE_NUEVO__";
 
 const vacio = (clienteIdPorDefecto?: string): VehiculoFormData => ({
   placas: "",
@@ -103,6 +111,13 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
   const [marcaPersonalizada, setMarcaPersonalizada] = useState("");
   const [modeloSeleccion, setModeloSeleccion] = useState("");
   const [modeloPersonalizada, setModeloPersonalizada] = useState("");
+  const [colorSeleccion, setColorSeleccion] = useState("");
+  const [colorPersonalizado, setColorPersonalizado] = useState("");
+  /** Alta de cliente apilada encima (paso 42): nombre tecleado en el buscador y el recién creado,
+   *  para que el botón lo muestre al instante mientras llega el refresco de la suscripción. */
+  const [clienteFormOpen, setClienteFormOpen] = useState(false);
+  const [clientePrefillNombre, setClientePrefillNombre] = useState("");
+  const [clienteReciente, setClienteReciente] = useState<{ id: string; nombre: string } | null>(null);
   const modelosDisponibles = marcaSeleccion && marcaSeleccion !== MARCA_OTRA ? (MODELOS_POR_MARCA[marcaSeleccion] ?? []) : [];
 
   // Foto de la placa: se lee con OCR al capturarla (precarga el campo "Placas") y se guarda como
@@ -144,13 +159,23 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
       const modeloConocido = modelosDeMarca.includes(vehiculo.modelo);
       setModeloSeleccion(modeloConocido ? vehiculo.modelo : MODELO_OTRO);
       setModeloPersonalizada(modeloConocido ? "" : vehiculo.modelo);
+
+      const colorGuardado = vehiculo.color ?? "";
+      const colorConocido = (COLORES_VEHICULO as readonly string[]).includes(colorGuardado);
+      setColorSeleccion(colorGuardado ? (colorConocido ? colorGuardado : COLOR_OTRO) : "");
+      setColorPersonalizado(colorConocido ? "" : colorGuardado);
     } else {
       setForm(vacio());
       setMarcaSeleccion("");
       setMarcaPersonalizada("");
       setModeloSeleccion("");
       setModeloPersonalizada("");
+      setColorSeleccion("");
+      setColorPersonalizado("");
     }
+    setClienteFormOpen(false);
+    setClientePrefillNombre("");
+    setClienteReciente(null);
 
     setVehiculoCreadoId(null);
     setPlacaEvidencia(null);
@@ -162,12 +187,20 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
-  function onMarcaSeleccionChange(value: string) {
+  /** `textoBuscado` llega del buscador cuando se eligió «Otra marca» sin coincidencias: lo que la
+   *  persona ya escribió (p. ej. «Tesla») pasa directo al campo libre para no teclearlo dos veces. */
+  function onMarcaSeleccionChange(value: string, textoBuscado = "") {
     setMarcaSeleccion(value);
     setModeloSeleccion("");
     setModeloPersonalizada("");
     update("modelo", "");
-    update("marca", value === MARCA_OTRA ? marcaPersonalizada.trim() : value);
+    if (value === MARCA_OTRA) {
+      const personalizada = textoBuscado || marcaPersonalizada;
+      setMarcaPersonalizada(personalizada);
+      update("marca", personalizada.trim());
+    } else {
+      update("marca", value);
+    }
   }
 
   function onMarcaPersonalizadaChange(value: string) {
@@ -175,14 +208,42 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
     update("marca", value.trim());
   }
 
-  function onModeloSeleccionChange(value: string) {
+  function onModeloSeleccionChange(value: string, textoBuscado = "") {
     setModeloSeleccion(value);
-    update("modelo", value === MODELO_OTRO ? modeloPersonalizada.trim() : value);
+    if (value === MODELO_OTRO) {
+      const personalizada = textoBuscado || modeloPersonalizada;
+      setModeloPersonalizada(personalizada);
+      update("modelo", personalizada.trim());
+    } else {
+      update("modelo", value);
+    }
   }
 
   function onModeloPersonalizadaChange(value: string) {
     setModeloPersonalizada(value);
     update("modelo", value.trim());
+  }
+
+  function onColorSeleccionChange(value: string, textoBuscado = "") {
+    if (value === SIN_COLOR) {
+      setColorSeleccion("");
+      setColorPersonalizado("");
+      update("color", "");
+      return;
+    }
+    setColorSeleccion(value);
+    if (value === COLOR_OTRO) {
+      const personalizado = textoBuscado || colorPersonalizado;
+      setColorPersonalizado(personalizado);
+      update("color", personalizado.trim());
+    } else {
+      update("color", value);
+    }
+  }
+
+  function onColorPersonalizadoChange(value: string) {
+    setColorPersonalizado(value);
+    update("color", value.trim());
   }
 
   /** Autocompleta marca/modelo/año a partir del VIN — solo al crear, y nunca pisa datos ya capturados. */
@@ -346,7 +407,9 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
   return (
     <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
       <DialogContent
-        className="w-[96vw] max-h-[96vh] overflow-y-auto rounded-2xl border-slate-200/90 p-6 shadow-2xl dark:border-slate-800 sm:max-w-2xl sm:rounded-3xl sm:p-7"
+        /* max-w-3xl/4xl (antes 2xl): petición del paso 40 — con dos columnas a 672px los campos
+           quedaban apretados; a 768/896px la misma retícula respira sin cambiar de estructura. */
+        className="w-[96vw] max-h-[96vh] overflow-y-auto rounded-2xl border-slate-200/90 p-6 shadow-2xl dark:border-slate-800 sm:max-w-3xl sm:rounded-3xl sm:p-7 lg:max-w-4xl"
         // Al abrir, el foco va al primer campo real y no al botón de cerrar: quien captura empieza escribiendo.
         onOpenAutoFocus={(evento) => {
           evento.preventDefault();
@@ -377,6 +440,7 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                 <div className="flex gap-2">
                   <Input
                     id="placas"
+                    maxLength={8}
                     autoComplete="off"
                     autoCorrect="off"
                     autoCapitalize="characters"
@@ -416,19 +480,17 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                 obligatorio
                 error={errores.marca}
               >
-                <Select value={marcaSeleccion} onValueChange={onMarcaSeleccionChange}>
-                  <SelectTrigger id="marca" {...propsInvalido("marca", errores.marca)}>
-                    <SelectValue placeholder="Selecciona una marca" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {MARCAS_VEHICULO.map((m) => (
-                      <SelectItem key={m} value={m}>
-                        {m}
-                      </SelectItem>
-                    ))}
-                    <SelectItem value={MARCA_OTRA}>{MARCA_OTRA}</SelectItem>
-                  </SelectContent>
-                </Select>
+                <SelectorBuscable
+                  id="marca"
+                  valor={marcaSeleccion}
+                  opciones={MARCAS_VEHICULO}
+                  opcionOtra={MARCA_OTRA}
+                  placeholder="Selecciona una marca"
+                  textoVacio="Ninguna marca coincide."
+                  onCambio={onMarcaSeleccionChange}
+                  className={SELECT_CLS}
+                  {...propsInvalido("marca", errores.marca)}
+                />
                 {marcaSeleccion === MARCA_OTRA && (
                   <Input
                     value={marcaPersonalizada}
@@ -447,19 +509,17 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
               >
                 {marcaSeleccion && marcaSeleccion !== MARCA_OTRA ? (
                   <>
-                    <Select value={modeloSeleccion} onValueChange={onModeloSeleccionChange}>
-                      <SelectTrigger id="modelo" {...propsInvalido("modelo", errores.modelo)}>
-                        <SelectValue placeholder="Selecciona un modelo" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {modelosDisponibles.map((m) => (
-                          <SelectItem key={m} value={m}>
-                            {m}
-                          </SelectItem>
-                        ))}
-                        <SelectItem value={MODELO_OTRO}>{MODELO_OTRO}</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <SelectorBuscable
+                      id="modelo"
+                      valor={modeloSeleccion}
+                      opciones={modelosDisponibles}
+                      opcionOtra={MODELO_OTRO}
+                      placeholder="Selecciona un modelo"
+                      textoVacio="Ningún modelo coincide."
+                      onCambio={onModeloSeleccionChange}
+                      className={SELECT_CLS}
+                      {...propsInvalido("modelo", errores.modelo)}
+                    />
                     {modeloSeleccion === MODELO_OTRO && (
                       <Input
                         value={modeloPersonalizada}
@@ -487,19 +547,20 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                 icono={Calendar}
                 error={errores.anio}
               >
-                <Input
+                {/* Antes era un input numérico libre; ahora la lista cubre exactamente el rango que
+                    la validación acepta (1980…próximo año), así que escribir «19» o «202» filtra al
+                    instante y un año inválido ya ni se puede elegir. */}
+                <SelectorBuscable
                   id="anio"
-                  type="number"
+                  valor={form.anio ? String(form.anio) : ""}
+                  opciones={ANIOS_VEHICULO}
+                  placeholder="Selecciona el año"
+                  textoVacio="Ningún año coincide (válidos: 1980 en adelante)."
                   inputMode="numeric"
-                  // Antes era `Number(e.target.value)`: al borrar el contenido, Number("") es 0 y el
-                  // campo volvía a pintar literalmente «0». El de kilometraje, dos secciones abajo,
-                  // ya lo hacía bien — es el patrón que se copió.
-                  value={form.anio || ""}
-                  onChange={(e) => update("anio", e.target.value ? Number(e.target.value) : 0)}
-                  min={1980}
-                  max={ANIO_ACTUAL + 1}
+                  onCambio={(v) => update("anio", Number(v))}
+                  className={SELECT_CLS}
                   {...propsInvalido("anio", errores.anio)}
-                 className={CAMPO_CLS} />
+                />
               </CampoFormulario>
 
               <CampoFormulario
@@ -507,20 +568,29 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                 htmlFor="color"
                 icono={Palette}
               >
-                <Input
+                {/* Antes era un <datalist> nativo: Chrome lo pinta con su lista negra del
+                    sistema, ajena a todo el lenguaje de la app (paso 42). Mismo panel que
+                    marca/modelo; «Otro color» hereda lo tecleado, y «Sin especificar» limpia
+                    porque el campo es opcional. */}
+                <SelectorBuscable
                   id="color"
-                  list="colores-vehiculo"
-                  autoComplete="off"
-                  value={form.color}
-                  onChange={(e) => update("color", e.target.value)}
+                  valor={colorSeleccion}
+                  opciones={[...COLORES_VEHICULO]}
+                  opcionesFijas={[{ valor: SIN_COLOR, etiqueta: "Sin especificar" }]}
+                  opcionOtra={COLOR_OTRO}
                   placeholder="Ej. Blanco"
-                  className={CAMPO_CLS}
+                  textoVacio="Ningún color sugerido coincide."
+                  onCambio={onColorSeleccionChange}
+                  className={SELECT_CLS}
                 />
-                <datalist id="colores-vehiculo">
-                  {COLORES_VEHICULO.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
+                {colorSeleccion === COLOR_OTRO && (
+                  <Input
+                    value={colorPersonalizado}
+                    onChange={(e) => onColorPersonalizadoChange(e.target.value)}
+                    placeholder="Escribe el color"
+                    className={cn(CAMPO_CLS, "mt-1.5")}
+                  />
+                )}
               </CampoFormulario>
 
               <CampoFormulario
@@ -566,19 +636,34 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
                 error={errores.clienteId}
                 className="sm:col-span-2"
               >
-                <Select value={form.clienteId} onValueChange={(v) => update("clienteId", v)}>
-                  <SelectTrigger id="clienteId" {...propsInvalido("clienteId", errores.clienteId)}>
-                    <SelectValue placeholder="Selecciona un cliente" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {clientes.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>
-                        {c.nombreCompleto}
-                        {c.empresaRazonSocial ? ` — ${c.empresaRazonSocial}` : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <SelectorBuscable
+                  id="clienteId"
+                  valor={form.clienteId}
+                  opciones={[
+                    ...clientes.map((c) => ({
+                      valor: c.id,
+                      etiqueta: c.nombreCompleto,
+                      detalle: c.empresaRazonSocial || undefined,
+                    })),
+                    // El recién creado, mientras el refresco de la suscripción lo trae de verdad:
+                    // sin esto el botón enseñaría el id crudo un instante.
+                    ...(clienteReciente && !clientes.some((c) => c.id === clienteReciente.id)
+                      ? [{ valor: clienteReciente.id, etiqueta: clienteReciente.nombre }]
+                      : []),
+                  ]}
+                  opcionesFijas={[{ valor: CLIENTE_NUEVO, etiqueta: "＋ Crear un cliente nuevo…" }]}
+                  placeholder="Selecciona un cliente"
+                  textoVacio="Ningún cliente coincide."
+                  onCambio={(v, textoBuscado) => {
+                    if (v === CLIENTE_NUEVO) {
+                      setClientePrefillNombre(textoBuscado);
+                      setClienteFormOpen(true);
+                      return;
+                    }
+                    update("clienteId", v);
+                  }}
+                  {...propsInvalido("clienteId", errores.clienteId)}
+                />
                 {clientes.length === 0 && (
                   <p className="text-xs text-warning">No hay clientes activos. Crea uno primero en el módulo de Clientes.</p>
                 )}
@@ -666,8 +751,22 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
               </SeccionFormulario>
             </fieldset>
 
-            {vehiculoIdEfectivo && (
+            {vehiculoIdEfectivo ? (
               <EvidenciasSection parentCollection={COLLECTIONS.VEHICULOS} parentId={vehiculoIdEfectivo} grupos={GRUPOS_EVIDENCIAS_VEHICULO} />
+            ) : (
+              // Las evidencias necesitan que el vehículo exista para colgarse de él, así que no se
+              // pueden subir todavía. Antes simplemente no aparecía nada, y quien capturaba daba por
+              // hecho que la app no permitía fotos. Ahora se anuncian.
+              <div className="flex items-start gap-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 p-4 dark:border-slate-700 dark:bg-slate-900/30">
+                <ImagePlus className="mt-0.5 h-5 w-5 shrink-0 text-slate-400" />
+                <div className="text-xs text-muted-foreground">
+                  <p className="font-semibold text-foreground">Fotos de la unidad y de la instalación</p>
+                  <p className="mt-0.5">
+                    Al guardar, este mismo formulario se queda abierto para que el instalador suba las fotos de la
+                    unidad, de las placas y de la instalación del GPS, sin tener que buscar el vehículo otra vez.
+                  </p>
+                </div>
+              </div>
             )}
           </div>
 
@@ -690,6 +789,19 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
           </PieFormulario>
         </form>
       </DialogContent>
+
+      {/* Alta de cliente SIN salir del vehículo (paso 42): se apila encima, y al guardarse el
+          cliente queda elegido solo. El nombre tecleado en el buscador llega ya puesto. */}
+      <ClientFormDialog
+        open={clienteFormOpen}
+        onOpenChange={setClienteFormOpen}
+        cliente={null}
+        nombreInicial={clientePrefillNombre}
+        onCreado={(id) => {
+          setClienteReciente({ id, nombre: clientePrefillNombre || "Cliente nuevo" });
+          update("clienteId", id);
+        }}
+      />
 
       <ConfirmarDescarte
         open={guarda.confirmandoDescarte}

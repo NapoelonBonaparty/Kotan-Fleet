@@ -5,7 +5,7 @@
 export type TipoCliente = "Particular" | "Flotillero" | "Empresarial";
 export type EstatusCliente = "Activo" | "Inactivo";
 
-export type TipoVehiculo = "Taxi" | "Particular" | "Camion" | "Moto" | "Otro";
+export type TipoVehiculo = "Taxi" | "Particular" | "Camion" | "Van" | "Moto" | "Otro";
 
 /**
  * Los cinco tipos, en un solo lugar. Antes cada pantalla tenía su propia lista: el formulario usaba
@@ -13,13 +13,18 @@ export type TipoVehiculo = "Taxi" | "Particular" | "Camion" | "Moto" | "Otro";
  * "Tractocamión" y "Remolque" — ocho opciones que no existen en los datos, así que vaciaban la
  * tabla. Un `as FiltroTipo` había apagado el error que TypeScript sí habría atrapado.
  */
-export const TIPOS_VEHICULO: TipoVehiculo[] = ["Taxi", "Particular", "Camion", "Moto", "Otro"];
+export const TIPOS_VEHICULO: TipoVehiculo[] = ["Taxi", "Particular", "Camion", "Van", "Moto", "Otro"];
 
-/** Cómo se escribe cada tipo en pantalla. El valor guardado en Firestore NO cambia. */
+/** Cómo se escribe cada tipo en pantalla. El valor guardado en Firestore NO cambia.
+ *  «Van» (paso 40): las combis de colectivo y las vans de reparto caían en «Otro» — y son medio
+ *  parque vehicular de Chiapas. OJO: el valor nuevo también se agregó a la lista blanca de
+ *  `vehiculoValido()` en firestore.rules; hasta republicar las reglas, registrar una Van da
+ *  «permiso denegado» (falla cerrado, no rompe nada). */
 export const TIPO_VEHICULO_LABELS: Record<TipoVehiculo, string> = {
   Taxi: "Taxi",
   Particular: "Particular",
   Camion: "Camión",
+  Van: "Van / Combi",
   Moto: "Motocicleta",
   Otro: "Otro",
 };
@@ -40,7 +45,8 @@ export type MarcaGPS = "Coban" | "Teltonika" | "Sinotrack" | "Concox" | "Otro";
 
 export const MARCAS_GPS: MarcaGPS[] = ["Coban", "Teltonika", "Sinotrack", "Concox", "Otro"];
 
-export type SimCarrier = "Telcel" | "AT&T" | "Movistar" | "Otro";
+export const CARRIERS_SIM = ["Telcel", "AT&T", "Movistar", "Otro"] as const;
+export type SimCarrier = (typeof CARRIERS_SIM)[number];
 
 export type TipoEventoGPS =
   | "ALTA_INVENTARIO"
@@ -81,7 +87,7 @@ export const ESTATUS_MANTENIMIENTO_LABELS: Record<EstatusMantenimiento, string> 
 };
 
 /** Tipo de evidencia fotográfica adjunta a un cliente, vehículo o mantenimiento (subcolección "evidencias"). */
-export type TipoEvidencia = "INE" | "Placa" | "Vehiculo" | "Trabajo" | "Otro";
+export type TipoEvidencia = "INE" | "Placa" | "Vehiculo" | "Trabajo" | "Comprobante" | "Otro";
 
 /** Roles del sistema (RBAC). Ver firestore.rules para cómo se aplican. */
 export type RolUsuario = "ADMIN" | "OPERADOR_CABINA" | "TECNICO";

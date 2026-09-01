@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { Loader2, MapPin, RefreshCw, Satellite } from "lucide-react";
 import { toast } from "sonner";
 
+import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -333,7 +334,7 @@ export default function FleetMapPage() {
             <div className="relative h-[520px] w-full overflow-hidden rounded-lg">
               {!mapaListo && (
                 <div className="absolute inset-0 flex items-center justify-center bg-muted/30">
-                  <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                  <CargandoKotan />
                 </div>
               )}
               <div ref={mapDivRef} className="h-full w-full" />

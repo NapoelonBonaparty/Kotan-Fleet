@@ -174,8 +174,16 @@ service cloud.firestore {
     //   - gpsId              → instalar/desinstalar/traspasar un GPS (gpsService.ts)
     //   - estatus            → marcar un vehículo como "En Taller"
     //   - kilometrajeActual  → anotar el kilometraje al dar servicio
+    //   Paso 49 — se agregan los DESCRIPTIVOS que el instalador completa en sitio: llega al carro,
+    //   ve que el modelo estaba mal o que faltaba el color, y lo corrige ahí mismo desde «Mi
+    //   trabajo». La intención original de esta lista se respeta intacta: lo que NO puede tocar es
+    //   el dinero (`cuotaMensual`, `fechaInicioCobro`) ni de quién es la unidad (`clienteId`) —
+    //   siguen fuera, y `camposDineroValidos()` los sigue validando en toda actualización.
     function soloCamposDeCampo() {
-      return camposTocados().hasOnly(['gpsId', 'estatus', 'kilometrajeActual']);
+      return camposTocados().hasOnly([
+        'gpsId', 'estatus', 'kilometrajeActual',
+        'marca', 'modelo', 'anio', 'color', 'numeroSerieVin', 'tipoVehiculo',
+      ]);
     }
 
     // Los dos campos que gobiernan TODA la facturación. Se validan en cualquier actualización,
@@ -193,7 +201,7 @@ service cloud.firestore {
         && textoLleno(d.clienteId)
         && d.anio is number
         && d.estatus in ['Activo', 'Inactivo', 'En Taller']
-        && d.tipoVehiculo in ['Taxi', 'Particular', 'Camion', 'Moto', 'Otro']
+        && d.tipoVehiculo in ['Taxi', 'Particular', 'Camion', 'Van', 'Moto', 'Otro']
         && (d.gpsId == null || d.gpsId is string)
         && numOpc(d, 'cuotaMensual')
         && numOpc(d, 'kilometrajeActual')
@@ -316,6 +324,19 @@ service cloud.firestore {
       allow read: if isStaff();
       allow create, update: if isOficina() && pagoValido();
       allow delete: if isOficina();
+
+      // Evidencias del cobro (paso 46): la foto del comprobante — transferencia o voucher.
+      // Las lee todo el staff; las escribe oficina, los mismos que registran el cobro.
+      match /evidencias/{evidenciaId} {
+        allow read: if isStaff();
+        allow write: if isOficina();
+
+        // FASE 2: imagen completa fuera del documento que lee la galería. Ver la nota en clientes.
+        match /original/{docId} {
+          allow read: if isStaff();
+          allow write: if isOficina();
+        }
+      }
     }
     // ---------------------------------------------------------------- consumibles (paso 32)
 
@@ -368,6 +389,51 @@ service cloud.firestore {
         && request.resource.data.existenciaResultante is number
         && request.resource.data.existenciaResultante >= 0;
       allow update, delete: if false;
+    }
+
+    // ---------------------------------------------------------------- líneas SIM (paso 36)
+
+    // Los chips que llevan los rastreadores. Ver `types/sim.ts`: viven aparte porque una línea
+    // sobrevive al equipo, y dentro del GPS esa historia se perdía.
+    //
+    // `asignarSimAGps` escribe la línea Y el GPS en la misma transacción, así que quien pueda tocar
+    // una tiene que poder tocar el otro. Los técnicos ya escriben en `dispositivos_gps` (es su
+    // módulo principal), así que aquí se mantiene el mismo criterio: el staff mueve chips, la
+    // oficina administra el catálogo y el costo.
+
+    function lineaSimValida() {
+      let d = request.resource.data;
+      return textoLleno(d.numero)
+        && d.carrier in ['Telcel', 'AT&T', 'Movistar', 'Otro']
+        && d.estatus in ['EN_STOCK', 'ASIGNADA', 'SUSPENDIDA', 'BAJA']
+        && (d.gpsId == null || d.gpsId is string)
+        && textoOpc(d, 'iccid')
+        && textoOpc(d, 'notas')
+        && numOpc(d, 'costoMensual');
+    }
+
+    match /lineas_sim/{simId} {
+      allow read: if isStaff();
+
+      // Dar de alta una línea y borrarla es de oficina: implica un contrato y un costo mensual.
+      allow create: if isOficina() && lineaSimValida();
+      allow delete: if isOficina();
+
+      // Poner y quitar un chip de un equipo es trabajo de campo, así que el staff puede mover
+      // `gpsId` y `estatus` — y solo eso. El número, el ICCID, la compañía y el costo siguen
+      // siendo de la oficina.
+      allow update: if (isOficina() && lineaSimValida())
+        || (isStaff()
+            && camposTocados().hasOnly(['gpsId', 'estatus'])
+            && request.resource.data.estatus in ['EN_STOCK', 'ASIGNADA', 'SUSPENDIDA', 'BAJA']);
+    }
+
+    // Configuración compartida (paso 43): documentos sueltos, hoy solo las plantillas de
+    // WhatsApp. Leer es de todo el staff; cambiarlas, de oficina — un texto mal puesto aquí
+    // le llega a los clientes con el nombre de la empresa.
+    match /configuracion/{docId} {
+      allow read: if isStaff();
+      allow write: if isOficina();
     }
 
   }

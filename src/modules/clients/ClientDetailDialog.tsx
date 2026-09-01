@@ -38,6 +38,7 @@ import { estadoCuentaCliente, estadoCuentaVehiculo, etiquetaPeriodo, periodoDeFe
 import { subscribeDispositivosGps } from "@/services/gpsService";
 import { subscribePagos } from "@/services/pagoService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
+import { MensajeWhatsAppDialog } from "@/components/common/MensajeWhatsAppDialog";
 import { formatearTelefono, formatFecha, formatMoneda } from "@/utils/format";
 import type { Cliente, DispositivoGps, Pago, TipoCliente, Vehiculo } from "@/types";
 
@@ -97,6 +98,13 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
    *  expediente — una lectura, y solo cuando alguien de verdad lo abre. Mientras llega se muestra
    *  la miniatura, de modo que nunca hay un hueco. */
   const [fotoCompleta, setFotoCompleta] = useState<string | null>(null);
+  /** Con años de historia los pagos crecen sin tope (paso 45): se pintan los 50 recientes y un
+   *  botón trae el resto. Los vehículos no llevan tope: ni un flotillero grande pasa de decenas. */
+  const [verTodosLosPagos, setVerTodosLosPagos] = useState(false);
+  /** El panel lateral es un resumen: 15 placas bastan para reconocer al cliente. */
+  const [mostrarTodasLasPlacas, setMostrarTodasLasPlacas] = useState(false);
+  /** Diálogo de WhatsApp con plantillas (paso 43). */
+  const [mensajeAbierto, setMensajeAbierto] = useState(false);
 
   // Datos relacionados en tiempo real
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
@@ -143,7 +151,11 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
    *  el cliente B — y B se abría en «Pagos». El diálogo no se desmonta al cerrar, solo deja de
    *  pintar, así que `activeTab` sobrevivía. */
   useEffect(() => {
-    if (open) setActiveTab("vehiculos");
+    if (open) {
+      setActiveTab("vehiculos");
+      setVerTodosLosPagos(false);
+      setMostrarTodasLasPlacas(false);
+    }
   }, [open, cliente?.id]);
 
   useEffect(() => {
@@ -172,6 +184,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
     () => (cliente ? pagos.filter((p) => p.clienteId === cliente.id) : []),
     [pagos, cliente]
   );
+  const pagosVisibles = verTodosLosPagos ? pagosCliente : pagosCliente.slice(0, 50);
 
   const gpsPorId = useMemo(() => new Map(dispositivos.map((d) => [d.id, d])), [dispositivos]);
 
@@ -368,7 +381,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                   </div>
                   {vehiculosCliente.length > 0 ? (
                     <div className="flex flex-wrap gap-1 pt-1">
-                      {vehiculosCliente.map((v) => (
+                      {(mostrarTodasLasPlacas ? vehiculosCliente : vehiculosCliente.slice(0, 15)).map((v) => (
                         <span
                           key={v.id}
                           className="font-mono text-[11px] font-bold bg-muted px-1.5 py-0.5 rounded border"
@@ -376,6 +389,17 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                           {v.placas}
                         </span>
                       ))}
+                      {/* El panel es un resumen: con 15 placas se reconoce al cliente; el resto
+                          está a un toque (y completo en la pestaña Vehículos). */}
+                      {vehiculosCliente.length > 15 && (
+                        <button
+                          type="button"
+                          onClick={() => setMostrarTodasLasPlacas((v) => !v)}
+                          className="rounded border border-dashed px-1.5 py-0.5 font-mono text-[11px] font-bold text-primary transition-colors duration-rapida hover:bg-accent"
+                        >
+                          {mostrarTodasLasPlacas ? "ver menos" : `+${vehiculosCliente.length - 15} más`}
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <p className="text-xs text-muted-foreground italic pt-1">Sin vehículos registrados</p>
@@ -554,16 +578,15 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                           {formatearTelefono(cliente.telefono)}
                         </a>
                         {cleanTel && (
-                          <a
-                            href={`https://wa.me/52${cleanTel}`}
-                            target="_blank"
-                            rel="noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => setMensajeAbierto(true)}
                             className="area-tactil text-emerald-600 transition-colors hover:text-emerald-700 dark:text-emerald-400 p-0.5"
                             title="Enviar WhatsApp"
                             aria-label={`Enviar WhatsApp a ${cliente.nombreCompleto}`}
                           >
                             <MessageCircle className="h-3.5 w-3.5" />
-                          </a>
+                          </button>
                         )}
                       </div>
                     </div>
@@ -711,12 +734,15 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
 
                 {/* TAB 1: VEHÍCULOS */}
                 <TabsContent value="vehiculos" className="animate-in fade-in duration-200 ease-out">
-                  <Card className="border bg-card shadow-sm">
-                    <div className="p-0 overflow-hidden">
+                  <Card className="border bg-card shadow-sm overflow-hidden">
+                    {/* La tabla desplaza DENTRO de su tarjeta (paso 45): con 25 unidades el diálogo
+                        entero medía 1,700px y al llegar a la fila 10 ya no se veían ni las pestañas
+                        ni los encabezados de columna. El encabezado va pegajoso, con fondo sólido. */}
+                    <div className="p-0 max-h-[55vh] overflow-y-auto [&>div]:overflow-visible">
                       {/* móvil: Placas|Estatus */}
                       <Table className="col-movil-2 col-movil-4 col-movil-5 col-tableta-3">
-                        <TableHeader>
-                          <TableRow className="bg-muted/40">
+                        <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-muted [&_th]:border-b">
+                          <TableRow>
                             <TableHead>Placas</TableHead>
                             <TableHead>Marca y Modelo</TableHead>
                             <TableHead>Año</TableHead>
@@ -815,12 +841,12 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
 
                 {/* TAB 3: PAGOS */}
                 <TabsContent value="pagos" className="animate-in fade-in duration-200 ease-out">
-                  <Card className="border bg-card shadow-sm">
-                    <div className="p-0 overflow-hidden">
+                  <Card className="border bg-card shadow-sm overflow-hidden">
+                    <div className="p-0 max-h-[55vh] overflow-y-auto [&>div]:overflow-visible">
                       {/* móvil: Fecha|Monto */}
                       <Table className="col-movil-2 col-movil-3 col-tableta-4">
-                        <TableHeader>
-                          <TableRow className="bg-muted/40">
+                        <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-muted [&_th]:border-b">
+                          <TableRow>
                             <TableHead>Fecha</TableHead>
                             <TableHead>Concepto</TableHead>
                             <TableHead>Período(s)</TableHead>
@@ -836,7 +862,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                               </TableCell>
                             </TableRow>
                           ) : (
-                            pagosCliente.map((p) => (
+                            pagosVisibles.map((p) => (
                               <TableRow key={p.id} className="hover:bg-muted/30">
                                 <TableCell className="text-xs text-muted-foreground">
                                   {formatFecha(p.fechaPago)}
@@ -861,6 +887,15 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                         </TableBody>
                       </Table>
                     </div>
+                    {pagosCliente.length > pagosVisibles.length && (
+                      <button
+                        type="button"
+                        onClick={() => setVerTodosLosPagos(true)}
+                        className="w-full border-t py-2.5 text-center text-xs font-semibold text-primary transition-colors duration-rapida hover:bg-accent"
+                      >
+                        Mostrar los {pagosCliente.length - pagosVisibles.length} pagos anteriores
+                      </button>
+                    )}
                   </Card>
                 </TabsContent>
               </Tabs>
@@ -905,6 +940,14 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
           </div>
         </div>
       </DialogContent>
+
+      {/* WhatsApp con plantillas (paso 43): se apila encima del expediente. */}
+      <MensajeWhatsAppDialog
+        open={mensajeAbierto}
+        onOpenChange={setMensajeAbierto}
+        cliente={cliente}
+        vehiculos={vehiculosCliente}
+      />
     </Dialog>
   );
 }

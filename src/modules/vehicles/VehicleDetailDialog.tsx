@@ -6,7 +6,6 @@ import {
   Copy,
   FolderOpen,
   Gauge,
-  IdCard,
   ImagePlus,
   Loader2,
   MessageCircle,
@@ -23,6 +22,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
+import { MensajeWhatsAppDialog } from "@/components/common/MensajeWhatsAppDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -30,7 +30,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { COLLECTIONS } from "@/lib/collections";
-import { EvidenciasSection, type GrupoEvidencia } from "@/modules/clients/EvidenciasSection";
+import { EvidenciasSection } from "@/modules/clients/EvidenciasSection";
+import { GRUPOS_EVIDENCIAS_VEHICULO } from "@/modules/vehicles/evidenciasVehiculo";
 import { subscribeMantenimientos } from "@/services/mantenimientoService";
 import { subscribePagos } from "@/services/pagoService";
 import { etiquetaPeriodo } from "@/utils/facturacion";
@@ -41,12 +42,6 @@ import {
   TIPO_VEHICULO_LABELS,
 } from "@/types";
 import type { Cliente, DispositivoGps, EstatusVehiculo, Mantenimiento, Pago, Vehiculo } from "@/types";
-
-const GRUPOS_EVIDENCIAS_VEHICULO: GrupoEvidencia[] = [
-  { tipo: "Placa", etiqueta: "Placas / Matrícula del vehículo", icono: IdCard },
-  { tipo: "Vehiculo", etiqueta: "Fotografías generales de la unidad", icono: ImagePlus },
-  { tipo: "Trabajo", etiqueta: "Instalación de GPS y Servicios", icono: Radio },
-];
 
 const ESTATUS_BADGE: Record<EstatusVehiculo, "success" | "secondary" | "warning"> = {
   Activo: "success",
@@ -137,6 +132,8 @@ export function VehicleDetailDialog({
   if (!vehiculo) return null;
 
   const cleanTel = cliente?.telefono?.replace(/\D/g, "") ?? "";
+  /** Diálogo de WhatsApp con plantillas (paso 43). */
+  const [mensajeAbierto, setMensajeAbierto] = useState(false);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -253,15 +250,14 @@ export function VehicleDetailDialog({
                       <div className="flex items-center justify-between pt-1 border-t text-xs">
                         <span className="font-mono text-muted-foreground">{formatearTelefono(cliente.telefono)}</span>
                         {cleanTel && (
-                          <a
-                            href={`https://wa.me/52${cleanTel}`}
-                            target="_blank"
-                            rel="noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => setMensajeAbierto(true)}
                             className="area-tactil text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 p-0.5 flex items-center gap-1 text-[11px] font-medium"
                           >
                             <MessageCircle className="h-3 w-3" />
                             <span>WhatsApp</span>
-                          </a>
+                          </button>
                         )}
                       </div>
                       {onVerCliente && (
@@ -674,6 +670,17 @@ export function VehicleDetailDialog({
           </div>
         </div>
       </DialogContent>
+
+      {/* WhatsApp con plantillas (paso 43): la unidad es esta, no se pregunta. */}
+      {cliente && (
+        <MensajeWhatsAppDialog
+          open={mensajeAbierto}
+          onOpenChange={setMensajeAbierto}
+          cliente={cliente}
+          vehiculos={[vehiculo]}
+          vehiculoFijo={vehiculo}
+        />
+      )}
     </Dialog>
   );
 }

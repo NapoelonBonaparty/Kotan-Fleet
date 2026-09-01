@@ -2,6 +2,7 @@ import { useState } from "react";
 import { FileSpreadsheet, FileText, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FilaMostrarMas } from "@/components/common/FilaMostrarMas";
@@ -89,7 +90,7 @@ export function ReportTable({ columnas, filas, cargando, vacioMensaje, onExporta
             {cargando && (
               <TableRow>
                 <TableCell colSpan={columnas.length} className="py-10 text-center text-sm text-muted-foreground">
-                  <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                  <CargandoKotan tamano="sm" />
                 </TableCell>
               </TableRow>
             )}

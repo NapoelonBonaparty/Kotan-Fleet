@@ -81,7 +81,7 @@ export function VehiculosReportTab({ vehiculos, clientesPorId, dispositivosPorId
             <Input
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar por placa, marca, modelo o cliente…"
+              data-busqueda="" title="Atajo: tecla /" placeholder="Buscar por placa, marca, modelo o cliente…"
               className="pl-9"
             />
           </div>
@@ -169,7 +169,7 @@ export function ClientesReportTab({ clientes, vehiculos, cargando }: ClientesRep
             <Input
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar por nombre, empresa, teléfono o correo…"
+              data-busqueda="" title="Atajo: tecla /" placeholder="Buscar por nombre, empresa, teléfono o correo…"
               className="pl-9"
             />
           </div>
@@ -245,7 +245,7 @@ export function InventarioReportTab({ dispositivos, vehiculosPorId, cargando }: 
             <Input
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar por IMEI, marca/modelo o SIM…"
+              data-busqueda="" title="Atajo: tecla /" placeholder="Buscar por IMEI, marca/modelo o SIM…"
               className="pl-9"
             />
           </div>
@@ -335,7 +335,7 @@ export function MantenimientosReportTab({ mantenimientos, vehiculosPorId, tecnic
             <Input
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar por placa, servicio o técnico…"
+              data-busqueda="" title="Atajo: tecla /" placeholder="Buscar por placa, servicio o técnico…"
               className="pl-9"
             />
           </div>
@@ -416,7 +416,7 @@ export function HistorialReportTab({ historial, vehiculosPorId, tecnicosPorId, c
             <Input
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar por IMEI o motivo…"
+              data-busqueda="" title="Atajo: tecla /" placeholder="Buscar por IMEI o motivo…"
               className="pl-9"
             />
           </div>
@@ -506,7 +506,7 @@ export function PagosReportTab({ pagos, clientesPorId, vehiculosPorId, cargando 
             <Input
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar por cliente, placa o referencia…"
+              data-busqueda="" title="Atajo: tecla /" placeholder="Buscar por cliente, placa o referencia…"
               className="pl-9"
             />
           </div>
@@ -626,7 +626,7 @@ export function EstadoCuentaReportTab({ clientes, vehiculos, pagos, periodoHoy, 
             <Input
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar por cliente o empresa…"
+              data-busqueda="" title="Atajo: tecla /" placeholder="Buscar por cliente o empresa…"
               className="pl-9"
             />
           </div>

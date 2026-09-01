@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Calendar, DollarSign, Loader2, Plus, Receipt, Save, Wallet, X } from "lucide-react";
+import { Calendar, CheckCircle2, DollarSign, ExternalLink, Loader2, Plus, Receipt, Save, Wallet, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { CampoError, propsInvalido } from "@/components/common/CampoError";
+import { SelectorBuscable } from "@/components/common/SelectorBuscable";
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
 import {
   CabeceraDialogo,
@@ -20,6 +21,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/context/AuthContext";
 import { useCierreSeguro } from "@/hooks/useCierreSeguro";
+import { COLLECTIONS } from "@/lib/collections";
+import { EvidenciasSection, type GrupoEvidencia } from "@/modules/clients/EvidenciasSection";
 import { useErroresCampo } from "@/hooks/useErroresCampo";
 import { actualizarPago, registrarPago, type PagoFormData } from "@/services/pagoService";
 import { CONCEPTO_PAGO_LABELS, CONCEPTOS_PAGO, METODO_PAGO_LABELS, METODOS_PAGO, type Cliente, type ConceptoPago, type MetodoPago, type Pago, type Vehiculo } from "@/types";
@@ -52,6 +55,11 @@ const ETIQUETAS_CAMPO: Record<CampoPago, string> = {
   fechaPago: "la fecha de pago",
 };
 
+/** La foto de la transferencia o el voucher, pegada al pago (paso 46). */
+const GRUPOS_EVIDENCIAS_PAGO: GrupoEvidencia[] = [
+  { tipo: "Comprobante", etiqueta: "Comprobante del pago", icono: Receipt },
+];
+
 interface PaymentFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -79,12 +87,27 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
   const [topeFecha, setTopeFecha] = useState(hoyISO);
   const [topeMes, setTopeMes] = useState(mesHoyISO);
   const esEdicion = !!pago;
+  /** Pago recién registrado en esta sesión del diálogo: se queda abierto para adjuntar el
+   *  comprobante y mandar la confirmación, sin buscar el pago después (paso 46). */
+  const [pagoCreadoId, setPagoCreadoId] = useState<string | null>(null);
+  const [resumenCreado, setResumenCreado] = useState<{
+    nombre: string;
+    telefono: string;
+    monto: number;
+    fechaStr: string;
+    metodo: MetodoPago;
+    concepto: ConceptoPago;
+    placas: string[];
+    periodos: string[];
+  } | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setTocado(false);
     setTopeFecha(hoyISO());
     setTopeMes(mesHoyISO());
+    setPagoCreadoId(null);
+    setResumenCreado(null);
     if (pago) {
       setForm({
         clienteId: pago.clienteId,
@@ -159,11 +182,11 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
     );
   }
 
-  const resumenAdeudo = useMemo(() => {
-    if (!periodoHoy || form.vehiculoIds.length === 0) return [];
-    return form.vehiculoIds
-      .map((id) => vehiculos.find((v) => v.id === id))
-      .filter((v): v is Vehiculo => !!v)
+  /** El adeudo de TODAS las unidades del cliente elegido — antes solo se calculaba de las ya
+   *  marcadas, o sea que había que saber de antemano quién debía (paso 46). */
+  const adeudosDelCliente = useMemo(() => {
+    if (!periodoHoy || !form.clienteId) return [];
+    return vehiculosDelCliente
       .map((v) => ({
         vehiculo: v,
         estado: estadoCuentaVehiculo(
@@ -173,7 +196,32 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
         ),
       }))
       .filter((r) => r.estado.mesesAtrasados > 0);
-  }, [form.vehiculoIds, vehiculos, pagos, periodoHoy, pago]);
+  }, [vehiculosDelCliente, pagos, periodoHoy, pago, form.clienteId]);
+
+  const adeudoTotal = adeudosDelCliente.reduce((sum, r) => sum + r.estado.montoAdeudado, 0);
+  /** «Cobrar todo» solo cuando TODAS las unidades deben exactamente los mismos meses: el pago
+   *  guarda UNA lista de meses para todos sus vehículos, y con historiales dispares esa lista
+   *  marcaría de pagado un mes que alguna unidad ya tenía cubierto. En ese caso, se cobra por
+   *  unidad (un toque cada una) y cada pago queda exacto. */
+  const cobrarTodoAplica =
+    adeudosDelCliente.length > 1 &&
+    adeudosDelCliente.every(
+      (r) => r.estado.periodosVencidos.join(",") === adeudosDelCliente[0].estado.periodosVencidos.join(","),
+    );
+
+  /** Autollena vehículos + meses + monto REAL adeudado (no la sugerencia cuota×meses). */
+  function cobrarAdeudo(filas: typeof adeudosDelCliente) {
+    setTocado(true);
+    setMontoTocado(true);
+    limpiarTodos();
+    setForm((prev) => ({
+      ...prev,
+      concepto: "Mensualidad",
+      vehiculoIds: filas.map((f) => f.vehiculo.id),
+      periodos: [...new Set(filas.flatMap((f) => f.estado.periodosVencidos))].sort(),
+      monto: filas.reduce((sum, f) => sum + f.estado.montoAdeudado, 0),
+    }));
+  }
 
   /**
    * Meses que YA tienen un pago de mensualidad registrado, por vehículo (excluyendo el pago que se
@@ -255,11 +303,27 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
       if (esEdicion && pago) {
         await actualizarPago(pago.id, datosLimpios);
         toast.success("Pago actualizado.");
+        onOpenChange(false);
       } else {
-        await registrarPago(datosLimpios, firebaseUser.uid);
+        const nuevoId = await registrarPago(datosLimpios, firebaseUser.uid);
         toast.success("Pago registrado.");
+        // No se cierra: el mismo diálogo queda listo para el comprobante y la confirmación.
+        const cliente = clientes.find((c) => c.id === form.clienteId);
+        setResumenCreado({
+          nombre: cliente?.nombreCompleto ?? "",
+          telefono: (cliente?.telefono ?? "").replace(/\D/g, ""),
+          monto: form.monto,
+          fechaStr: form.fechaPagoStr,
+          metodo: form.metodoPago,
+          concepto: form.concepto,
+          placas: form.vehiculoIds
+            .map((id) => vehiculos.find((v) => v.id === id)?.placas)
+            .filter((placa): placa is string => !!placa),
+          periodos: form.concepto === "Mensualidad" ? form.periodos : [],
+        });
+        setPagoCreadoId(nuevoId);
+        setTocado(false);
       }
-      onOpenChange(false);
       onSaved?.();
     } catch (error) {
       console.error(error);
@@ -281,6 +345,59 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
           document.getElementById("clienteId")?.focus();
         }}
       >
+        {pagoCreadoId && resumenCreado ? (
+          <div className="space-y-4">
+            <CabeceraDialogo
+              icono={CheckCircle2}
+              titulo="Pago registrado"
+              descripcion="Adjunta el comprobante si lo hay, o mándale la confirmación al cliente."
+            />
+
+            <div className="space-y-1 rounded-2xl border border-emerald-600/25 bg-emerald-500/5 p-4">
+              <p className="text-2xl font-bold text-emerald-700 dark:text-emerald-400">{formatMoneda(resumenCreado.monto)}</p>
+              <p className="text-sm font-medium">{resumenCreado.nombre}</p>
+              <p className="text-xs text-muted-foreground">
+                {CONCEPTO_PAGO_LABELS[resumenCreado.concepto]} · {METODO_PAGO_LABELS[resumenCreado.metodo]} · {resumenCreado.fechaStr}
+                {resumenCreado.placas.length > 0 && <> · {resumenCreado.placas.join(", ")}</>}
+                {resumenCreado.periodos.length > 0 && <> · {resumenCreado.periodos.map(etiquetaPeriodo).join(", ")}</>}
+              </p>
+            </div>
+
+            <EvidenciasSection
+              parentCollection={COLLECTIONS.PAGOS}
+              parentId={pagoCreadoId}
+              grupos={GRUPOS_EVIDENCIAS_PAGO}
+              titulo="Comprobante"
+              descripcion="La foto de la transferencia o el voucher, pegada a este pago."
+            />
+
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 dark:border-slate-800 sm:flex-row sm:justify-end">
+              {resumenCreado.telefono && (
+                <Button asChild variant="outline" className="gap-2 rounded-xl">
+                  <a
+                    id="confirmar-whatsapp"
+                    href={`https://wa.me/52${resumenCreado.telefono}?text=${encodeURIComponent(
+                      `Buenas tardes ${resumenCreado.nombre}, le confirmamos su pago de ${formatMoneda(resumenCreado.monto)}` +
+                        ` (${METODO_PAGO_LABELS[resumenCreado.metodo]}) del ${resumenCreado.fechaStr}` +
+                        ` por ${CONCEPTO_PAGO_LABELS[resumenCreado.concepto]}` +
+                        (resumenCreado.placas.length > 0 ? ` de su(s) unidad(es) ${resumenCreado.placas.join(", ")}` : "") +
+                        (resumenCreado.periodos.length > 0 ? ` — mes(es): ${resumenCreado.periodos.map(etiquetaPeriodo).join(", ")}` : "") +
+                        `. ¡Gracias! — KOTAN Seguridad Digital`,
+                    )}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    Confirmar por WhatsApp
+                  </a>
+                </Button>
+              )}
+              <Button type="button" onClick={() => onOpenChange(false)} className="rounded-xl">
+                Listo
+              </Button>
+            </div>
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <CabeceraDialogo
             icono={Wallet}
@@ -298,20 +415,64 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
               error={errores.clienteId}
               className="sm:col-span-2"
             >
-              <Select value={form.clienteId} onValueChange={(v) => update("clienteId", v)}>
-                <SelectTrigger id="clienteId" {...propsInvalido("clienteId", errores.clienteId)}>
-                  <SelectValue placeholder="Selecciona un cliente" />
-                </SelectTrigger>
-                <SelectContent>
-                  {clientes.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.nombreCompleto}
-                      {c.empresaRazonSocial ? ` — ${c.empresaRazonSocial}` : ""}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <SelectorBuscable
+                id="clienteId"
+                valor={form.clienteId}
+                opciones={clientes.map((c) => ({
+                  valor: c.id,
+                  etiqueta: c.nombreCompleto,
+                  detalle: c.empresaRazonSocial || undefined,
+                }))}
+                placeholder="Selecciona un cliente"
+                textoVacio="Ningún cliente coincide."
+                onCambio={(v) => update("clienteId", v)}
+                {...propsInvalido("clienteId", errores.clienteId)}
+              />
             </CampoFormulario>
+
+            {/* El adeudo del cliente, ANTES de marcar nada: quién debe, cuánto y qué meses — y un
+                «Cobrar» que llena vehículos + meses + monto real en un toque (paso 46). */}
+            {form.clienteId && !esEdicion && adeudosDelCliente.length > 0 && (
+              <div className="space-y-2 rounded-xl border border-warning/30 bg-warning/5 p-3 sm:col-span-2" data-adeudo-cliente="">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-warning">
+                    Adeudo de este cliente: {formatMoneda(adeudoTotal)}
+                  </p>
+                  {cobrarTodoAplica && (
+                    <Button type="button" size="sm" variant="secondary" onClick={() => cobrarAdeudo(adeudosDelCliente)} className="h-7 rounded-lg px-2.5 text-[11px] font-semibold">
+                      Cobrar todo
+                    </Button>
+                  )}
+                </div>
+                <div className="space-y-1">
+                  {adeudosDelCliente.map(({ vehiculo, estado }) => (
+                    <div key={vehiculo.id} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="min-w-0">
+                        <span className="font-mono font-semibold">{vehiculo.placas}</span>{" "}
+                        <span className="text-muted-foreground">
+                          debe {estado.mesesAtrasados} mes{estado.mesesAtrasados === 1 ? "" : "es"} (
+                          {estado.periodosVencidos.map(etiquetaPeriodo).join(", ")}) — {formatMoneda(estado.montoAdeudado)}
+                        </span>
+                      </span>
+                      <Button type="button" size="sm" variant="outline" onClick={() => cobrarAdeudo([{ vehiculo, estado }])} className="h-7 shrink-0 rounded-lg px-2.5 text-[11px] font-semibold">
+                        Cobrar
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+                {adeudosDelCliente.length > 1 && !cobrarTodoAplica && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Deben meses distintos: cóbralas una por una para que cada pago quede exacto.
+                  </p>
+                )}
+              </div>
+            )}
+            {form.clienteId && !esEdicion && adeudosDelCliente.length === 0 && periodoHoy && (
+              <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 sm:col-span-2">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                Este cliente está al corriente — no debe ninguna mensualidad.
+              </p>
+            )}
 
             <div className="space-y-1.5 sm:col-span-2" id="vehiculoIds" tabIndex={-1} role="group" aria-labelledby="vehiculoIds-label">
               <Label id="vehiculoIds-label" className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Vehículos que cubre {form.concepto === "Mensualidad" ? "*" : "(opcional)"}</Label>
@@ -337,17 +498,6 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
               </p>
               <CampoError campo="vehiculoIds" mensaje={errores.vehiculoIds} />
             </div>
-
-            {resumenAdeudo.length > 0 && (
-              <div className="space-y-1 rounded-md border bg-muted/20 p-3 text-xs sm:col-span-2">
-                {resumenAdeudo.map(({ vehiculo, estado }) => (
-                  <p key={vehiculo.id}>
-                    <span className="font-medium">{vehiculo.placas}</span> debe {estado.mesesAtrasados} mes{estado.mesesAtrasados === 1 ? "" : "es"} (
-                    {estado.periodosVencidos.map(etiquetaPeriodo).join(", ")}) — {formatMoneda(estado.montoAdeudado)}
-                  </p>
-                ))}
-              </div>
-            )}
 
             <CampoFormulario
               etiqueta="Concepto"
@@ -472,6 +622,16 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
             </CampoFormulario>
           </div>
 
+          {esEdicion && pago && (
+            <EvidenciasSection
+              parentCollection={COLLECTIONS.PAGOS}
+              parentId={pago.id}
+              grupos={GRUPOS_EVIDENCIAS_PAGO}
+              titulo="Comprobante"
+              descripcion="La foto de la transferencia o el voucher, pegada a este pago."
+            />
+          )}
+
           <PieFormulario>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={guardando} className="h-10 rounded-xl px-4 text-xs font-medium">
               Cancelar
@@ -482,6 +642,7 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
             </Button>
           </PieFormulario>
         </form>
+        )}
       </DialogContent>
 
       <ConfirmarDescarte

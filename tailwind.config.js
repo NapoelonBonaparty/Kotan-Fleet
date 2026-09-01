@@ -121,6 +121,18 @@ export default {
         toast: "80",
       },
       keyframes: {
+        /* El latido del logo dentro del cargador (paso 48): apenas 4% de escala. Se nota que
+           está vivo sin que el candado "rebote", que es lo que se ve barato. */
+        "latido-kotan": {
+          "0%, 100%": { transform: "scale(1)", opacity: "0.92" },
+          "50%": { transform: "scale(1.04)", opacity: "1" },
+        },
+        /* Las ondas del radar (paso 48b): salen del logo y se desvanecen, como el pulso de un
+           rastreador. Tres anillos desfasados dan la sensación de latido continuo. */
+        "onda-kotan": {
+          "0%": { transform: "scale(0.55)", opacity: "0.85" },
+          "100%": { transform: "scale(1.25)", opacity: "0" },
+        },
         "accordion-down": {
           from: { height: "0" },
           to: { height: "var(--radix-accordion-content-height)" },
@@ -131,6 +143,8 @@ export default {
         },
       },
       animation: {
+        "latido-kotan": "latido-kotan 1.4s ease-in-out infinite",
+        "onda-kotan": "onda-kotan 2.1s ease-out infinite",
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
       },

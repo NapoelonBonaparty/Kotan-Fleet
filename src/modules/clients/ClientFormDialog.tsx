@@ -89,9 +89,12 @@ interface ClientFormDialogProps {
    *  cerrarlo se vuelve exactamente a lo que se estaba capturando. */
   onVerCliente?: (cliente: Cliente) => void;
   onSaved?: () => void;
+  /** Solo para alta: nombre ya tecleado en un buscador de clientes («no está → créalo»),
+   *  para no escribirlo dos veces. En edición se ignora. */
+  nombreInicial?: string;
 }
 
-export function ClientFormDialog({ open, onOpenChange, cliente, onCreado, onVerCliente, onSaved }: ClientFormDialogProps) {
+export function ClientFormDialog({ open, onOpenChange, cliente, onCreado, onVerCliente, onSaved, nombreInicial }: ClientFormDialogProps) {
   const { firebaseUser } = useAuth();
   const [form, setForm] = useState<ClienteFormData>(VACIO);
   const [errores, setErrores] = useState<Errores>({});
@@ -150,10 +153,10 @@ export function ClientFormDialog({ open, onOpenChange, cliente, onCreado, onVerC
               tipoCliente: cliente.tipoCliente,
               estatus: cliente.estatus,
             }
-          : VACIO,
+          : { ...VACIO, nombreCompleto: nombreInicial ?? "" },
       );
     }
-  }, [open, cliente]);
+  }, [open, cliente, nombreInicial]);
 
   function update<K extends keyof ClienteFormData>(key: K, value: ClienteFormData[K]) {
     setTocado(true);

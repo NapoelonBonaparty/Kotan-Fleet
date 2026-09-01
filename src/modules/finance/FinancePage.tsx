@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { useSearchParams } from "react-router-dom";
 
@@ -39,7 +40,7 @@ import { PaymentFormDialog } from "@/modules/finance/PaymentFormDialog";
 import { subscribeClientes } from "@/services/clienteService";
 import { eliminarPago, subscribePagos } from "@/services/pagoService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
-import { CONCEPTO_PAGO_LABELS, CONCEPTOS_PAGO, METODO_PAGO_LABELS, type Cliente, type ConceptoPago, type Pago, type Vehiculo } from "@/types";
+import { CONCEPTO_PAGO_LABELS, CONCEPTOS_PAGO, METODO_PAGO_LABELS, type Cliente, type ConceptoPago, type Pago, type Vehiculo, type MetodoPago } from "@/types";
 import { calcularResumenFinanzas, etiquetaPeriodo, periodoDeFecha } from "@/utils/facturacion";
 import { formatFecha, formatMoneda, incluyeTexto, normalizarTexto } from "@/utils/format";
 
@@ -140,6 +141,16 @@ export default function FinancePage() {
     return pagos.filter((p) => periodoDeFecha(p.fechaPago.toDate()) === periodoHoy).reduce((sum, p) => sum + p.monto, 0);
   }, [pagos, periodoHoy]);
 
+  /** «¿Y cómo pagaron?» — el desglose del mes por método, para el jefe de un vistazo (paso 46). */
+  const cobradoPorMetodo = useMemo(() => {
+    if (!periodoHoy) return [];
+    const porMetodo = new Map<MetodoPago, number>();
+    pagos
+      .filter((p) => periodoDeFecha(p.fechaPago.toDate()) === periodoHoy)
+      .forEach((p) => porMetodo.set(p.metodoPago, (porMetodo.get(p.metodoPago) ?? 0) + p.monto));
+    return [...porMetodo.entries()].sort((a, b) => b[1] - a[1]);
+  }, [pagos, periodoHoy]);
+
   const filasFiltradas = useMemo(() => {
     const texto = normalizarTexto(busquedaCuenta);
     return (resumen?.filas ?? [])
@@ -175,6 +186,15 @@ export default function FinancePage() {
 
   /** Se pintan por tandas: la lista completa son decenas de miles de nodos DOM. */
   const pagPagos = usePaginacion(pagosFiltrados);
+
+  /** Los cobros de cada cliente, más recientes primero (la suscripción ya llega ordenada por
+   *  fechaPago desc). Sirve para el desplegable del estado de cuenta: «¿y qué me ha pagado?»
+   *  sin cambiar de pestaña ni de módulo (paso 47). */
+  const pagosPorCliente = useMemo(() => {
+    const mapa = new Map<string, Pago[]>();
+    pagos.forEach((p) => mapa.set(p.clienteId, [...(mapa.get(p.clienteId) ?? []), p]));
+    return mapa;
+  }, [pagos]);
 
   function alternarExpandido(clienteId: string) {
     setExpandidos((prev) => {
@@ -247,7 +267,17 @@ export default function FinancePage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{formatMoneda(cobradoEsteMes)}</div>
-            <p className="mt-1 text-xs text-muted-foreground">suma de pagos con fecha de este mes</p>
+            {cobradoPorMetodo.length > 0 ? (
+              <div className="mt-1.5 flex flex-wrap gap-1.5" data-por-metodo="">
+                {cobradoPorMetodo.map(([metodo, monto]) => (
+                  <span key={metodo} className="rounded-full border bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    {METODO_PAGO_LABELS[metodo]} <span className="font-mono font-semibold text-foreground">{formatMoneda(monto)}</span>
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-1 text-xs text-muted-foreground">suma de pagos con fecha de este mes</p>
+            )}
           </CardContent>
         </Card>
         <Card>
@@ -280,7 +310,7 @@ export default function FinancePage() {
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="relative sm:max-w-sm sm:flex-1">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input value={busquedaCuenta} onChange={(e) => setBusquedaCuenta(e.target.value)} placeholder="Buscar cliente…" className="pl-9" />
+                  <Input value={busquedaCuenta} onChange={(e) => setBusquedaCuenta(e.target.value)} data-busqueda="" title="Atajo: tecla /" placeholder="Buscar cliente…" className="pl-9" />
                 </div>
                 <Select value={filtroCuenta} onValueChange={(v) => setFiltroCuenta(v as FiltroCuenta)}>
                   <SelectTrigger className="sm:w-44">
@@ -298,9 +328,122 @@ export default function FinancePage() {
                 Solo se listan clientes con al menos un vehículo con cuota configurada — para agregar uno, edítalo desde Vehículos.
               </p>
 
-              <div className="rounded-md border">
-                {/* móvil: Cliente|Adeudo|Acciones */}
-                <Table className="col-movil-3 col-movil-4 col-tableta-2">
+              {/* MÓVIL: tarjetas, no tabla. En el celular la tabla dejaba cuatro columnas
+                  apretadas y el botón de cobrar quedaba diminuto en la orilla — justo lo que hace
+                  el cobrador todo el día, en la calle, con una mano (paso 47). Aquí cada cliente es
+                  una tarjeta con su adeudo en grande y un botón de ancho completo. La tabla de
+                  escritorio no se tocó: vive detrás de `hidden sm:block`. */}
+              <div className="space-y-2 sm:hidden" data-tarjetas-movil="">
+                {cargando && (
+                  <div className="py-10 text-center text-sm text-muted-foreground">
+                    <CargandoKotan tamano="sm" />
+                  </div>
+                )}
+                {!cargando && filasFiltradas.length === 0 && (
+                  <p className="py-10 text-center text-sm text-muted-foreground">
+                    {resumen && resumen.clientesFacturables === 0
+                      ? "Aún no hay ningún vehículo con cuota configurada."
+                      : "No hay clientes que coincidan con los filtros."}
+                  </p>
+                )}
+                {!cargando &&
+                  pagCuenta.visibles.map((fila) => {
+                    const expandido = expandidos.has(fila.cliente.id);
+                    const cobros = pagosPorCliente.get(fila.cliente.id) ?? [];
+                    return (
+                      <div
+                        key={fila.cliente.id}
+                        className={cn(
+                          "rounded-2xl border bg-card p-3.5 shadow-sm",
+                          !fila.resumen.alCorriente && "border-warning/40 bg-warning/5",
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold">{fila.cliente.nombreCompleto}</p>
+                            {fila.cliente.empresaRazonSocial && (
+                              <p className="truncate text-xs text-muted-foreground">{fila.cliente.empresaRazonSocial}</p>
+                            )}
+                          </div>
+                          <Badge variant={fila.resumen.alCorriente ? "success" : "warning"} className="shrink-0">
+                            {fila.resumen.alCorriente ? "Al corriente" : `${fila.resumen.mesesAtrasoMax} mes${fila.resumen.mesesAtrasoMax === 1 ? "" : "es"}`}
+                          </Badge>
+                        </div>
+
+                        <div className="mt-2.5 flex items-end justify-between gap-2">
+                          <div>
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Adeudo</p>
+                            <p className={cn("text-xl font-bold", !fila.resumen.alCorriente && "text-warning")}>
+                              {formatMoneda(fila.resumen.montoAdeudado)}
+                            </p>
+                          </div>
+                          <p className="pb-1 text-xs text-muted-foreground">
+                            {fila.resumen.vehiculosFacturables} unidad{fila.resumen.vehiculosFacturables === 1 ? "" : "es"}
+                          </p>
+                        </div>
+
+                        {/* Ancho completo y alto de dedo: es EL botón de esta pantalla en la calle. */}
+                        <Button
+                          variant={fila.resumen.alCorriente ? "outline" : "default"}
+                          onClick={() => abrirNuevoPago(fila.cliente.id)}
+                          className="mt-3 h-11 w-full gap-2 rounded-xl text-sm font-semibold"
+                        >
+                          <Wallet className="h-4 w-4" />
+                          {fila.resumen.alCorriente ? "Registrar pago" : `Cobrar ${formatMoneda(fila.resumen.montoAdeudado)}`}
+                        </Button>
+
+                        <button
+                          type="button"
+                          onClick={() => alternarExpandido(fila.cliente.id)}
+                          className="mt-1.5 flex h-9 w-full items-center justify-center gap-1 text-xs font-medium text-muted-foreground"
+                        >
+                          {expandido ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                          {expandido ? "Ocultar detalle" : "Ver unidades y cobros"}
+                        </button>
+
+                        {expandido && (
+                          <div className="mt-1 space-y-2.5 border-t pt-2.5">
+                            <div className="space-y-1">
+                              <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Sus unidades</p>
+                              {fila.vehiculos.map(({ vehiculo, estado }) => (
+                                <div key={vehiculo.id} className="flex items-center justify-between gap-2 text-xs">
+                                  <span className="font-mono font-medium">{vehiculo.placas}</span>
+                                  {estado.mesesAtrasados > 0 ? (
+                                    <span className="text-right text-warning">{formatMoneda(estado.montoAdeudado)}</span>
+                                  ) : (
+                                    <span className="text-muted-foreground">Al corriente</span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                            <div className="space-y-1">
+                              <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Últimos cobros</p>
+                              {cobros.length === 0 ? (
+                                <p className="text-xs italic text-muted-foreground">Todavía no se le ha registrado ningún pago.</p>
+                              ) : (
+                                cobros.slice(0, 3).map((p) => (
+                                  <div key={p.id} className="flex items-center justify-between gap-2 text-xs">
+                                    <span className="text-muted-foreground">{formatFecha(p.fechaPago)}</span>
+                                    <span className="text-[10px] text-muted-foreground">{METODO_PAGO_LABELS[p.metodoPago]}</span>
+                                    <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">{formatMoneda(p.monto)}</span>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                {pagCuenta.hayMas && (
+                  <Button variant="outline" onClick={pagCuenta.mostrarMas} className="h-11 w-full rounded-xl text-xs font-semibold">
+                    Mostrar más clientes
+                  </Button>
+                )}
+              </div>
+
+              <div className="hidden rounded-md border sm:block">
+                <Table>
                   <TableHeader>
                     <TableRow>
                       <TableHead />
@@ -316,7 +459,7 @@ export default function FinancePage() {
                     {cargando && (
                       <TableRow>
                         <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
-                          <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                          <CargandoKotan tamano="sm" />
                         </TableCell>
                       </TableRow>
                     )}
@@ -358,8 +501,17 @@ export default function FinancePage() {
                               </TableCell>
                               <TableCell className="text-sm font-medium">{formatMoneda(fila.resumen.montoAdeudado)}</TableCell>
                               <TableCell className="text-right">
-                                <Button variant="ghost" size="sm" onClick={() => abrirNuevoPago(fila.cliente.id)}>
-                                  Registrar pago
+                                {/* Era `variant="ghost"`: sin fondo ni borde, se leía como texto de la
+                                    tabla y nadie lo tomaba por botón. Ahora es un botón de verdad, y
+                                    dice lo que hace según el caso: cobrar lo vencido, o registrar un
+                                    cobro suelto de quien está al corriente. */}
+                                <Button
+                                  size="sm"
+                                  variant={fila.resumen.alCorriente ? "outline" : "default"}
+                                  onClick={() => abrirNuevoPago(fila.cliente.id)}
+                                  className="h-8 rounded-lg px-3 text-xs font-semibold"
+                                >
+                                  {fila.resumen.alCorriente ? "Registrar pago" : `Cobrar ${formatMoneda(fila.resumen.montoAdeudado)}`}
                                 </Button>
                               </TableCell>
                             </TableRow>
@@ -367,20 +519,52 @@ export default function FinancePage() {
                               <TableRow>
                                 <TableCell />
                                 <TableCell colSpan={6} className="bg-muted/20 py-3">
-                                  <div className="space-y-1.5">
-                                    {fila.vehiculos.map(({ vehiculo, estado }) => (
-                                      <div key={vehiculo.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                        <span className="font-mono font-medium">{vehiculo.placas}</span>
-                                        <span className="text-muted-foreground">{formatMoneda(estado.cuotaMensual)}/mes</span>
-                                        {estado.mesesAtrasados > 0 ? (
-                                          <span className="text-warning">
-                                            Debe {estado.periodosVencidos.map(etiquetaPeriodo).join(", ")} — {formatMoneda(estado.montoAdeudado)}
-                                          </span>
-                                        ) : (
-                                          <span className="text-muted-foreground">Al corriente</span>
-                                        )}
-                                      </div>
-                                    ))}
+                                  <div className="grid gap-4 sm:grid-cols-2">
+                                    <div className="space-y-1.5">
+                                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Sus unidades</p>
+                                      {fila.vehiculos.map(({ vehiculo, estado }) => (
+                                        <div key={vehiculo.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                          <span className="font-mono font-medium">{vehiculo.placas}</span>
+                                          <span className="text-muted-foreground">{formatMoneda(estado.cuotaMensual)}/mes</span>
+                                          {estado.mesesAtrasados > 0 ? (
+                                            <span className="text-warning">
+                                              Debe {estado.periodosVencidos.map(etiquetaPeriodo).join(", ")} — {formatMoneda(estado.montoAdeudado)}
+                                            </span>
+                                          ) : (
+                                            <span className="text-muted-foreground">Al corriente</span>
+                                          )}
+                                        </div>
+                                      ))}
+                                    </div>
+
+                                    {/* Los últimos cobros, aquí mismo: la pregunta que seguía después
+                                        de «¿cuánto debe?» era «¿y qué me ha pagado?», y obligaba a
+                                        cambiar de pestaña y buscarlo a mano (paso 47). */}
+                                    <div className="space-y-1.5" data-cobros-cliente="">
+                                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Últimos cobros</p>
+                                      {(pagosPorCliente.get(fila.cliente.id) ?? []).length === 0 ? (
+                                        <p className="text-xs italic text-muted-foreground">Todavía no se le ha registrado ningún pago.</p>
+                                      ) : (
+                                        <>
+                                          {(pagosPorCliente.get(fila.cliente.id) ?? []).slice(0, 5).map((p) => (
+                                            <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                              <span className="text-muted-foreground">{formatFecha(p.fechaPago)}</span>
+                                              <span className="rounded-full border bg-background px-1.5 py-0.5 text-[10px] font-medium">
+                                                {METODO_PAGO_LABELS[p.metodoPago]}
+                                              </span>
+                                              <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                                                {formatMoneda(p.monto)}
+                                              </span>
+                                            </div>
+                                          ))}
+                                          {(pagosPorCliente.get(fila.cliente.id) ?? []).length > 5 && (
+                                            <p className="text-[11px] text-muted-foreground">
+                                              y {(pagosPorCliente.get(fila.cliente.id) ?? []).length - 5} más — están todos en la pestaña «Historial de pagos».
+                                            </p>
+                                          )}
+                                        </>
+                                      )}
+                                    </div>
                                   </div>
                                 </TableCell>
                               </TableRow>
@@ -405,7 +589,7 @@ export default function FinancePage() {
                   <Input
                     value={busquedaPagos}
                     onChange={(e) => setBusquedaPagos(e.target.value)}
-                    placeholder="Buscar por cliente, placa o referencia…"
+                    data-busqueda="" title="Atajo: tecla /" placeholder="Buscar por cliente, placa o referencia…"
                     className="pl-9"
                   />
                 </div>
@@ -443,7 +627,7 @@ export default function FinancePage() {
                     {cargando && (
                       <TableRow>
                         <TableCell colSpan={8} className="py-10 text-center text-sm text-muted-foreground">
-                          <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                          <CargandoKotan tamano="sm" />
                         </TableCell>
                       </TableRow>
                     )}

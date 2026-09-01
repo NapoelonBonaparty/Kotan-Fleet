@@ -43,6 +43,18 @@ export const MINIATURA_AVATAR = { lado: 96, calidad: 0.72 } as const;
 /** Miniatura de una evidencia: se muestra a 64 px en la galería, 192 px cubre hasta 3x. */
 export const MINIATURA_EVIDENCIA = { lado: 192, calidad: 0.72 } as const;
 
+/**
+ * Foto de un consumible. Vive DENTRO del documento del artículo porque la rejilla la necesita
+ * para pintarse — es justo lo contrario del caso del cliente, donde la foto se sacó del documento
+ * porque la lista no la usaba (fase 2).
+ *
+ * 128 px es el compromiso: se ve bien en la tarjeta hasta en pantallas retina y pesa ~5 KB en
+ * base64. Un almacén realista tiene entre 20 y 60 artículos, así que el catálogo completo se
+ * queda en unos cientos de KB. No se guarda el original: la foto de un cable es para RECONOCERLO,
+ * no para documentar nada.
+ */
+export const MINIATURA_ARTICULO = { lado: 128, calidad: 0.7 } as const;
+
 function cargarImagen(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);

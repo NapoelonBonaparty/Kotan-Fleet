@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import { Loader2 } from "lucide-react";
 
+import { CargandoPantalla } from "@/components/common/CargandoKotan";
 import { useAuth } from "@/context/AuthContext";
 import { tieneAccesoModulo } from "@/utils/permisos";
 import type { ModuloApp, RolUsuario } from "@/types";
@@ -25,9 +25,7 @@ export function ProtectedRoute({ children, allowedRoles, modulo }: ProtectedRout
 
   if (loading) {
     return (
-      <div className="flex h-pantalla w-full items-center justify-center bg-background">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
+      <CargandoPantalla />
     );
   }
 

@@ -29,6 +29,10 @@ import type { Evidencia, TipoEvidencia } from "@/types";
  * evidencia solo para eso. El original se pide ahora al ampliar, que es cuando de verdad se ve.
  * Ver types/evidencia.ts. Los documentos viejos con `dataUrl` adentro se siguen leyendo igual.
  */
+/** Cuánto se le da al servidor para contestar antes de dar por buena la escritura local. Con red
+ *  contesta muchísimo antes; sin red, este es el tiempo que la interfaz espera de más. */
+const MS_ESPERA_SERVIDOR = 1200;
+
 const SUB_ORIGINAL = "original";
 const DOC_IMAGEN = "imagen";
 
@@ -72,19 +76,50 @@ async function guardarEvidencia(
     subidoPor: opciones?.subidoPor ?? null,
   };
 
-  try {
-    const batch = writeBatch(db);
-    batch.set(ref, { ...metadatos, tieneOriginal: true });
-    batch.set(doc(ref, SUB_ORIGINAL, DOC_IMAGEN), { dataUrl: comprimida.dataUrl, contentType: comprimida.contentType });
-    await batch.commit();
-  } catch (error) {
-    if (!esPermisoDenegado(error)) throw error;
+  const batch = writeBatch(db);
+  batch.set(ref, { ...metadatos, tieneOriginal: true });
+  batch.set(doc(ref, SUB_ORIGINAL, DOC_IMAGEN), { dataUrl: comprimida.dataUrl, contentType: comprimida.contentType });
+
+  /*
+   * POR QUÉ ESTO NO ES `await batch.commit()` (paso 49):
+   *
+   * Firestore NO resuelve la promesa de una escritura hasta que el SERVIDOR la confirma. Sin
+   * señal, la escritura sí se guarda —queda en IndexedDB y se sincroniza sola cuando vuelve la
+   * red— pero la promesa se queda colgada indefinidamente. El instalador, que es justo quien
+   * trabaja donde no hay cobertura, veía el botón girando para siempre y daba por perdida una
+   * foto que en realidad ya estaba a salvo.
+   *
+   * La escritura LOCAL, en cambio, se aplica de inmediato: el listener de la galería dispara al
+   * instante con `metadata.hasPendingWrites = true`. O sea que en cuanto `commit()` se llama, la
+   * evidencia ya existe para todo efecto práctico.
+   *
+   * Así que se lanza el commit y NO se espera su confirmación para devolver el control: la
+   * interfaz avanza a la velocidad del guardado local. Lo que sí se hace es enganchar el error
+   * (sin esto, un fallo real quedaría como promesa rechazada sin dueño) y el camino alterno de
+   * permisos, que antes vivía en el catch.
+   */
+  const confirmacion = batch.commit().catch(async (error: unknown) => {
+    if (!esPermisoDenegado(error)) {
+      console.error("[KOTAN Fleet] No se pudo guardar la evidencia en el servidor.", error);
+      return;
+    }
     // Las reglas de la subcolección `original` todavía no están publicadas: se guarda con la forma
     // vieja (imagen completa en el mismo documento) para no romper la subida. Sigue funcionando
     // todo; solo se pierde el ahorro de descarga hasta que se publiquen las reglas.
     console.warn("[KOTAN Fleet] Reglas de evidencias/{id}/original no publicadas: la imagen se guardó dentro del documento de la evidencia.");
-    await setDoc(ref, { ...metadatos, dataUrl: comprimida.dataUrl, tieneOriginal: false });
-  }
+    await setDoc(ref, { ...metadatos, dataUrl: comprimida.dataUrl, tieneOriginal: false }).catch((e) =>
+      console.error("[KOTAN Fleet] Tampoco se pudo guardar con la forma anterior.", e),
+    );
+  });
+
+  /*
+   * CON señal queremos seguir esperando: si el servidor rechaza (reglas, cuota), la persona debe
+   * enterarse en el momento, no después. SIN señal no hay a quién esperar. La carrera contra un
+   * respiro corto resuelve las dos: con red, el servidor contesta en decenas de milisegundos y se
+   * devuelve su resultado; sin red, se devuelve al vencer el respiro y el commit sigue su vida
+   * en la cola de Firestore.
+   */
+  await Promise.race([confirmacion, new Promise((listo) => setTimeout(listo, MS_ESPERA_SERVIDOR))]);
 }
 
 export async function subirEvidencia(

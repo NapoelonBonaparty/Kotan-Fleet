@@ -4,9 +4,13 @@ import { Outlet, useLocation } from "react-router-dom";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Navbar } from "@/components/layout/Navbar";
 import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
+import { useAtajosGlobales } from "@/hooks/useAtajosGlobales";
+import { useEnlacesPendientes } from "@/hooks/useEnlacesPendientes";
 
 export function AppLayout() {
   const { pathname } = useLocation();
+  useAtajosGlobales();
+  useEnlacesPendientes();
   const contenidoRef = useRef<HTMLElement>(null);
 
   // Al cambiar de módulo, el foco se quedaba donde estaba —normalmente en un enlace del menú— y

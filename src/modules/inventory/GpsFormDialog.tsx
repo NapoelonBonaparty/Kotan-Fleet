@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Barcode, Camera, CheckCircle2, CreditCard, Cpu, Hash, Loader2, Radio, ScanLine, Save, Smartphone } from "lucide-react";
+import { Barcode, Camera, CheckCircle2, Cpu, Hash, Loader2, Radio, ScanLine, Save, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
@@ -22,9 +22,14 @@ import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { actualizarDispositivoGps, crearDispositivoGps, imeiExists } from "@/services/gpsService";
 import { listarStaffActivo } from "@/services/usuarioService";
+import { asignarSimAGps, crearLineaSim, liberarSimDeGps, subscribeLineasSim } from "@/services/simService";
+import { SimFormDialog } from "./SimFormDialog";
+import { SelectorBuscable } from "@/components/common/SelectorBuscable";
+import { formatearTelefono, formatMoneda } from "@/utils/format";
+import { mensajeErrorFirestore } from "@/utils/erroresFirestore";
 import { useCierreSeguro } from "@/hooks/useCierreSeguro";
 import { isValidImei } from "@/utils/validators";
-import { ESTATUS_GPS_LABELS, MARCAS_GPS, type DispositivoGps, type EstatusGPS, type SimCarrier, type Usuario } from "@/types";
+import { ESTATUS_GPS_LABELS, MARCAS_GPS, type DispositivoGps, type EstatusGPS, type LineaSim, type SimCarrier, type Usuario } from "@/types";
 
 interface GpsFormDialogProps {
   open: boolean;
@@ -32,8 +37,6 @@ interface GpsFormDialogProps {
   gps?: DispositivoGps | null;
   onSuccess?: () => void;
 }
-
-const CARRIERS: SimCarrier[] = ["Telcel", "AT&T", "Movistar", "Otro"];
 
 const ESTATUS_OPTIONS: EstatusGPS[] = ["EN_STOCK", "EN_REPARACION", "BAJA_DEFECTUOSO", "EXTRAVIADO"];
 
@@ -49,9 +52,16 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
   const [marcaSelect, setMarcaSelect] = useState<string>("Coban");
   const [modeloDetalle, setModeloDetalle] = useState("");
   const [numeroSerie, setNumeroSerie] = useState("");
-  const [simCardNumero, setSimCardNumero] = useState("");
-  const [simCarrier, setSimCarrier] = useState<SimCarrier | "NINGUNO">("NINGUNO");
-  const [simIccid, setSimIccid] = useState("");
+  /** Línea elegida para este equipo. "" = sin chip. */
+  const [simIdElegida, setSimIdElegida] = useState("");
+  const [lineas, setLineas] = useState<LineaSim[]>([]);
+  const [simFormOpen, setSimFormOpen] = useState(false);
+  /** Número tecleado en el buscador de líneas cuando no hubo coincidencias: viaja al alta de la
+   *  línea nueva para no escribirlo dos veces. */
+  const [numeroPrefill, setNumeroPrefill] = useState("");
+  const [convirtiendo, setConvirtiendo] = useState(false);
+  /** Chip escrito a mano en el propio GPS, de antes de que existiera la colección de líneas. */
+  const [simHeredado, setSimHeredado] = useState<{ numero: string; carrier?: SimCarrier; iccid?: string } | null>(null);
   const [estatus, setEstatus] = useState<EstatusGPS>("EN_STOCK");
   const [tecnicoId, setTecnicoId] = useState<string>("");
 
@@ -82,9 +92,12 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
         setModeloDetalle(gps.marcaModelo);
       }
       setNumeroSerie(gps.numeroSerie ?? "");
-      setSimCardNumero(gps.simCardNumero ?? "");
-      setSimCarrier(gps.simCarrier ?? "NINGUNO");
-      setSimIccid(gps.simIccid ?? "");
+      setSimIdElegida(gps.simId ?? "");
+      setSimHeredado(
+        !gps.simId && gps.simCardNumero
+          ? { numero: gps.simCardNumero, carrier: gps.simCarrier, iccid: gps.simIccid }
+          : null,
+      );
       setEstatus(gps.estatus);
       setTecnicoId(gps.tecnicoResponsableId ?? "");
     } else {
@@ -92,9 +105,8 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
       setMarcaSelect("Coban");
       setModeloDetalle("");
       setNumeroSerie("");
-      setSimCardNumero("");
-      setSimCarrier("NINGUNO");
-      setSimIccid("");
+      setSimIdElegida("");
+      setSimHeredado(null);
       setEstatus("EN_STOCK");
       setTecnicoId("");
     }
@@ -143,6 +155,51 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
     }
   }
 
+  useEffect(() => {
+    if (!open) return;
+    const cancelar = subscribeLineasSim(setLineas, console.error);
+    return cancelar;
+  }, [open]);
+
+  /** Elegibles: las que están en stock, más la que este equipo ya trae puesta. */
+  const lineasDisponibles = lineas.filter((l) => l.estatus === "EN_STOCK" || l.id === simIdElegida);
+  const lineaElegida = lineas.find((l) => l.id === simIdElegida) ?? null;
+
+  /** Convierte el chip escrito a mano en una línea de verdad y la deja elegida. */
+  async function convertirSimHeredado() {
+    if (!simHeredado) return;
+    setConvirtiendo(true);
+    try {
+      const nuevoId = await crearLineaSim({
+        numero: simHeredado.numero,
+        iccid: simHeredado.iccid,
+        carrier: simHeredado.carrier ?? "Otro",
+      });
+      setSimIdElegida(nuevoId);
+      setSimHeredado(null);
+      setTocado(true);
+      toast.success("Línea creada. Se guardará junto con el equipo.");
+    } catch (error) {
+      console.error(error);
+      toast.error(mensajeErrorFirestore(error, "convertir el chip en una línea"));
+    } finally {
+      setConvirtiendo(false);
+    }
+  }
+
+  /**
+   * Deja de acuerdo al equipo y a la línea DESPUÉS de guardar el GPS.
+   *
+   * Va aparte del `crear`/`actualizar` a propósito: `asignarSimAGps` y `liberarSimDeGps` escriben
+   * los dos documentos en una transacción, y son el único lugar del proyecto que sabe hacerlo bien.
+   * Duplicar esa lógica aquí habría sido la forma segura de que algún día se desincronizaran.
+   */
+  async function conciliarLinea(gpsId: string, simAnterior: string) {
+    if (simIdElegida === simAnterior) return;
+    if (simAnterior) await liberarSimDeGps(simAnterior);
+    if (simIdElegida) await asignarSimAGps(simIdElegida, gpsId);
+  }
+
   async function handleGuardar(e: React.FormEvent) {
     e.preventDefault();
     const cleanImei = imei.trim();
@@ -179,24 +236,20 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
           imei: cleanImei,
           marcaModelo: finalMarcaModelo,
           numeroSerie: numeroSerie.trim() || undefined,
-          simCardNumero: simCardNumero.trim() || undefined,
-          simCarrier: simCarrier !== "NINGUNO" ? simCarrier : undefined,
-          simIccid: simIccid.trim() || undefined,
           estatus: gps.vehiculoId ? gps.estatus : estatus, // no cambiar estatus a mano si está instalado en auto
           tecnicoResponsableId: tecnicoId || null,
         });
+        await conciliarLinea(gps.id, gps.simId ?? "");
         toast.success("Dispositivo GPS actualizado correctamente.");
       } else {
-        await crearDispositivoGps({
+        const nuevoId = await crearDispositivoGps({
           imei: cleanImei,
           marcaModelo: finalMarcaModelo,
           numeroSerie: numeroSerie.trim() || undefined,
-          simCardNumero: simCardNumero.trim() || undefined,
-          simCarrier: simCarrier !== "NINGUNO" ? simCarrier : undefined,
-          simIccid: simIccid.trim() || undefined,
           estatus: "EN_STOCK",
           tecnicoResponsableId: tecnicoId || null,
         });
+        await conciliarLinea(nuevoId, "");
         toast.success("Dispositivo GPS registrado en stock.");
       }
 
@@ -391,61 +444,73 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
             </CampoFormulario>
           </div>
 
-          <SeccionFormulario titulo="Conectividad celular (SIM)" descripcion="Solo si el equipo lleva chip propio.">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <CampoFormulario etiqueta="Número de SIM (línea)" htmlFor="gps-sim" icono={Smartphone}>
-                <Input
-                  id="gps-sim"
-                  type="tel"
-                  inputMode="tel"
-                  value={simCardNumero}
-                  onChange={(e) => setSimCardNumero(e.target.value)}
-                  placeholder="Ej. 9631234567"
-                  className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS)}
-                  autoComplete="off"
-                />
-              </CampoFormulario>
-
-              <CampoFormulario etiqueta="Compañía / Operador" htmlFor="simCarrier">
-                <Select
-                  value={simCarrier}
-                  onValueChange={(v) => {
-                    setTocado(true);
-                    setSimCarrier(v as SimCarrier | "NINGUNO");
-                  }}
-                >
-                  <SelectTrigger id="simCarrier" className={SELECT_CLS}>
-                    <SelectValue placeholder="Sin operador" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NINGUNO">Sin asignar</SelectItem>
-                    {CARRIERS.map((c) => (
-                      <SelectItem key={c} value={c}>
-                        {c}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </CampoFormulario>
-            </div>
-
+          <SeccionFormulario
+            titulo="Conectividad celular (SIM)"
+            descripcion="Solo si el equipo lleva chip propio. Se elige de las líneas registradas para que un mismo chip no acabe en dos equipos."
+          >
             <CampoFormulario
-              etiqueta="ICCID del chip SIM"
-              htmlFor="gps-iccid"
-              icono={CreditCard}
-              ayuda="Los 19 o 20 dígitos impresos en el chip."
+              etiqueta="Línea del equipo"
+              htmlFor="gps-linea"
+              ayuda={
+                lineaElegida
+                  ? `${lineaElegida.carrier}${lineaElegida.iccid ? ` · ICCID ${lineaElegida.iccid}` : ""}${
+                      lineaElegida.costoMensual != null ? ` · ${formatMoneda(lineaElegida.costoMensual)} al mes` : ""
+                    }`
+                  : "Solo aparecen las líneas en stock, más la que ya trae este equipo."
+              }
             >
-              <Input
-                id="gps-iccid"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                autoComplete="off"
-                value={simIccid}
-                onChange={(e) => setSimIccid(e.target.value)}
-                placeholder="Ej. 89520200000000000000"
-                className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS, "font-mono text-xs")}
+              {/* Los dos renglones especiales viven anclados al final del panel. El regalo del
+                  buscador: si tecleas un número que NO está y eliges «Registrar una línea nueva»,
+                  ese número viaja ya puesto al formulario de la línea. */}
+              <SelectorBuscable
+                id="gps-linea"
+                valor={simIdElegida}
+                opciones={lineasDisponibles.map((l) => ({
+                  valor: l.id,
+                  etiqueta: formatearTelefono(l.numero),
+                  detalle: l.carrier,
+                }))}
+                opcionesFijas={[
+                  { valor: "NINGUNA", etiqueta: "Sin chip" },
+                  { valor: "NUEVA", etiqueta: "＋ Registrar una línea nueva…" },
+                ]}
+                placeholder="Sin chip"
+                textoVacio="Ninguna línea coincide."
+                onCambio={(v, textoBuscado) => {
+                  setTocado(true);
+                  if (v === "NUEVA") {
+                    setNumeroPrefill(textoBuscado);
+                    setSimFormOpen(true);
+                    return;
+                  }
+                  setSimIdElegida(v === "NINGUNA" ? "" : v);
+                }}
+                className={SELECT_CLS}
               />
             </CampoFormulario>
+
+            {/* Equipos dados de alta ANTES de que existiera la colección de líneas: traen el chip
+                escrito a mano en el propio documento. Se muestra tal cual y se ofrece convertirlo,
+                que es lo mismo que hace el importador pero para un equipo suelto. */}
+            {simHeredado && !simIdElegida && (
+              <div className="flex flex-col gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300 sm:flex-row sm:items-center sm:justify-between">
+                <span>
+                  Este equipo trae el chip <span className="font-mono font-semibold">{simHeredado.numero}</span> escrito a
+                  mano, de antes de que existieran las líneas. Conviértelo para poder darle seguimiento.
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 shrink-0 gap-1.5 text-xs"
+                  disabled={convirtiendo}
+                  onClick={() => void convertirSimHeredado()}
+                >
+                  {convirtiendo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Smartphone className="h-3.5 w-3.5" />}
+                  Convertir en línea
+                </Button>
+              </div>
+            )}
           </SeccionFormulario>
 
           {isEditing && !gps.vehiculoId && (
@@ -488,6 +553,18 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
           </PieFormulario>
         </form>
       </DialogContent>
+
+      <SimFormDialog
+        open={simFormOpen}
+        onOpenChange={setSimFormOpen}
+        linea={null}
+        numeroInicial={numeroPrefill}
+        onCreada={(id) => {
+          // Queda elegida sola: es lo que se venía a hacer.
+          setSimIdElegida(id);
+          setTocado(true);
+        }}
+      />
 
       <CamaraEscaner
         abierto={camaraAbierta}

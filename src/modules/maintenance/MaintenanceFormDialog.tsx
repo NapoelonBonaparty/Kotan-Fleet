@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { hoyISO } from "@/utils/format";
 
 import { propsInvalido } from "@/components/common/CampoError";
+import { SelectorBuscable } from "@/components/common/SelectorBuscable";
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
 import {
   CabeceraDialogo,
@@ -293,18 +294,19 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
                 error={errores.vehiculoId}
                 className="sm:col-span-2"
               >
-                <Select value={form.vehiculoId} onValueChange={(v) => update("vehiculoId", v)}>
-                  <SelectTrigger id="vehiculoId" {...propsInvalido("vehiculoId", errores.vehiculoId)}>
-                    <SelectValue placeholder="Selecciona un vehículo" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {vehiculos.map((v) => (
-                      <SelectItem key={v.id} value={v.id}>
-                        {v.placas} — {v.marca} {v.modelo}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <SelectorBuscable
+                  id="vehiculoId"
+                  valor={form.vehiculoId}
+                  opciones={vehiculos.map((v) => ({
+                    valor: v.id,
+                    etiqueta: v.placas,
+                    detalle: `${v.marca} ${v.modelo}`,
+                  }))}
+                  placeholder="Selecciona un vehículo"
+                  textoVacio="Ningún vehículo coincide."
+                  onCambio={(v) => update("vehiculoId", v)}
+                  {...propsInvalido("vehiculoId", errores.vehiculoId)}
+                />
                 {vehiculos.length === 0 && <p className="text-xs text-warning">No hay vehículos disponibles.</p>}
               </CampoFormulario>
 
@@ -426,18 +428,19 @@ export function MaintenanceFormDialog({ open, onOpenChange, mantenimiento, vehic
                       obligatorio
                       error={errores.gpsNuevo}
                     >
-                      <Select value={gpsNuevoSeleccionado} onValueChange={setGpsNuevoSeleccionado}>
-                        <SelectTrigger id="gpsNuevo" {...propsInvalido("gpsNuevo", errores.gpsNuevo)}>
-                          <SelectValue placeholder={cargandoAuxiliares ? "Cargando…" : "Selecciona un GPS en stock"} />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {gpsEnStock.map((d) => (
-                            <SelectItem key={d.id} value={d.id}>
-                              IMEI {d.imei} — {d.marcaModelo}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <SelectorBuscable
+                        id="gpsNuevo"
+                        valor={gpsNuevoSeleccionado}
+                        opciones={gpsEnStock.map((d) => ({
+                          valor: d.id,
+                          etiqueta: `IMEI ${d.imei}`,
+                          detalle: d.marcaModelo,
+                        }))}
+                        placeholder={cargandoAuxiliares ? "Cargando…" : "Selecciona un GPS en stock"}
+                        textoVacio="Ningún GPS coincide."
+                        onCambio={setGpsNuevoSeleccionado}
+                        {...propsInvalido("gpsNuevo", errores.gpsNuevo)}
+                      />
                       {gpsEnStock.length === 0 && !cargandoAuxiliares && (
                         <p className="text-xs text-warning">No hay GPS en stock. Da de alta inventario primero.</p>
                       )}

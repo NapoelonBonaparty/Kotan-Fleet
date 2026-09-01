@@ -23,6 +23,7 @@ import { toast } from "sonner";
 
 import { useNavigate } from "react-router-dom";
 
+import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { useExpedienteEnUrl, useFiltroEnUrl } from "@/hooks/useUrlEstado";
 import { PageContainer } from "@/components/layout/PageContainer";
@@ -401,14 +402,14 @@ export default function ClientsPage() {
               <Input
                 value={busqueda}
                 onChange={(e) => setBusqueda(e.target.value)}
-                placeholder="Buscar por nombre, teléfono, RFC, CURP, empresa o dirección…"
+                data-busqueda="" title="Atajo: tecla /" placeholder="Buscar por nombre, teléfono, RFC, CURP, empresa o dirección…"
                 className="pl-9 pr-8"
               />
               {busqueda && (
                 <button
                   type="button"
                   onClick={() => setBusqueda("")}
-                  aria-label="Limpiar la búsqueda"
+                  aria-label="Limpiar la búsqueda" title="Limpiar la búsqueda (Esc)"
                   className="area-tactil absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5"
                 >
                   <X className="h-4 w-4" />
@@ -500,7 +501,7 @@ export default function ClientsPage() {
                 {cargando && (
                   <TableRow>
                     <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
-                      <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                      <CargandoKotan tamano="sm" />
                     </TableCell>
                   </TableRow>
                 )}

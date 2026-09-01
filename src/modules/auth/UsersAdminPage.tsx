@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Loader2, Mail, Pencil, Plus, Power, PowerOff, Search } from "lucide-react";
 import { toast } from "sonner";
 
+import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { Badge } from "@/components/ui/badge";
@@ -135,7 +136,7 @@ export default function UsersAdminPage() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="relative sm:max-w-sm sm:flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Buscar por nombre o correo…" className="pl-9" />
+              <Input value={busqueda} onChange={(e) => setBusqueda(e.target.value)} data-busqueda="" title="Atajo: tecla /" placeholder="Buscar por nombre o correo…" className="pl-9" />
             </div>
             <div className="flex gap-2">
               <Select value={filtroRol} onValueChange={(v) => setFiltroRol(v as FiltroRol)}>
@@ -180,7 +181,7 @@ export default function UsersAdminPage() {
                 {cargando && (
                   <TableRow>
                     <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
-                      <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                      <CargandoKotan tamano="sm" />
                     </TableCell>
                   </TableRow>
                 )}
