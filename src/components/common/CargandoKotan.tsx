@@ -53,22 +53,28 @@ export function CargandoKotan({ tamano = "md", texto, className }: CargandoKotan
         {/* El logo, quieto y legible, respirando apenas. */}
         <div className={cn("relative", t.logo)}>
           <svg viewBox="0 0 500 500" className="h-full w-full animate-latido-kotan" aria-hidden="true">
-            <circle cx="250" cy="250" r="230" fill="#121212" stroke="#00C04B" strokeWidth="28" />
+            {/* Mismo dibujo que src/assets/logo.svg (paso 64): el ícono verde con el candado-escudo.
+                Si cambia el logo, cambia aquí también. Los ids llevan prefijo propio para no chocar
+                con otro SVG en línea de la misma página. */}
+            <defs>
+              <linearGradient id="cargando-kotan-fondo" x1="0" y1="0" x2="0.55" y2="1">
+                <stop offset="0" stopColor="#5FE277" />
+                <stop offset="0.5" stopColor="#1FBF57" />
+                <stop offset="0.82" stopColor="#038C43" />
+                <stop offset="1" stopColor="#016B38" />
+              </linearGradient>
+              <radialGradient id="cargando-kotan-brillo" cx="28%" cy="16%" r="75%">
+                <stop offset="0" stopColor="#FFFFFF" stopOpacity="0.16" />
+                <stop offset="1" stopColor="#FFFFFF" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <rect width="500" height="500" rx="106" fill="url(#cargando-kotan-fondo)" />
+            <rect width="500" height="500" rx="106" fill="url(#cargando-kotan-brillo)" />
+            <path d="M 188.2 215 V 153.9 A 61.8 61.8 0 0 1 311.8 153.9 V 215" fill="none" stroke="#FFFFFF" strokeWidth="25.5" />
             <path
-              d="M 172 225 V 145 C 172 100, 205 68, 250 68 C 295 68, 328 100, 328 145 V 225"
-              fill="none"
-              stroke="#FFFFFF"
-              strokeWidth="32"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M 145 220 C 145 208, 155 198, 168 198 L 332 198 C 345 198, 355 208, 355 220 C 355 330, 280 405, 250 445 C 220 405, 145 330, 145 220 Z"
               fill="#FFFFFF"
-            />
-            <path
-              d="M 250 275 C 239 275, 231 283.5, 231 294 C 231 301, 235 307, 241 310.5 L 235 352 C 234 356, 237 359, 241 359 L 259 359 C 263 359, 266 356, 265 352 L 259 310.5 C 265 307, 269 301, 269 294 C 269 283.5, 261 275, 250 275 Z"
-              fill="#121212"
+              fillRule="evenodd"
+              d="M 145 225.3 A 20 20 0 0 1 165 205.3 H 335 A 20 20 0 0 1 355 225.3 V 300 C 355 370 275 412 250 416 C 225 412 145 370 145 300 Z M 237.8 299.3 A 25.3 25.3 0 1 1 262.2 299.3 V 334.7 A 12.2 12.2 0 0 1 237.8 334.7 Z"
             />
           </svg>
         </div>

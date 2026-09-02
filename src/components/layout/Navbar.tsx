@@ -41,7 +41,7 @@ export function Navbar() {
 
         {/* Brand en Móvil cuando la barra superior se muestra */}
         <Link to="/" className="flex items-center gap-2 md:hidden">
-          <img src={kotanLogo} alt="KOTAN" className="h-7 w-7 object-contain rounded-full shadow-xs" />
+          <img src={kotanLogo} alt="KOTAN" className="h-7 w-7 object-contain rounded-[22%] shadow-xs" />
           <span className="font-black text-sm tracking-tight text-foreground">KOTAN</span>
         </Link>
 

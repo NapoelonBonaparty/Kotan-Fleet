@@ -1,16 +1,16 @@
-import { useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useRef, useState, type AnimationEvent, type CSSProperties, type FormEvent } from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import { Loader2, Lock, Mail, MapPin, Navigation2, Radio, Route, SatelliteDish, ShieldCheck, Truck } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, Loader2, MapPin, Navigation2, Radio, Route, SatelliteDish, ShieldCheck, Truck } from "lucide-react";
 import { toast } from "sonner";
 
 import { useAuth } from "@/context/AuthContext";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 import kotanLogo from "@/assets/logo.svg";
 
-/** Íconos que orbitan el escudo central del panel de bienvenida — representan servicios reales
+/** Íconos que orbitan el logo central del panel de bienvenida — representan servicios reales
  *  de KOTAN (rastreo satelital, ubicación, flotilla, geocercas/rutas, alertas, control remoto),
  *  no íconos genéricos de stack de desarrollo. Inspirado en el patrón visual de un bloque de
  *  login animado que mandó el usuario (órbitas + ripple alrededor de un panel oscuro) — se tomó
@@ -29,12 +29,54 @@ const ICONOS_ORBITA: { icono: typeof ShieldCheck; radio: number; duracion: numbe
  *  flotilla — ver kotan.mx), redactados aquí con palabras propias, no copiados de su copy. */
 const CHIPS_SERVICIO = ["Rastreo satelital 24/7", "Geocercas y alertas", "Corte de motor remoto", "Reportes de flotilla"];
 
+/**
+ * Traduce el error de Firebase Auth a una frase para la persona (paso 64).
+ *
+ * `credenciales` dice si el problema fue el correo/contraseña: en ese caso el formulario vacía la
+ * contraseña y sacude, como la ventana de entrada de macOS. Firebase, con la protección contra
+ * enumeración de cuentas que trae por omisión, responde `auth/invalid-credential` tanto para una
+ * contraseña mal como para un correo que no existe — y a propósito el mensaje no distingue: decir
+ * «ese correo no existe» le regalaría a un extraño la lista de quién sí tiene cuenta.
+ */
+function describirError(error: unknown): { texto: string; credenciales: boolean } {
+  const codigo = typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : "";
+  switch (codigo) {
+    case "auth/invalid-credential":
+    case "auth/invalid-login-credentials":
+    case "auth/wrong-password":
+    case "auth/user-not-found":
+    case "auth/invalid-email":
+      return { texto: "Correo o contraseña incorrectos.", credenciales: true };
+    case "auth/too-many-requests":
+      return { texto: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.", credenciales: true };
+    case "auth/user-disabled":
+      return { texto: "Esta cuenta está deshabilitada. Habla con el administrador.", credenciales: false };
+    case "auth/network-request-failed":
+      return { texto: "Sin conexión. Revisa tu internet e inténtalo de nuevo.", credenciales: false };
+    default:
+      return { texto: "No se pudo iniciar sesión. Inténtalo de nuevo.", credenciales: false };
+  }
+}
+
 export default function Login() {
   const { firebaseUser, usuario, login, logout, loading } = useAuth();
   const location = useLocation();
   const [correo, setCorreo] = useState("");
   const [password, setPassword] = useState("");
+  const [verPassword, setVerPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  /** Mensaje bajo los campos. `null` = todo bien (o todavía no se intentó). */
+  const [error, setError] = useState<string | null>(null);
+  /** Mientras es `true` el formulario lleva la clase de la sacudida; se apaga solo al terminar. */
+  const [sacudir, setSacudir] = useState(false);
+  const refCorreo = useRef<HTMLInputElement>(null);
+  const refPassword = useRef<HTMLInputElement>(null);
+
+  // En escritorio el cursor ya está en el correo al llegar, como en la entrada de macOS. En un
+  // teléfono no: enfocar un campo abre el teclado encima de media pantalla sin que nadie lo pida.
+  useEffect(() => {
+    if (window.matchMedia?.("(pointer: fine)").matches) refCorreo.current?.focus();
+  }, []);
 
   // Sesión de Firebase Auth válida Y con perfil activo en Firestore: entra a la app.
   // OJO: antes esto solo revisaba "firebaseUser", sin esperar a "usuario". Si el login
@@ -81,16 +123,31 @@ export default function Login() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setSubmitting(true);
+    setError(null);
     try {
       await login(correo, password);
-    } catch (error) {
-      console.error(error);
-      toast.error("No se pudo iniciar sesión", {
-        description: "Verifica tu correo y contraseña e intenta de nuevo.",
-      });
+    } catch (err) {
+      console.error(err);
+      const { texto, credenciales } = describirError(err);
+      setError(texto);
+      // Contraseña mal: se borra para que el siguiente intento empiece limpio (nadie quiere
+      // borrar ocho puntitos a mano) y el foco vuelve al campo para reintentar sin tocar el ratón.
+      if (credenciales) setPassword("");
+      // La sacudida se apaga y se vuelve a prender en el siguiente cuadro: así un segundo intento
+      // fallido también sacude aunque la sacudida anterior no hubiera terminado.
+      setSacudir(false);
+      requestAnimationFrame(() => setSacudir(true));
+      // Los problemas que NO son de credenciales (sin red, cuenta deshabilitada, algo raro) también
+      // van al toast, que es más difícil de pasar por alto que una línea bajo el campo.
+      if (!credenciales) toast.error("No se pudo iniciar sesión", { description: texto });
+      setTimeout(() => refPassword.current?.focus(), 0);
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function alTerminarAnimacion(e: AnimationEvent<HTMLFormElement>) {
+    if (e.animationName === "sacudida-kotan") setSacudir(false);
   }
 
   return (
@@ -100,13 +157,19 @@ export default function Login() {
     // fondo (bg-background) y Card/Input/Label/Button se ven correctos automáticamente, sin
     // sobreescribir colores a mano campo por campo.
     <div className="dark relative grid min-h-pantalla overflow-hidden bg-background text-foreground lg:grid-cols-2">
-      {/* Resplandor de fondo compartido entre las dos mitades, para que no se vean como dos
-          rectángulos pegados sino como una sola composición */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 z-0"
-        style={{ background: "radial-gradient(900px circle at 50% 35%, rgba(0,192,75,0.10), transparent 65%)" }}
-      />
+      {/* Fondo compartido entre las dos mitades (paso 64): un resplandor al centro y dos manchas
+          de color muy difuminadas, verde arriba a la izquierda y esmeralda abajo a la derecha,
+          para que la pantalla tenga profundidad y no se vea como dos rectángulos pegados. Son
+          estáticas a propósito: el desenfoque grande cuesta en GPU y animarlo se sentiría en un
+          teléfono modesto. */}
+      <div aria-hidden className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+        <div
+          className="absolute inset-0"
+          style={{ background: "radial-gradient(900px circle at 50% 35%, rgba(0,192,75,0.10), transparent 65%)" }}
+        />
+        <div className="absolute -left-40 -top-40 h-[560px] w-[560px] rounded-full bg-brand/20 blur-3xl" />
+        <div className="absolute -bottom-48 -right-32 h-[600px] w-[600px] rounded-full bg-emerald-700/25 blur-3xl" />
+      </div>
 
       {/* Panel de marca — oculto en móvil (el formulario ya funcionaba bien solo, no hace falta
           arriesgar esa vista). Solo visual: nada aquí lee ni escribe estado del formulario. */}
@@ -141,7 +204,7 @@ export default function Login() {
         {/* Fondo tipo mapa/radar, muy sutil */}
         <div
           aria-hidden
-          className="absolute inset-0 opacity-[0.15]"
+          className="absolute inset-0 opacity-[0.12]"
           style={{
             backgroundImage:
               "linear-gradient(rgba(0,192,75,0.5) 1px, transparent 1px), linear-gradient(90deg, rgba(0,192,75,0.5) 1px, transparent 1px)",
@@ -166,10 +229,13 @@ export default function Login() {
               }}
             />
 
-            {/* escudo central — mismas formas/colores que el logo real de KOTAN */}
-            <div className="relative z-10 flex h-24 w-24 items-center justify-center rounded-full border-4 border-brand bg-card shadow-[0_0_40px_rgba(0,192,75,0.35)]">
-              <ShieldCheck className="h-10 w-10 text-brand" />
-            </div>
+            {/* Al centro, el logo de KOTAN Fleet tal cual (paso 64): antes había un ícono de escudo
+                genérico dentro de un círculo. */}
+            <img
+              src={kotanLogo}
+              alt=""
+              className="relative z-10 h-24 w-24 rounded-[22%] shadow-[0_24px_60px_-12px_rgba(0,192,75,0.6)]"
+            />
 
             {ICONOS_ORBITA.map(({ icono: Icono, radio, duracion, delay, reverse }, i) => (
               <div
@@ -185,7 +251,7 @@ export default function Login() {
           </div>
 
           <div className="space-y-3">
-            <h2 className="text-3xl font-bold leading-tight text-white sm:text-4xl">
+            <h2 className="text-3xl font-bold leading-tight tracking-tight text-white sm:text-4xl">
               Localiza tus unidades <span className="text-brand">en todo momento</span>
             </h2>
             <p className="mx-auto max-w-xs text-sm text-white/70">
@@ -203,63 +269,125 @@ export default function Login() {
         </div>
       </div>
 
-      {/* Panel del formulario — mismo Card, mismos campos, misma lógica de siempre. Sin fondo
-          propio: comparte el bg-background del contenedor para que no se note ninguna costura
-          entre esta mitad y la del radar. */}
-      <div className="relative z-10 flex min-h-pantalla items-center justify-center px-4">
-        <Card className="w-full max-w-sm bg-white/[0.04] shadow-2xl backdrop-blur-xl">
-          <CardHeader className="items-center text-center">
-            <div className="mb-2 flex h-14 w-14 items-center justify-center">
+      {/* Panel del formulario (paso 64): la tarjeta al estilo de la entrada de Apple — el logo
+          arriba, un solo grupo de campos apilados con un filete entre ellos, un botón, y nada más.
+          Los campos, la validación nativa (`required`), el autocompletado del navegador y la lógica
+          de `login` son los mismos de siempre; lo que cambió es el acabado y lo que pasa al fallar. */}
+      <div className="relative z-10 flex min-h-pantalla items-center justify-center px-4 py-10">
+        <div className="w-full max-w-[400px] animate-in fade-in slide-in-from-bottom-3 duration-500">
+          {/* Borde degradado: el contenedor de afuera es 1px más grande y lleva un degradado de
+              blanco a casi nada; el de adentro lo tapa con su fondo. Así el filo de la tarjeta se
+              ve iluminado por arriba y se desvanece hacia abajo, como el cristal de macOS. */}
+          <div className="rounded-[28px] bg-gradient-to-b from-white/[0.16] via-white/[0.06] to-white/[0.03] p-px shadow-[0_40px_120px_-30px_rgba(0,0,0,0.85)]">
+            <div className="rounded-[27px] bg-[#0b1322]/85 px-6 pb-7 pt-9 backdrop-blur-2xl sm:px-9" data-tarjeta-login="">
               <img
                 src={kotanLogo}
                 alt="KOTAN Seguridad Digital"
-                className="h-14 w-14 object-contain rounded-full shadow-md ring-2 ring-brand/50"
+                className="mx-auto h-[76px] w-[76px] rounded-[22%] shadow-[0_18px_40px_-12px_rgba(0,192,75,0.55)]"
               />
+              <h1 className="mt-5 text-center text-xl font-bold leading-tight tracking-tight text-white">
+                Inicia sesión en KOTAN Fleet
+              </h1>
+              <p className="mt-1.5 text-center text-sm text-white/55">Plataforma de KOTAN Seguridad Digital</p>
+
+              <form
+                onSubmit={handleSubmit}
+                onAnimationEnd={alTerminarAnimacion}
+                className={cn("mt-7 space-y-4", sacudir && "animate-sacudida-kotan")}
+                data-formulario-login=""
+              >
+                {/* Los dos campos en un solo grupo: un contenedor con el fondo y el borde, y cada
+                    campo transparente adentro. El foco y el error se pintan en el grupo entero. */}
+                <div
+                  className={cn(
+                    "overflow-hidden rounded-2xl border bg-white/[0.06] transition-[border-color,box-shadow] duration-200",
+                    // Con error, el halo del foco también es rojo: si fuera verde parecería que ya todo está bien.
+                    error
+                      ? "border-red-400/50 focus-within:border-red-400/70 focus-within:shadow-[0_0_0_4px_rgba(248,113,113,0.16)]"
+                      : "border-white/10 focus-within:border-brand/70 focus-within:shadow-[0_0_0_4px_hsl(var(--brand)/0.16)]",
+                  )}
+                >
+                  <div className="relative border-b border-white/10">
+                    <Label htmlFor="correo" className="pointer-events-none absolute left-4 top-2.5 text-xs font-medium text-white/50">
+                      Correo
+                    </Label>
+                    <input
+                      ref={refCorreo}
+                      id="correo"
+                      type="email"
+                      autoComplete="email"
+                      inputMode="email"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      required
+                      value={correo}
+                      onChange={(e) => {
+                        setCorreo(e.target.value);
+                        if (error) setError(null);
+                      }}
+                      aria-invalid={error ? true : undefined}
+                      placeholder="tucorreo@kotan.mx"
+                      className="campo-login h-[58px] w-full bg-transparent px-4 pb-2 pt-6 text-[15px] text-white outline-none transition-colors placeholder:text-white/25 focus:bg-white/[0.03]"
+                    />
+                  </div>
+                  <div className="relative">
+                    <Label htmlFor="password" className="pointer-events-none absolute left-4 top-2.5 text-xs font-medium text-white/50">
+                      Contraseña
+                    </Label>
+                    <input
+                      ref={refPassword}
+                      id="password"
+                      type={verPassword ? "text" : "password"}
+                      autoComplete="current-password"
+                      required
+                      value={password}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (error) setError(null);
+                      }}
+                      aria-invalid={error ? true : undefined}
+                      aria-describedby={error ? "error-login" : undefined}
+                      placeholder="••••••••"
+                      className="campo-login h-[58px] w-full bg-transparent pb-2 pl-4 pr-14 pt-6 text-[15px] text-white outline-none transition-colors placeholder:text-white/25 focus:bg-white/[0.03]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setVerPassword((v) => !v)}
+                      aria-label={verPassword ? "Ocultar la contraseña" : "Mostrar la contraseña"}
+                      aria-pressed={verPassword}
+                      className="absolute right-2 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                    >
+                      {verPassword ? <EyeOff className="h-[18px] w-[18px]" /> : <Eye className="h-[18px] w-[18px]" />}
+                    </button>
+                  </div>
+                </div>
+
+                {error && (
+                  <p
+                    id="error-login"
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl bg-red-500/10 px-3 py-2 text-[13px] leading-snug text-red-300"
+                    data-error-login=""
+                  >
+                    <AlertCircle className="mt-px h-4 w-4 shrink-0" aria-hidden />
+                    <span>{error}</span>
+                  </p>
+                )}
+
+                <Button
+                  type="submit"
+                  disabled={submitting}
+                  className="h-12 w-full rounded-2xl bg-gradient-to-b from-[#22d264] to-[#00a844] text-[15px] font-semibold text-[#03210f] shadow-[0_10px_30px_-10px_rgba(0,192,75,0.7),inset_0_1px_0_rgba(255,255,255,0.35)] transition-[transform,box-shadow,filter] duration-150 hover:brightness-105 hover:shadow-[0_14px_36px_-10px_rgba(0,192,75,0.85),inset_0_1px_0_rgba(255,255,255,0.4)] active:scale-[0.985] disabled:opacity-70"
+                >
+                  {submitting && <Loader2 className="animate-spin" />}
+                  Iniciar sesión
+                </Button>
+              </form>
+
+              <p className="mt-6 text-center text-[11px] text-white/35">KOTAN Seguridad Digital · Comitán, Chiapas</p>
             </div>
-            <h1 className="text-xl font-bold leading-none tracking-tight">KOTAN Fleet</h1>
-            <CardDescription>KOTAN Seguridad Digital</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="correo">Correo</Label>
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    id="correo"
-                    type="email"
-                    autoComplete="email"
-                    required
-                    value={correo}
-                    onChange={(e) => setCorreo(e.target.value)}
-                    placeholder="tucorreo@kotan.mx"
-                    className="pl-9"
-                  />
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="password">Contraseña</Label>
-                <div className="relative">
-                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    id="password"
-                    type="password"
-                    autoComplete="current-password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="pl-9"
-                  />
-                </div>
-              </div>
-              <Button type="submit" className="w-full" disabled={submitting}>
-                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                Iniciar sesión
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </div>
     </div>
   );

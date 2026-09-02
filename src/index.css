@@ -347,6 +347,21 @@
   }
 }
 
+/* ── El login (paso 64) ────────────────────────────────────────────────────────
+   Chrome y Safari pintan de amarillo/azul claro los campos que rellena el gestor de contraseñas
+   (`:-webkit-autofill`), y sobre la tarjeta oscura del login eso se veía como un parche. No hay
+   propiedad para apagarlo: el truco estándar es cubrir ese fondo con una sombra interior del color
+   de la tarjeta y forzar el color del texto. Solo aplica a los campos del login (`.campo-login`),
+   los formularios del resto de la app siguen igual. */
+.campo-login:-webkit-autofill,
+.campo-login:-webkit-autofill:hover,
+.campo-login:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #0f1a2b inset;
+  -webkit-text-fill-color: #fff;
+  caret-color: #fff;
+  transition: background-color 9999s ease-out;
+}
+
 /* Hueco para el ícono que `CampoFormulario` dibuja a la izquierda del control. Va como CSS normal
    —selector de descendencia— para ganarle por especificidad al `px-3` del componente Input sin
    tener que acordarse de escribir `pl-10` en cada campo. */

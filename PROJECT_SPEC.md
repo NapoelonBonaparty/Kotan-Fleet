@@ -4897,3 +4897,66 @@ el registro lo dirá por su nombre.
 Un recordatorio que sigue abierto y se cruza con esto: el dominio `napoelonbonaparty.github.io`
 debe estar en *Authentication → Settings → Authorized domains* de Firebase, si no el login del
 sitio publicado fallará aunque las claves estén bien.
+
+**Cierre (mismo día).** Los siete secretos se crearon desde la máquina de Rodrigo con GitHub CLI
+(`winget install GitHub.cli` → `gh auth login` → `gh secret set -f .env -R NapoelonBonaparty/Kotan-Fleet`),
+que lee el `.env` local y los sube con los mismos nombres: nadie copia claves a mano y yo nunca
+las vi. Queda disparar el workflow (`gh workflow run deploy.yml` / `gh run watch`) y agregar el
+dominio autorizado en Firebase.
+
+## 9.60 · El logo de KOTAN Fleet y el login al estilo Apple (Paso 64)
+
+**Lo que se pidió.** Poner el logo nuevo (ícono verde redondeado con el candado-escudo blanco) en
+el login; hacer el login «más estilo Apple», con acabado premium; y que al fallar la contraseña la
+tarjeta se sacuda y el campo se vacíe.
+
+**El logo, en vector y no en PNG.** Rodrigo mandó un PNG de 1254 px con esquinas negras. En vez
+de meter esa imagen (pesada, esquinas que había que recortar, borrosa al escalar), se **recreó en
+SVG** midiendo el PNG: radio de las esquinas (21 %), gradiente (muestreado en seis puntos, queda a
+±10 niveles del original), y el candado punto por punto — asa de radio 61.8 y grosor 25.5, cuerpo
+de 210 de ancho con esquinas de 20, la curva del escudo ajustada por mínimos cuadrados contra el
+contorno real (error medio < 1 unidad), ojo de cerradura calado con `fill-rule="evenodd"` para que
+se vea el fondo a través. Pesa **1.4 KB** contra 1.4 MB, es idéntico a cualquier tamaño y va en
+`src/assets/logo.svg` (mismo nombre: ningún import cambió), `public/favicon.svg` y
+`public/logo.svg`. Para «Agregar a inicio» en iPhone/Android se generó `public/apple-touch-icon.png`
+(180 px, cuadrado a sangre: iOS le pone su propia máscara; con esquinas transparentes se verían
+negras), enlazado desde `index.html` junto con `theme-color` verde.
+
+**Dónde vive ahora.** Login (panel de marca y tarjeta), pestaña del navegador, menú lateral,
+marca móvil del Navbar y el cargador `CargandoKotan`, que lleva el SVG en línea (mismos trazos,
+ids con prefijo propio). En el menú y el Navbar se quitaron `rounded-full` y el anillo/punto
+verde: recortaban el ícono en círculo y, sobre un fondo verde, el punto verde no se veía.
+
+**El login.** Misma lógica de siempre —`login()` del AuthContext, `required` nativo, autocompletado
+del navegador, el redireccionamiento y la pantalla «Cuenta sin acceso» intactos— con otra
+presentación: tarjeta de 400 px con borde degradado (un contenedor 1 px mayor con gradiente
+blanco→nada, tapado por el fondo del interior), cristal con `backdrop-blur`, el logo arriba, y los
+dos campos **en un solo grupo apilado con un filete entre ellos**, como los formularios de Apple:
+la etiqueta chica arriba a la izquierda y el valor debajo; el halo del foco lo pinta el grupo
+entero. Botón de 48 px con gradiente verde y brillo superior. Se agregó el ojo para ver la
+contraseña (40 px de toque) y en escritorio el cursor arranca en el correo (`pointer: fine`; en
+teléfono no, para no abrir el teclado sin que nadie lo pida). Fondo: el resplandor de antes más dos
+manchas difuminadas estáticas (animar `blur` de 64 px se sentiría en un teléfono modesto). Los
+campos con autocompletado ya no salen amarillos: `.campo-login:-webkit-autofill` en index.css.
+
+**Al fallar.** `describirError()` traduce el `code` de Firebase Auth: credenciales
+(`invalid-credential`, `wrong-password`, `user-not-found`, `invalid-email`, `too-many-requests`) →
+«Correo o contraseña incorrectos.» / «Demasiados intentos…», **se vacía la contraseña**, el foco
+vuelve al campo y el formulario hace la sacudida de macOS (`sacudida-kotan`, tres vaivenes que se
+apagan en 0.5 s, solo `transform`; se apaga y se vuelve a prender en el siguiente cuadro para que
+dos fallos seguidos sacudan las dos veces). Los demás errores (sin red, cuenta deshabilitada,
+desconocido) muestran el aviso bajo el campo **y** el toast, y **no** borran la contraseña —
+volver a escribirla por culpa de la red sería castigar a la persona equivocada. A propósito el
+mensaje no distingue «correo inexistente» de «contraseña mal»: Firebase tampoco lo hace (protección
+contra enumeración) y decirlo regalaría la lista de cuentas. El aviso es `role="alert"`, el campo
+lleva `aria-invalid` y `aria-describedby`, y al escribir se limpia solo.
+
+**Banco.** `auth-falso` ahora falla como Firebase con tres contraseñas de prueba (`incorrecta` →
+invalid-credential, `bloqueada` → too-many-requests, `sinred` → network-request-failed) y
+`arranque.ts` acepta `banco-uid = "nadie"`: base sembrada sin sesión, para llegar al login.
+`banco/probar-login.mjs`, 25 comprobaciones en verde: logos cargados, foco inicial, sacudida
+puesta y quitada, mensaje, contraseña vacía y correo conservado, foco de vuelta, aria-*, sin
+toast en credenciales / con toast sin red, ojo, entrada con contraseña buena hasta el tablero con
+el logo nuevo en el menú, y móvil 390×844 (tarjeta 356×493 dentro de pantalla, sin teclado
+automático, ojo de 40 px, sacudida). `recorrer.mjs` y `probar-boton-menu.mjs` siguen limpios;
+`tsc`, `vite build` (con y sin `GITHUB_PAGES`) y `oxlint` sin novedades en los archivos tocados.

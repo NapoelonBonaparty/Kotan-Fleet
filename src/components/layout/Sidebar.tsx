@@ -104,14 +104,13 @@ export function SidebarBrand({
         className,
       )}
     >
-      <div className="relative">
-        <img
-          src={kotanLogo}
-          alt="KOTAN Seguridad Digital"
-          className="h-9 w-9 object-contain rounded-full shadow-sm ring-2 ring-brand/50"
-        />
-        <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-brand ring-2 ring-sidebar" />
-      </div>
+      {/* El logo ya trae sus esquinas redondeadas y su fondo verde (paso 64): sin `rounded-full`
+          (lo recortaba en círculo) ni anillo ni punto verde encima — sobre un ícono verde se perdían. */}
+      <img
+        src={kotanLogo}
+        alt="KOTAN Seguridad Digital"
+        className="h-9 w-9 shrink-0 object-contain rounded-[22%] shadow-sm"
+      />
       {!colapsado && (
         <div className="leading-tight flex-1 min-w-0">
           <p className="text-sm font-black text-sidebar-foreground tracking-tight truncate">KOTAN Fleet</p>

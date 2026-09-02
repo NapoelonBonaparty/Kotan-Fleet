@@ -13,7 +13,8 @@ const sembrado = sembrarTodo();
 
 const guardado = sessionStorage.getItem("banco-uid") ?? "u-rodrigo";
 const quien = USUARIOS.find((u) => u.uid === guardado) ?? USUARIOS[0];
-_entrarComo(quien.uid, quien.correo);
+// «nadie» = base sembrada pero SIN sesión abierta, para probar la pantalla de login (paso 64).
+if (guardado !== "nadie") _entrarComo(quien.uid, quien.correo);
 
 (window as unknown as Record<string, unknown>).__banco = {
   sembrado,

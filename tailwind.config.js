@@ -133,6 +133,18 @@ export default {
           "0%": { transform: "scale(0.55)", opacity: "0.85" },
           "100%": { transform: "scale(1.25)", opacity: "0" },
         },
+        /* La sacudida del login cuando la contraseña está mal (paso 64), como la ventana de
+           entrada de macOS: tres vaivenes cortos que se van apagando, medio segundo en total.
+           Solo `transform`, así que la compone la GPU; y respeta el interruptor de movimiento
+           de index.css como todo lo demás (con él puesto, dura 0.01 ms: no se ve). */
+        "sacudida-kotan": {
+          "0%, 100%": { transform: "translateX(0)" },
+          "15%": { transform: "translateX(-10px)" },
+          "30%": { transform: "translateX(8px)" },
+          "45%": { transform: "translateX(-6px)" },
+          "60%": { transform: "translateX(4px)" },
+          "75%": { transform: "translateX(-2px)" },
+        },
         "accordion-down": {
           from: { height: "0" },
           to: { height: "var(--radix-accordion-content-height)" },
@@ -145,6 +157,7 @@ export default {
       animation: {
         "latido-kotan": "latido-kotan 1.4s ease-in-out infinite",
         "onda-kotan": "onda-kotan 2.1s ease-out infinite",
+        "sacudida-kotan": "sacudida-kotan 0.5s cubic-bezier(0.36, 0.07, 0.19, 0.97) both",
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
       },
