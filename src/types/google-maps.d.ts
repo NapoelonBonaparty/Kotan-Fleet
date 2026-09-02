@@ -41,11 +41,29 @@ declare namespace google.maps {
     fontWeight?: string;
   }
 
+  /** Icono personalizado de un pin. Se agregó en el paso 51 para colorear los marcadores según el
+   *  estado operativo del punto (con GPS / sin GPS / en taller) con un SVG en línea — cero
+   *  peticiones extra a la red. Solo se declara lo que la app usa, como todo este archivo. */
+  interface Icon {
+    url: string;
+    scaledSize?: Size;
+    labelOrigin?: Point;
+  }
+
+  class Size {
+    constructor(width: number, height: number);
+  }
+
+  class Point {
+    constructor(x: number, y: number);
+  }
+
   interface MarkerOptions {
     position: LatLngLiteral;
     map?: Map | null;
     title?: string;
     label?: string | MarkerLabel;
+    icon?: string | Icon;
   }
 
   class Marker {
@@ -58,6 +76,7 @@ declare namespace google.maps {
     setPosition(latLng: LatLngLiteral): void;
     setTitle(title: string | null): void;
     setLabel(label: string | MarkerLabel | null): void;
+    setIcon(icon: string | Icon | null): void;
   }
 
   interface MapsEventListener {

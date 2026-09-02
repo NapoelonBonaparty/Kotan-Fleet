@@ -12,9 +12,11 @@ export async function exportarPDF(
   columnas: string[],
   filas: (string | number)[][],
   nombreArchivo: string,
+  /** Cifras clave que se imprimen antes de la tabla (paso 59). */
+  resumen?: { etiqueta: string; valor: string | number }[],
 ): Promise<void> {
   const { generarPDF } = await import("@/services/reportExporters");
-  generarPDF(titulo, columnas, filas, nombreArchivo);
+  generarPDF(titulo, columnas, filas, nombreArchivo, resumen);
 }
 
 export async function exportarExcel(

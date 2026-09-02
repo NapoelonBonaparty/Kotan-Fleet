@@ -29,6 +29,7 @@ import {
   type Vehiculo,
 } from "@/types";
 import { calcularResumenFinanzas, etiquetaPeriodo } from "@/utils/facturacion";
+import { calcularSinMonitoreo, type GravedadMonitoreo } from "@/utils/monitoreo";
 import { coincideTelefono, formatFecha, formatMoneda, incluyeTexto, normalizarTexto } from "@/utils/format";
 
 // ---------- Vehículos ----------
@@ -102,8 +103,22 @@ export function VehiculosReportTab({ vehiculos, clientesPorId, dispositivosPorId
           columnas={COLUMNAS_VEHICULOS}
           filas={filas}
           cargando={cargando}
+          descripcion="El padrón de unidades: qué hay, de quién es cada una y si trae rastreador."
+          resumen={[
+            { etiqueta: "Unidades listadas", valor: filtrados.length },
+            { etiqueta: "Activas", valor: filtrados.filter((v) => v.estatus === "Activo").length },
+            { etiqueta: "En taller", valor: filtrados.filter((v) => v.estatus === "En Taller").length, alerta: true },
+            { etiqueta: "Sin rastreador", valor: filtrados.filter((v) => !v.gpsId).length, alerta: true },
+          ]}
           vacioMensaje="No hay vehículos que coincidan con los filtros."
-          onExportarPDF={() => exportarPDF("Reporte de vehículos", COLUMNAS_VEHICULOS, filas, nombreConFecha("vehiculos"))}
+          onExportarPDF={() =>
+            exportarPDF("Reporte de vehículos", COLUMNAS_VEHICULOS, filas, nombreConFecha("vehiculos"), [
+              { etiqueta: "Unidades listadas", valor: filtrados.length },
+              { etiqueta: "Activas", valor: filtrados.filter((v) => v.estatus === "Activo").length },
+              { etiqueta: "En taller", valor: filtrados.filter((v) => v.estatus === "En Taller").length },
+              { etiqueta: "Sin rastreador", valor: filtrados.filter((v) => !v.gpsId).length },
+            ])
+          }
           onExportarExcel={() => exportarExcel("Vehículos", COLUMNAS_VEHICULOS, filas, nombreConFecha("vehiculos"))}
         />
       </CardContent>
@@ -189,6 +204,13 @@ export function ClientesReportTab({ clientes, vehiculos, cargando }: ClientesRep
           columnas={COLUMNAS_CLIENTES}
           filas={filas}
           cargando={cargando}
+          descripcion="El padrón de clientes y cuántas unidades tiene cada uno."
+          resumen={[
+            { etiqueta: "Clientes listados", valor: filtrados.length },
+            { etiqueta: "Activos", valor: filtrados.filter((c) => c.estatus === "Activo").length },
+            { etiqueta: "Con unidades", valor: filtrados.filter((c) => vehiculos.some((v) => v.clienteId === c.id)).length },
+            { etiqueta: "Sin unidades", valor: filtrados.filter((c) => !vehiculos.some((v) => v.clienteId === c.id)).length, alerta: true },
+          ]}
           vacioMensaje="No hay clientes que coincidan con los filtros."
           onExportarPDF={() => exportarPDF("Reporte de clientes", COLUMNAS_CLIENTES, filas, nombreConFecha("clientes"))}
           onExportarExcel={() => exportarExcel("Clientes", COLUMNAS_CLIENTES, filas, nombreConFecha("clientes"))}
@@ -268,6 +290,17 @@ export function InventarioReportTab({ dispositivos, vehiculosPorId, cargando }: 
           columnas={COLUMNAS_INVENTARIO}
           filas={filas}
           cargando={cargando}
+          descripcion="El inventario de rastreadores: dónde está cada equipo y en qué estado."
+          resumen={[
+            { etiqueta: "Equipos listados", valor: filtrados.length },
+            { etiqueta: "Instalados", valor: filtrados.filter((d) => d.estatus === "INSTALADO").length },
+            { etiqueta: "En stock", valor: filtrados.filter((d) => d.estatus === "EN_STOCK").length },
+            {
+              etiqueta: "Fuera de servicio",
+              valor: filtrados.filter((d) => d.estatus === "EN_REPARACION" || d.estatus === "BAJA_DEFECTUOSO" || d.estatus === "EXTRAVIADO").length,
+              alerta: true,
+            },
+          ]}
           vacioMensaje="No hay dispositivos GPS que coincidan con los filtros."
           onExportarPDF={() => exportarPDF("Reporte de inventario GPS", COLUMNAS_INVENTARIO, filas, nombreConFecha("inventario_gps"))}
           onExportarExcel={() => exportarExcel("Inventario GPS", COLUMNAS_INVENTARIO, filas, nombreConFecha("inventario_gps"))}
@@ -356,6 +389,13 @@ export function MantenimientosReportTab({ mantenimientos, vehiculosPorId, tecnic
           columnas={COLUMNAS_MANTENIMIENTOS}
           filas={filas}
           cargando={cargando}
+          descripcion="Las órdenes de trabajo: qué se hizo, quién lo hizo y qué sigue pendiente."
+          resumen={[
+            { etiqueta: "Órdenes listadas", valor: filtrados.length },
+            { etiqueta: "Completadas", valor: filtrados.filter((m) => m.estatus === "COMPLETADO").length },
+            { etiqueta: "En proceso", valor: filtrados.filter((m) => m.estatus === "EN_PROCESO").length },
+            { etiqueta: "Pendientes", valor: filtrados.filter((m) => m.estatus === "PENDIENTE").length, alerta: true },
+          ]}
           vacioMensaje="No hay mantenimientos que coincidan con los filtros."
           onExportarPDF={() => exportarPDF("Reporte de mantenimientos", COLUMNAS_MANTENIMIENTOS, filas, nombreConFecha("mantenimientos"))}
           onExportarExcel={() => exportarExcel("Mantenimientos", COLUMNAS_MANTENIMIENTOS, filas, nombreConFecha("mantenimientos"))}
@@ -439,6 +479,13 @@ export function HistorialReportTab({ historial, vehiculosPorId, tecnicosPorId, c
           columnas={COLUMNAS_HISTORIAL}
           filas={filas}
           cargando={cargando}
+          descripcion="La bitácora de los equipos: altas, instalaciones, desmontes y traspasos entre unidades."
+          resumen={[
+            { etiqueta: "Eventos listados", valor: filtrados.length },
+            { etiqueta: "Instalaciones", valor: filtrados.filter((h) => h.tipoEvento === "INSTALACION").length },
+            { etiqueta: "Desmontes / cambios", valor: filtrados.filter((h) => h.tipoEvento === "CAMBIO_GPS_DESMONTE").length },
+            { etiqueta: "Traspasos", valor: filtrados.filter((h) => h.tipoEvento === "TRASPASO_VEHICULO").length },
+          ]}
           vacioMensaje="No hay eventos que coincidan con los filtros."
           onExportarPDF={() => exportarPDF("Historial de traspasos GPS", COLUMNAS_HISTORIAL, filas, nombreConFecha("historial_gps"))}
           onExportarExcel={() => exportarExcel("Historial GPS", COLUMNAS_HISTORIAL, filas, nombreConFecha("historial_gps"))}
@@ -529,6 +576,13 @@ export function PagosReportTab({ pagos, clientesPorId, vehiculosPorId, cargando 
           columnas={COLUMNAS_PAGOS}
           filas={filas}
           cargando={cargando}
+          descripcion="Los cobros registrados: quién pagó, cuánto, cuándo y por qué concepto."
+          resumen={[
+            { etiqueta: "Cobros listados", valor: filtrados.length },
+            { etiqueta: "Total cobrado", valor: formatMoneda(filtrados.reduce((suma, pg) => suma + pg.monto, 0)) },
+            { etiqueta: "Mensualidades", valor: filtrados.filter((pg) => pg.concepto === "Mensualidad").length },
+            { etiqueta: "Otros conceptos", valor: filtrados.filter((pg) => pg.concepto !== "Mensualidad").length },
+          ]}
           vacioMensaje="No hay pagos que coincidan con los filtros."
           onExportarPDF={() => exportarPDF("Reporte de pagos", COLUMNAS_PAGOS, filas, nombreConFecha("pagos"))}
           onExportarExcel={() => exportarExcel("Pagos", COLUMNAS_PAGOS, filas, nombreConFecha("pagos"))}
@@ -553,7 +607,6 @@ const COLUMNAS_ESTADO_CUENTA = [
 interface EstadoCuentaReportTabProps {
   clientes: Cliente[];
   vehiculos: Vehiculo[];
-  pagos: Pago[];
   /** "YYYY-MM" de hoy. Se calcula fuera del render (ver la nota de pureza en facturacion.ts). */
   periodoHoy: string | null;
   cargando: boolean;
@@ -567,15 +620,16 @@ interface EstadoCuentaReportTabProps {
  * unidades— solo existía dentro de la pantalla de Finanzas, sin forma de imprimirlo ni enviarlo.
  *
  * No recalcula nada por su cuenta: usa el mismo `calcularResumenFinanzas` que el Dashboard y
- * Finanzas, así que los tres números siempre cuadran entre sí.
+ * Finanzas, así que los tres números siempre cuadran entre sí. Desde el paso 53 ese cálculo sale
+ * del `periodosPagados` de cada vehículo — esta pestaña ya no necesita la colección de pagos.
  */
-export function EstadoCuentaReportTab({ clientes, vehiculos, pagos, periodoHoy, cargando }: EstadoCuentaReportTabProps) {
+export function EstadoCuentaReportTab({ clientes, vehiculos, periodoHoy, cargando }: EstadoCuentaReportTabProps) {
   const [busqueda, setBusqueda] = useState("");
   const [filtro, setFiltro] = useState<"Todos" | "Atrasados" | "Al corriente">("Atrasados");
 
   const resumen = useMemo(
-    () => (periodoHoy ? calcularResumenFinanzas(clientes, vehiculos, pagos, periodoHoy) : null),
-    [clientes, vehiculos, pagos, periodoHoy],
+    () => (periodoHoy ? calcularResumenFinanzas(clientes, vehiculos, periodoHoy) : null),
+    [clientes, vehiculos, periodoHoy],
   );
 
   const filtradas = useMemo(() => {
@@ -664,3 +718,121 @@ export function EstadoCuentaReportTab({ clientes, vehiculos, pagos, periodoHoy, 
     </Card>
   );
 }
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+// UNIDADES SIN MONITOREO (paso 59)
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+
+interface MonitoreoReportTabProps {
+  vehiculos: Vehiculo[];
+  dispositivos: DispositivoGps[];
+  clientes: Cliente[];
+  /** "Ahora" en milisegundos, capturado fuera del render (ver la nota de pureza en facturacion.ts). */
+  ahora: number;
+  cargando: boolean;
+}
+
+/**
+ * El reporte que responde «¿qué unidades NO estoy viendo?» — y el que se imprime para la junta.
+ *
+ * ⚠ LO QUE ESTE REPORTE **NO** ES: KOTAN Fleet no recibe posiciones de los GPS. «Sin reportar
+ * hace N días» sale de `ultimaComunicacion`, un campo que alguien CAPTURA revisando la plataforma
+ * de rastreo (botón «Reportó hoy» en Inventario). Lo que sí sale solo de la base —equipo en
+ * reparación, extraviado, unidad sin rastreador, enlace roto— va marcado como deducido. La
+ * columna «Origen» dice cuál es cuál en pantalla y en el PDF, para que nadie confunda «el equipo
+ * dejó de reportar» con «nadie ha ido a revisarlo».
+ */
+export function MonitoreoReportTab({ vehiculos, dispositivos, clientes, ahora, cargando }: MonitoreoReportTabProps) {
+  const [gravedad, setGravedad] = useState<"Todas" | GravedadMonitoreo>("Todas");
+  const [umbral, setUmbral] = useState(3);
+
+  const analisis = useMemo(
+    () => calcularSinMonitoreo(vehiculos, dispositivos, clientes, ahora, umbral),
+    [vehiculos, dispositivos, clientes, ahora, umbral],
+  );
+
+  const filtradas = useMemo(
+    () => (gravedad === "Todas" ? analisis.filas : analisis.filas.filter((f) => f.gravedad === gravedad)),
+    [analisis, gravedad],
+  );
+
+  const columnas = ["Gravedad", "Motivo", "Origen", "Días", "Placas", "Cliente", "Equipo", "IMEI", "Detalle"];
+  const filas = useMemo(
+    () =>
+      filtradas.map((f) => [
+        ETIQUETA_GRAVEDAD[f.gravedad],
+        f.motivo,
+        f.origen === "capturado" ? "Capturado" : "Deducido",
+        f.diasSinReportar ?? "—",
+        f.placas,
+        f.cliente,
+        f.equipo,
+        f.imei,
+        f.detalle,
+      ]),
+    [filtradas],
+  );
+
+  const resumen = [
+    { etiqueta: "Unidades vigentes", valor: analisis.totalUnidades },
+    { etiqueta: "Monitoreadas", valor: analisis.monitoreadas },
+    { etiqueta: "Críticas", valor: analisis.criticos, alerta: true },
+    { etiqueta: "Requieren atención", valor: analisis.atencion, alerta: true },
+    { etiqueta: "Avisos", valor: analisis.avisos },
+    { etiqueta: "Nunca revisadas", valor: analisis.nuncaRevisados, alerta: true },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={gravedad} onValueChange={(v) => setGravedad(v as typeof gravedad)}>
+          <SelectTrigger className="w-full text-xs sm:w-48">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="Todas">Toda la gravedad</SelectItem>
+            <SelectItem value="critico">Solo críticas</SelectItem>
+            <SelectItem value="atencion">Solo las de atención</SelectItem>
+            <SelectItem value="aviso">Solo avisos</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={String(umbral)} onValueChange={(v) => setUmbral(Number(v))}>
+          <SelectTrigger className="w-full text-xs sm:w-56">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="1">Sin reportar desde 1 día</SelectItem>
+            <SelectItem value="3">Sin reportar desde 3 días</SelectItem>
+            <SelectItem value="7">Sin reportar desde 7 días</SelectItem>
+            <SelectItem value="15">Sin reportar desde 15 días</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      <ReportTable
+        columnas={columnas}
+        filas={filas}
+        cargando={cargando}
+        resumen={resumen}
+        descripcion={
+          "Unidades activas que no se están viendo. «Días sin reportar» sale de la última revisión CAPTURADA a mano en Inventario " +
+          "(KOTAN Fleet no recibe posiciones de los GPS); lo demás —equipo en reparación, extraviado, unidad sin rastreador o enlace roto— " +
+          "lo deduce el sistema de sus propios datos. La columna «Origen» dice cuál es cuál."
+        }
+        vacioMensaje={
+          gravedad === "Todas"
+            ? "Todas las unidades activas están monitoreadas y con su equipo en orden."
+            : "No hay unidades en ese nivel de gravedad."
+        }
+        onExportarPDF={() => exportarPDF("Unidades sin monitoreo", columnas, filas, nombreConFecha("sin_monitoreo"), resumen)}
+        onExportarExcel={() => exportarExcel("Sin monitoreo", columnas, filas, nombreConFecha("sin_monitoreo"))}
+      />
+    </div>
+  );
+}
+
+const ETIQUETA_GRAVEDAD: Record<GravedadMonitoreo, string> = {
+  critico: "Crítico",
+  atencion: "Atención",
+  aviso: "Aviso",
+};

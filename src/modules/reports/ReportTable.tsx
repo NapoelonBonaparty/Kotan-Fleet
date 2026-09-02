@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FilaMostrarMas } from "@/components/common/FilaMostrarMas";
 import { usePaginacion } from "@/hooks/usePaginacion";
@@ -15,6 +16,14 @@ interface ReportTableProps {
   filas: (string | number)[][];
   cargando: boolean;
   vacioMensaje: string;
+  /**
+   * Cifras que resumen esta sección (paso 59). Se pintan arriba de la tabla Y viajan al PDF, así
+   * que quien abre el archivo entiende de qué va sin leer 300 renglones. Cada pestaña decide
+   * cuáles son las suyas: en Vehículos «cuántos sin GPS», en Pagos «cuánto se cobró», etc.
+   */
+  resumen?: { etiqueta: string; valor: string | number; alerta?: boolean }[];
+  /** Una línea que explica qué contiene esta sección — el «de qué va esto» que faltaba. */
+  descripcion?: string;
   /** Puede tardar: el motor de exportación (jspdf/xlsx) se descarga en el primer clic. */
   onExportarPDF: () => void | Promise<void>;
   onExportarExcel: () => void | Promise<void>;
@@ -24,7 +33,7 @@ interface ReportTableProps {
  * Tabla de solo lectura + botones de exportación, compartida por todas las pestañas de Reportes.
  * No sabe nada del dominio: cada pestaña ya le manda las columnas/filas formateadas y filtradas.
  */
-export function ReportTable({ columnas, filas, cargando, vacioMensaje, onExportarPDF, onExportarExcel }: ReportTableProps) {
+export function ReportTable({ columnas, filas, cargando, vacioMensaje, resumen, descripcion, onExportarPDF, onExportarExcel }: ReportTableProps) {
   const sinDatos = !cargando && filas.length === 0;
   /** Reportes puede traer 3,000 filas; se pintan por tandas. La exportación usa SIEMPRE `filas`
    *  completo, no lo visible: «lo que ves es lo que exportas» se refiere a los filtros, no a la
@@ -49,6 +58,29 @@ export function ReportTable({ columnas, filas, cargando, vacioMensaje, onExporta
 
   return (
     <div className="space-y-4">
+      {descripcion && <p className="text-xs text-muted-foreground">{descripcion}</p>}
+
+      {/* Las cifras de la sección, antes de la tabla. Es lo que responde «¿cómo vamos?» sin
+          tener que leer los renglones (paso 59). */}
+      {resumen && resumen.length > 0 && (
+        <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4" data-resumen-reporte="">
+          {resumen.map((r) => (
+            <div
+              key={r.etiqueta}
+              className={cn(
+                "rounded-xl border bg-card px-3 py-2",
+                r.alerta && Number(r.valor) > 0 && "border-warning/50 bg-warning/5",
+              )}
+            >
+              <dt className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{r.etiqueta}</dt>
+              <dd className={cn("mt-0.5 text-lg font-bold tabular-nums", r.alerta && Number(r.valor) > 0 && "text-warning")}>
+                {r.valor}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">
           {cargando ? "Cargando…" : `${filas.length} registro${filas.length === 1 ? "" : "s"} con los filtros actuales.`}

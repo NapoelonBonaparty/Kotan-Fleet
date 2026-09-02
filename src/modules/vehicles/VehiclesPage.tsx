@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Car,
@@ -20,6 +20,8 @@ import { toast } from "sonner";
 import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { useExpedienteEnUrl, useFiltroEnUrl } from "@/hooks/useUrlEstado";
+import { CabeceraTabla, type DireccionOrden } from "@/components/common/CabeceraTabla";
+import { ChipsFiltros, type ChipFiltro } from "@/components/common/ChipsFiltros";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { BadgeEstatus, type TonoEstatus } from "@/components/common/BadgeEstatus";
 import { Button } from "@/components/ui/button";
@@ -52,6 +54,8 @@ import type { Cliente, DispositivoGps, EstatusVehiculo, TipoVehiculo, Vehiculo }
 type FiltroEstatus = "Todos" | EstatusVehiculo;
 type FiltroTipo = "Todos" | TipoVehiculo;
 type FiltroGps = "Todos" | "ConGps" | "SinGps";
+/** Por qué columna se ordena. "" = el orden natural (por placas, como llega del servicio). */
+type ClaveOrden = "" | "placas" | "vehiculo" | "cliente" | "cuota" | "estatus";
 
 /** Qué significa cada estatus de vehículo, en el vocabulario del sistema. La forma visual la
  *  decide BadgeEstatus, una sola vez para toda la app. */
@@ -73,9 +77,14 @@ export default function VehiclesPage() {
   const [filtroEstatus, setFiltroEstatus] = useFiltroEnUrl<FiltroEstatus>("estatus", "Todos");
   const [filtroTipo, setFiltroTipo] = useFiltroEnUrl<FiltroTipo>("tipo", "Todos");
   const [filtroGps, setFiltroGps] = useFiltroEnUrl<FiltroGps>("gps", "Todos");
+  /** Orden por columna, en la URL igual que los filtros (paso 58, mismo patrón que Clientes). */
+  const [ordenClave, setOrdenClave] = useFiltroEnUrl<ClaveOrden>("orden", "");
+  const [ordenDir, setOrdenDir] = useFiltroEnUrl<DireccionOrden>("dir", "asc");
 
   // Modales
   const [dialogAbierto, setDialogAbierto] = useState(false);
+  /** true cuando el formulario de unidad se abrió desde el expediente de un cliente (paso 61). */
+  const [editandoDesdeExpediente, setEditandoDesdeExpediente] = useState(false);
   const [vehiculoEditando, setVehiculoEditando] = useState<Vehiculo | null>(null);
   /** Expedientes en la URL: `?expediente=<vehiculo>` y `?cliente=<cliente>`. Los dos se resuelven
    *  contra las listas vivas, así que dejan de ser fotos congeladas. */
@@ -156,21 +165,26 @@ export default function VehiclesPage() {
     setFiltroGps("Todos");
   }
 
-  const vehiculosFiltrados = useMemo(() => {
-    const texto = normalizarTexto(busqueda);
+  /**
+   * ¿Este vehículo pasa los filtros? Fuera del useMemo a propósito, igual que en Clientes (paso
+   * 56): la usan la lista Y los contadores de cada opción. Si estuviera duplicada, un cambio en
+   * la regla dejaría los números mintiendo.
+   *
+   * `omitir` deja fuera un filtro para contar por facetas: cuántos habría en «Taxi» se calcula
+   * aplicando todos los demás filtros PERO no el de tipo — si no, la opción no elegida contaría
+   * cero siempre.
+   */
+  const pasaFiltros = useCallback(
+    (v: Vehiculo, omitir?: "estatus" | "tipo" | "gps" | "cuota" | "busqueda") => {
+      if (omitir !== "estatus" && filtroEstatus !== "Todos" && v.estatus !== filtroEstatus) return false;
+      if (omitir !== "tipo" && filtroTipo !== "Todos" && v.tipoVehiculo !== filtroTipo) return false;
+      if (omitir !== "gps") {
+        if (filtroGps === "ConGps" && !v.gpsId) return false;
+        if (filtroGps === "SinGps" && v.gpsId) return false;
+      }
 
-    return vehiculos.filter((v) => {
-      // 1. Filtro Estatus
-      if (filtroEstatus !== "Todos" && v.estatus !== filtroEstatus) return false;
-
-      // 2. Filtro Tipo
-      if (filtroTipo !== "Todos" && v.tipoVehiculo !== filtroTipo) return false;
-
-      // 3. Filtro GPS
-      if (filtroGps === "ConGps" && !v.gpsId) return false;
-      if (filtroGps === "SinGps" && v.gpsId) return false;
-
-      // 4. Búsqueda amplia
+      if (omitir === "busqueda") return true;
+      const texto = normalizarTexto(busqueda);
       if (!texto) return true;
       const cliente = clientesPorId.get(v.clienteId);
       const gps = v.gpsId ? dispositivosPorId.get(v.gpsId) : null;
@@ -187,13 +201,66 @@ export default function VehiclesPage() {
         incluyeTexto((cliente?.empresaRazonSocial ?? ""), texto) ||
         (gps?.imei ?? "").includes(texto)
       );
+    },
+    [busqueda, filtroEstatus, filtroTipo, filtroGps, clientesPorId, dispositivosPorId],
+  );
+
+  const vehiculosFiltrados = useMemo(() => {
+    const lista = vehiculos.filter((v) => pasaFiltros(v));
+    if (!ordenClave) return lista;
+
+    const signo = ordenDir === "asc" ? 1 : -1;
+    const nombreCliente = (v: Vehiculo) => clientesPorId.get(v.clienteId)?.nombreCompleto ?? "";
+    // Segundo criterio SIEMPRE por placas: sin él, dos unidades con la misma cuota (o del mismo
+    // cliente) se barajan en cada render y la lista "salta" sola.
+    const porPlacas = (a: Vehiculo, b: Vehiculo) => a.placas.localeCompare(b.placas, "es");
+
+    return [...lista].sort((a, b) => {
+      switch (ordenClave) {
+        case "vehiculo":
+          return `${a.marca} ${a.modelo}`.localeCompare(`${b.marca} ${b.modelo}`, "es") * signo || porPlacas(a, b);
+        case "cliente":
+          return nombreCliente(a).localeCompare(nombreCliente(b), "es") * signo || porPlacas(a, b);
+        case "cuota":
+          // Sin cuota cuenta como 0: las unidades que no facturan quedan juntas en un extremo,
+          // que es justo lo que se busca al ordenar por dinero.
+          return ((a.cuotaMensual ?? 0) - (b.cuotaMensual ?? 0)) * signo || porPlacas(a, b);
+        case "estatus":
+          return a.estatus.localeCompare(b.estatus, "es") * signo || porPlacas(a, b);
+        default:
+          return porPlacas(a, b) * signo;
+      }
     });
-  }, [vehiculos, busqueda, filtroEstatus, filtroTipo, filtroGps, clientesPorId, dispositivosPorId]);
+  }, [vehiculos, pasaFiltros, ordenClave, ordenDir, clientesPorId]);
+
+  /** Cuántos vehículos quedarían con cada opción, contando los demás filtros pero no el propio. */
+  function contar(omitir: "estatus" | "tipo" | "gps", cumple: (v: Vehiculo) => boolean) {
+    return vehiculos.filter((v) => pasaFiltros(v, omitir) && cumple(v)).length;
+  }
+
+  /** Elegir orden desde una cabecera. Repetir la misma opción lo QUITA. */
+  function aplicarOrden(clave: string, direccion: DireccionOrden) {
+    if (ordenClave === clave && ordenDir === direccion) {
+      setOrdenClave("");
+      return;
+    }
+    setOrdenClave(clave as ClaveOrden);
+    setOrdenDir(direccion);
+  }
+
+  /** Lo que está filtrando ahora, para pintarlo como chips quitables uno por uno. */
+  const chipsActivos: ChipFiltro[] = [
+    busqueda ? { campo: "Buscando", valor: busqueda, onQuitar: () => setBusqueda("") } : null,
+    filtroEstatus !== "Todos" ? { campo: "Estatus", valor: filtroEstatus, onQuitar: () => setFiltroEstatus("Todos") } : null,
+    filtroTipo !== "Todos" ? { campo: "Tipo", valor: filtroTipo, onQuitar: () => setFiltroTipo("Todos") } : null,
+    filtroGps !== "Todos" ? { campo: "GPS", valor: filtroGps === "ConGps" ? "Con rastreador" : "Sin rastreador", onQuitar: () => setFiltroGps("Todos") } : null,
+  ].filter((c): c is ChipFiltro => c !== null);
 
   /** Se pintan por tandas: la lista completa son decenas de miles de nodos DOM. */
   const pagVehiculos = usePaginacion(vehiculosFiltrados);
 
   function abrirNuevo() {
+    setEditandoDesdeExpediente(false);
     setVehiculoEditando(null);
     setDialogAbierto(true);
   }
@@ -470,18 +537,90 @@ export default function VehiclesPage() {
             </div>
           </div>
 
+          {/* Lo que se está filtrando, quitable de a uno — mismo componente que Clientes (paso 58). */}
+          <div className="mb-3">
+            <ChipsFiltros
+              chips={chipsActivos}
+              mostrados={vehiculosFiltrados.length}
+              total={vehiculos.length}
+              onLimpiarTodo={limpiarFiltros}
+              sustantivo="vehículo"
+            />
+          </div>
+
           {/* Tabla de Vehículos Enriquecida */}
           <div className="rounded-md border overflow-hidden">
             {/* móvil: Placa|Estatus|Acciones */}
             <Table className="col-movil-2 col-movil-3 col-tableta-4 col-tableta-5">
               <TableHeader>
                 <TableRow className="bg-muted/40">
-                  <TableHead>Placa / Matrícula</TableHead>
-                  <TableHead>Vehículo y Tipo</TableHead>
-                  <TableHead>Propietario / Cliente</TableHead>
-                  <TableHead>Rastreador GPS</TableHead>
-                  <TableHead>Cuota Mensual</TableHead>
-                  <TableHead>Estatus</TableHead>
+                  {/* Mismas cabeceras con menú que Clientes (paso 58): ordenar arriba, filtrar
+                      abajo, y los contadores calculados por facetas. Un patrón, dos módulos. */}
+                  <CabeceraTabla
+                    titulo="Placa / Matrícula"
+                    claveOrden="placas"
+                    ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null}
+                    onOrdenar={aplicarOrden}
+                  />
+                  <CabeceraTabla
+                    titulo="Vehículo y Tipo"
+                    claveOrden="vehiculo"
+                    ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null}
+                    onOrdenar={aplicarOrden}
+                    etiquetaFiltro="Mostrar solo"
+                    valorFiltro={filtroTipo}
+                    onFiltrar={(v) => setFiltroTipo(v as FiltroTipo)}
+                    opcionesFiltro={[
+                      { valor: "Todos", etiqueta: "Todos los tipos", cuantos: contar("tipo", () => true) },
+                      ...TIPOS_VEHICULO.map((t) => ({
+                        valor: t,
+                        etiqueta: TIPO_VEHICULO_LABELS[t],
+                        cuantos: contar("tipo", (v) => v.tipoVehiculo === t),
+                      })),
+                    ]}
+                  />
+                  <CabeceraTabla
+                    titulo="Propietario / Cliente"
+                    claveOrden="cliente"
+                    ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null}
+                    onOrdenar={aplicarOrden}
+                  />
+                  <CabeceraTabla
+                    titulo="Rastreador GPS"
+                    etiquetaFiltro="Mostrar solo"
+                    valorFiltro={filtroGps}
+                    onFiltrar={(v) => setFiltroGps(v as FiltroGps)}
+                    opcionesFiltro={[
+                      { valor: "Todos", etiqueta: "Con y sin rastreador", cuantos: contar("gps", () => true) },
+                      { valor: "ConGps", etiqueta: "Con rastreador", cuantos: contar("gps", (v) => !!v.gpsId) },
+                      { valor: "SinGps", etiqueta: "Sin rastreador", cuantos: contar("gps", (v) => !v.gpsId) },
+                    ]}
+                  />
+                  <CabeceraTabla
+                    titulo="Cuota Mensual"
+                    claveOrden="cuota"
+                    ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null}
+                    onOrdenar={aplicarOrden}
+                    etiquetaAsc="De menor a mayor"
+                    etiquetaDesc="De mayor a menor"
+                  />
+                  <CabeceraTabla
+                    titulo="Estatus"
+                    claveOrden="estatus"
+                    ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null}
+                    onOrdenar={aplicarOrden}
+                    etiquetaAsc="Activos primero"
+                    etiquetaDesc="Inactivos primero"
+                    etiquetaFiltro="Mostrar solo"
+                    valorFiltro={filtroEstatus}
+                    onFiltrar={(v) => setFiltroEstatus(v as FiltroEstatus)}
+                    opcionesFiltro={[
+                      { valor: "Todos", etiqueta: "Todos los estatus", cuantos: contar("estatus", () => true) },
+                      { valor: "Activo", etiqueta: "Solo activos", cuantos: contar("estatus", (v) => v.estatus === "Activo") },
+                      { valor: "En Taller", etiqueta: "Solo en taller", cuantos: contar("estatus", (v) => v.estatus === "En Taller") },
+                      { valor: "Inactivo", etiqueta: "Solo inactivos", cuantos: contar("estatus", (v) => v.estatus === "Inactivo") },
+                    ]}
+                  />
                   <TableHead className="text-right">Acciones</TableHead>
                 </TableRow>
               </TableHeader>
@@ -666,9 +805,13 @@ export default function VehiclesPage() {
 
       <VehicleFormDialog
         open={dialogAbierto}
-        onOpenChange={setDialogAbierto}
+        onOpenChange={(abierto) => {
+          setDialogAbierto(abierto);
+          if (!abierto) setEditandoDesdeExpediente(false);
+        }}
         vehiculo={vehiculoEditando}
         clientes={clientesActivos}
+        porEncima={editandoDesdeExpediente}
       />
 
       <VehicleDetailDialog
@@ -715,6 +858,12 @@ export default function VehiclesPage() {
           // Se queda dentro de Vehículos: del expediente del cliente al de su unidad, sin salir.
           expedienteCliente.cerrar();
           expediente.abrir(v);
+        }}
+        onEditarVehiculo={(v) => {
+          // Paso 61: el expediente del cliente se queda ABIERTO detrás; el formulario se apila
+          // encima y cancelar dice «Regresar al expediente». Cerrar el formulario = volver.
+          setEditandoDesdeExpediente(true);
+          abrirEditar(v);
         }}
       />
 

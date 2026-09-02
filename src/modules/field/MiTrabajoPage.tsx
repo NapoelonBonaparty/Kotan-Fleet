@@ -12,7 +12,7 @@ import { InstalacionDialog } from "@/modules/field/InstalacionDialog";
 import { SelectorBuscable } from "@/components/common/SelectorBuscable";
 import { subscribeClientes } from "@/services/clienteService";
 import { listarStaffActivo } from "@/services/usuarioService";
-import { subscribeMantenimientos } from "@/services/mantenimientoService";
+import { subscribeMantenimientosOperativos } from "@/services/mantenimientoService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
 import { formatFecha } from "@/utils/format";
 import { TIPO_SERVICIO_MANTENIMIENTO_LABELS, type Cliente, type Mantenimiento, type Usuario, type Vehiculo } from "@/types";
@@ -48,6 +48,8 @@ export default function MiTrabajoPage() {
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [cargando, setCargando] = useState(true);
+  /** "Ahora" para decidir qué órdenes están vencidas. Se fija al llegar cada instantánea. */
+  const [horaCorte, setHoraCorte] = useState(0);
   const [ordenAbierta, setOrdenAbierta] = useState<Mantenimiento | null>(null);
   /** Solo para la oficina: la lista de técnicos y por cuál está filtrando. "" = todos. */
   const [tecnicos, setTecnicos] = useState<Usuario[]>([]);
@@ -63,8 +65,13 @@ export default function MiTrabajoPage() {
       if (listas.size >= 3) setCargando(false);
     };
     const cancelar = [
-      subscribeMantenimientos((d) => {
+      // Paso 53: vista operativa — TODAS las órdenes abiertas (las suyas nunca se recortan) +
+      // 3 meses de terminadas. En el teléfono del técnico esto también significa bajar MUCHO menos.
+      subscribeMantenimientosOperativos((d) => {
         setMantenimientos(d);
+        // El "ahora" para marcar lo vencido se fija AQUÍ, no en el render: leer Date.now() al
+        // renderizar rompe la pureza (mismo patrón que horaCorte en Dashboard.tsx).
+        setHoraCorte(Date.now());
         marcar("mantenimientos");
       }, console.error),
       subscribeVehiculos((d) => {
@@ -191,6 +198,7 @@ export default function MiTrabajoPage() {
                   vehiculo={vehiculosPorId.get(orden.vehiculoId)}
                   cliente={clientesPorId.get(vehiculosPorId.get(orden.vehiculoId)?.clienteId ?? "")}
                   tecnico={esSupervisor ? (tecnicosPorId.get(orden.tecnicoId ?? "")?.nombre ?? "Sin asignar") : undefined}
+                  vencida={!!horaCorte && (orden.fechaProgramada?.toMillis() ?? Infinity) < horaCorte}
                   onAbrir={() => setOrdenAbierta(orden)}
                 />
               ))
@@ -200,7 +208,7 @@ export default function MiTrabajoPage() {
           {hechas.length > 0 && (
             <section className="space-y-2.5">
               <h2 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                Terminadas ({hechas.length})
+                Terminadas ({hechas.length} en 3 meses)
               </h2>
               {hechas.slice(0, 5).map((orden) => (
                 <TarjetaOrden
@@ -209,6 +217,7 @@ export default function MiTrabajoPage() {
                   vehiculo={vehiculosPorId.get(orden.vehiculoId)}
                   cliente={clientesPorId.get(vehiculosPorId.get(orden.vehiculoId)?.clienteId ?? "")}
                   tecnico={esSupervisor ? (tecnicosPorId.get(orden.tecnicoId ?? "")?.nombre ?? "Sin asignar") : undefined}
+                  vencida={!!horaCorte && (orden.fechaProgramada?.toMillis() ?? Infinity) < horaCorte}
                   onAbrir={() => setOrdenAbierta(orden)}
                 />
               ))}
@@ -235,6 +244,7 @@ function TarjetaOrden({
   vehiculo,
   cliente,
   tecnico,
+  vencida,
   onAbrir,
 }: {
   orden: Mantenimiento;
@@ -242,6 +252,14 @@ function TarjetaOrden({
   cliente?: Cliente;
   /** Solo llega en la vista de oficina: al técnico no le sirve leer su propio nombre. */
   tecnico?: string;
+  /**
+   * La fecha programada ya pasó y la orden sigue abierta (paso 54).
+   *
+   * POR QUÉ EXISTE: el Dashboard sí marcaba «Vencido», pero esta pantalla —la del técnico, que es
+   * QUIEN TIENE QUE IR— pintaba «Programada: 15 abr 2026» exactamente igual que una de hoy. Con
+   * seis órdenes en la lista, la de hace cinco meses no se distinguía de la de esta mañana.
+   */
+  vencida?: boolean;
   onAbrir: () => void;
 }) {
   const terminada = orden.estatus === "COMPLETADO";
@@ -251,6 +269,7 @@ function TarjetaOrden({
       className={cn(
         "rounded-2xl border bg-card p-4 shadow-sm",
         orden.estatus === "EN_PROCESO" && "border-primary/40 bg-primary/5",
+        vencida && !terminada && "border-warning/50 bg-warning/5",
         terminada && "opacity-75",
       )}
     >
@@ -263,9 +282,16 @@ function TarjetaOrden({
             {vehiculo ? `${vehiculo.marca} ${vehiculo.modelo} ${vehiculo.anio}` : "—"}
           </p>
         </div>
-        <Badge variant={terminada ? "success" : orden.estatus === "EN_PROCESO" ? "default" : "outline"} className="shrink-0">
-          {terminada ? "Terminada" : orden.estatus === "EN_PROCESO" ? "En proceso" : "Pendiente"}
-        </Badge>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <Badge variant={terminada ? "success" : orden.estatus === "EN_PROCESO" ? "default" : "outline"} className="shrink-0">
+            {terminada ? "Terminada" : orden.estatus === "EN_PROCESO" ? "En proceso" : "Pendiente"}
+          </Badge>
+          {vencida && !terminada && (
+            <Badge variant="warning" className="shrink-0" data-vencida="">
+              Vencida
+            </Badge>
+          )}
+        </div>
       </div>
 
       <div className="mt-3 space-y-1.5 text-xs">
@@ -286,7 +312,7 @@ function TarjetaOrden({
           </p>
         )}
         {orden.fechaProgramada && (
-          <p className="flex items-center gap-2 text-muted-foreground">
+          <p className={cn("flex items-center gap-2", vencida && !terminada ? "font-medium text-warning" : "text-muted-foreground")}>
             <CalendarClock className="h-3.5 w-3.5 shrink-0" />
             <span>Programada: {formatFecha(orden.fechaProgramada)}</span>
           </p>

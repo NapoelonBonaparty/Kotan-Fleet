@@ -28,8 +28,7 @@ import { cn } from "@/lib/utils";
 import { subscribeClientes } from "@/services/clienteService";
 import { subscribeDispositivosGps } from "@/services/gpsService";
 import { subscribeHistorialTraspasos } from "@/services/historialGpsService";
-import { subscribeMantenimientos } from "@/services/mantenimientoService";
-import { subscribePagos } from "@/services/pagoService";
+import { subscribeMantenimientosOperativos } from "@/services/mantenimientoService";
 import { listarStaffActivo } from "@/services/usuarioService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
 import {
@@ -41,7 +40,6 @@ import {
   type EstatusGPS,
   type HistorialGpsTraspaso,
   type Mantenimiento,
-  type Pago,
   type TipoEventoGPS,
   type Usuario,
   type Vehiculo,
@@ -52,6 +50,13 @@ import { formatFecha, formatFechaHora, formatMoneda } from "@/utils/format";
 const ESTATUS_GPS_ORDEN: EstatusGPS[] = ["EN_STOCK", "INSTALADO", "EN_REPARACION", "BAJA_DEFECTUOSO", "EXTRAVIADO"];
 
 /** Ícono por tipo de evento en la bitácora de GPS (ver historial_gps_traspasos). */
+/**
+ * Icono por tipo de evento. `ICONO_EVENTO[x] ?? Radio` — el respaldo NO es cosmético (paso 54):
+ * las reglas de Firestore solo exigen que `tipoEvento` sea un string, así que un valor que no
+ * esté en este mapa (dato viejo, edición manual en la consola, un tipo nuevo que se agregue
+ * primero al servicio y luego aquí) devolvía `undefined`, y renderizar `<undefined />` **tumbaba
+ * el Dashboard entero a pantalla blanca**. Encontrado simulando la app con datos sembrados.
+ */
 const ICONO_EVENTO: Record<TipoEventoGPS, LucideIcon> = {
   ALTA_INVENTARIO: PackagePlus,
   INSTALACION: Link2,
@@ -120,7 +125,6 @@ export default function Dashboard() {
   const [mantenimientos, setMantenimientos] = useState<Mantenimiento[]>([]);
   const [historial, setHistorial] = useState<HistorialGpsTraspaso[]>([]);
   const [tecnicos, setTecnicos] = useState<Usuario[]>([]);
-  const [pagos, setPagos] = useState<Pago[]>([]);
   const [cargando, setCargando] = useState(true);
   // "Ahora" para calcular mantenimientos vencidos — se fija cada vez que llega una nueva
   // instantánea de mantenimientos (no en cada render): React no permite leer Date.now()
@@ -138,7 +142,7 @@ export default function Dashboard() {
     // diera por cargada estando vacía. Con un Set se marca UNA vez por fuente, pase lo que pase.
     // Es el mismo patrón que ya usaba ReportsPage.
     const fuentesListas = new Set<string>();
-    const TOTAL_FUENTES = 6;
+    const TOTAL_FUENTES = 5;
     function marcarLista(fuente: string) {
       fuentesListas.add(fuente);
       if (fuentesListas.size >= TOTAL_FUENTES) setCargando(false);
@@ -159,19 +163,18 @@ export default function Dashboard() {
       setDispositivos(data);
       marcarLista("dispositivos");
     }, manejarError);
-    const unsubMantenimientos = subscribeMantenimientos((data) => {
+    // Vista operativa (paso 53): TODOS los abiertos + 3 meses de historia. Las alarmas de
+    // vencidos son exactas porque los abiertos vienen completos, sin ventana.
+    const unsubMantenimientos = subscribeMantenimientosOperativos((data) => {
       setMantenimientos(data);
       setHoraCorte(Date.now());
+      // El "hoy" del KPI de cartera se fija aquí (antes lo fijaba la instantánea de pagos, que ya no existe).
+      setPeriodoHoy(periodoDeFecha(new Date()));
       marcarLista("mantenimientos");
     }, manejarError);
     const unsubHistorial = subscribeHistorialTraspasos((data) => {
       setHistorial(data);
       marcarLista("historial");
-    }, manejarError);
-    const unsubPagos = subscribePagos((data) => {
-      setPagos(data);
-      setPeriodoHoy(periodoDeFecha(new Date()));
-      marcarLista("pagos");
     }, manejarError);
     listarStaffActivo().then(setTecnicos).catch(manejarError);
 
@@ -181,7 +184,6 @@ export default function Dashboard() {
       unsubDispositivos();
       unsubMantenimientos();
       unsubHistorial();
-      unsubPagos();
     };
   }, []);
 
@@ -210,10 +212,11 @@ export default function Dashboard() {
   }, [clientes, vehiculos, dispositivos, mantenimientos, horaCorte]);
 
   // Cartera vencida — mismo cálculo que usa el módulo de Finanzas (ver facturacion.ts), para que
-  // el KPI de aquí y el estado de cuenta de allá nunca se desalineen.
+  // el KPI de aquí y el estado de cuenta de allá nunca se desalineen. Desde el paso 53 sale del
+  // estado de cuenta denormalizado de cada vehículo: el Dashboard ya NO lee la colección `pagos`.
   const resumenFinanzas = useMemo(
-    () => (periodoHoy ? calcularResumenFinanzas(clientes, vehiculos, pagos, periodoHoy) : null),
-    [clientes, vehiculos, pagos, periodoHoy],
+    () => (periodoHoy ? calcularResumenFinanzas(clientes, vehiculos, periodoHoy) : null),
+    [clientes, vehiculos, periodoHoy],
   );
 
   const gpsPorEstatus = useMemo(() => {
@@ -309,16 +312,19 @@ export default function Dashboard() {
             />
             <KpiTile
               label="Cartera vencida"
-              value={formatMoneda(resumenFinanzas?.totalAdeudado ?? 0)}
+              // «—» mientras haya vehículos sin inicializar (paso 53): nunca una cifra a medias.
+              value={resumenFinanzas && resumenFinanzas.vehiculosSinCalcular > 0 ? "—" : formatMoneda(resumenFinanzas?.totalAdeudado ?? 0)}
               hint={
-                resumenFinanzas && resumenFinanzas.clientesAtrasados > 0
-                  ? `${resumenFinanzas.clientesAtrasados} cliente${resumenFinanzas.clientesAtrasados === 1 ? "" : "s"} atrasado${resumenFinanzas.clientesAtrasados === 1 ? "" : "s"}`
-                  : "todos al corriente"
+                resumenFinanzas && resumenFinanzas.vehiculosSinCalcular > 0
+                  ? "falta inicializar en Finanzas"
+                  : resumenFinanzas && resumenFinanzas.clientesAtrasados > 0
+                    ? `${resumenFinanzas.clientesAtrasados} cliente${resumenFinanzas.clientesAtrasados === 1 ? "" : "s"} atrasado${resumenFinanzas.clientesAtrasados === 1 ? "" : "s"}`
+                    : "todos al corriente"
               }
               icon={Wallet}
-              alerta={(resumenFinanzas?.totalAdeudado ?? 0) > 0}
-              a="/reportes?tab=estado-cuenta"
-              verTexto="Ver estado de cuenta"
+              alerta={(resumenFinanzas?.totalAdeudado ?? 0) > 0 || (resumenFinanzas?.vehiculosSinCalcular ?? 0) > 0}
+              a={resumenFinanzas && resumenFinanzas.vehiculosSinCalcular > 0 ? "/finanzas" : "/reportes?tab=estado-cuenta"}
+              verTexto={resumenFinanzas && resumenFinanzas.vehiculosSinCalcular > 0 ? "Ir a Finanzas" : "Ver estado de cuenta"}
             />
           </div>
 
@@ -406,7 +412,7 @@ export default function Dashboard() {
             <CardContent className="space-y-3">
               {actividadReciente.length === 0 && <p className="text-sm text-muted-foreground">Aún no hay eventos registrados.</p>}
               {actividadReciente.map((h) => {
-                const Icono = ICONO_EVENTO[h.tipoEvento];
+                const Icono = ICONO_EVENTO[h.tipoEvento] ?? Radio;
                 const tecnico = h.tecnicoId ? tecnicosPorId.get(h.tecnicoId) : null;
                 const anterior = h.vehiculoAnteriorId ? vehiculosPorId.get(h.vehiculoAnteriorId)?.placas : null;
                 const nuevo = h.vehiculoNuevoId ? vehiculosPorId.get(h.vehiculoNuevoId)?.placas : null;

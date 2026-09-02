@@ -34,6 +34,55 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # ──────────────────────────────────────────────────────────────────────────────────────
+      # PASO 63 — Verificar los secretos ANTES de compilar.
+      #
+      # Qué pasó: el sitio publicado se compiló con las variables VITE_FIREBASE_* vacías y quedó
+      # en pantalla negra con «auth/invalid-api-key». El build había salido en VERDE, porque
+      # `${{ secrets.X }}` de un secreto que no existe no es un error: es una cadena vacía. Vite la
+      # incrusta tal cual y el fallo aparece hasta que alguien abre el sitio.
+      #
+      # Ahora, si falta cualquiera de las seis variables de Firebase, el despliegue se DETIENE
+      # aquí y el registro de Actions dice exactamente cuáles faltan. Un despliegue en rojo con
+      # explicación vale más que uno en verde que no sirve.
+      #
+      # La de Google Maps NO detiene el build: sin ella la app funciona, solo no autocompleta
+      # direcciones ni lee placas por foto (así está documentado en .env.example). Se avisa.
+      # ──────────────────────────────────────────────────────────────────────────────────────
+      - name: Verificar que los secretos de Firebase existan
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+        run: |
+          faltan=()
+          for v in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_STORAGE_BUCKET VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID; do
+            if [ -z "${!v}" ]; then faltan+=("$v"); fi
+          done
+          if [ ${#faltan[@]} -gt 0 ]; then
+            echo "::error title=Faltan secretos de Firebase::El sitio se compilaría sin credenciales y quedaría en pantalla negra. Faltan: ${faltan[*]}"
+            echo ""
+            echo "Cómo arreglarlo:"
+            echo "  1. En GitHub: Settings → Secrets and variables → Actions → New repository secret."
+            echo "  2. Crea uno por cada nombre de arriba, con el valor que da la consola de Firebase:"
+            echo "     Configuración del proyecto → Tus apps → app Web → SDK setup and configuration."
+            echo "  3. Vuelve a ejecutar este workflow (Actions → Deploy to GitHub Pages → Run workflow)."
+            echo ""
+            echo "OJO: este job corre en el environment «github-pages». Los secretos de REPOSITORIO"
+            echo "sirven; si los creaste como secretos de ENVIRONMENT, tienen que estar en ese environment."
+            exit 1
+          fi
+          echo "✓ Los 6 secretos de Firebase están presentes."
+          if [ -z "$VITE_GOOGLE_MAPS_API_KEY" ]; then
+            echo "::warning title=Sin VITE_GOOGLE_MAPS_API_KEY::El sitio funciona, pero sin mapa de flota ni lectura de placas/INE por foto."
+          else
+            echo "✓ VITE_GOOGLE_MAPS_API_KEY presente."
+          fi
+
       - name: Build project
         env:
           GITHUB_PAGES: "true"
@@ -45,6 +94,18 @@ jobs:
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
           VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
         run: npm run build
+
+      # Segunda red: comprobar que el bundle YA COMPILADO trae el projectId. Si por cualquier
+      # otra razón la variable no se incrustó, esto lo atrapa antes de publicar.
+      - name: Verificar que las credenciales quedaron en el bundle
+        env:
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+        run: |
+          if ! grep -rq -- "$VITE_FIREBASE_PROJECT_ID" dist/assets/; then
+            echo "::error title=El bundle no trae el projectId::La compilación terminó pero las credenciales de Firebase no quedaron incrustadas. No se publica."
+            exit 1
+          fi
+          echo "✓ El bundle trae el projectId de Firebase."
 
       - name: Copy 404 handler for SPA routing
         run: cp dist/index.html dist/404.html

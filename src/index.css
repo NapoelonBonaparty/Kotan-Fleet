@@ -442,3 +442,45 @@
   border-radius: 9999px 9999px 0 0;
   background: hsl(var(--brand));
 }
+
+/* ──────────────────────────────────────────────────────────────────────────
+   FILAS COMPACTAS (paso 56)
+   Para localizar a alguien en una lista larga no hace falta ver su empresa, su
+   ID ni su correo: hace falta ver MUCHOS nombres a la vez. Esto apaga los
+   renglones secundarios y encoge el avatar, que es lo que hacía la fila alta
+   —apretar el padding solo quitaba 8 px de 89—. Nada se borra: todo sigue en
+   el expediente, y el botón «Cómodo» lo devuelve al instante.
+   ────────────────────────────────────────────────────────────────────────── */
+.tabla-compacta > tr > td {
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+}
+/* El avatar: de 36 px a 24 px. */
+.tabla-compacta .h-9.w-9 {
+  height: 1.5rem;
+  width: 1.5rem;
+}
+/* Los renglones de apoyo dentro de cada celda: se esconden, no se borran. */
+.tabla-compacta .fila-secundaria {
+  display: none;
+}
+/* La dirección a un solo renglón en vez de dos. */
+.tabla-compacta .line-clamp-2 {
+  -webkit-line-clamp: 1;
+}
+
+/* ──────────────────────────────────────────────────────────────────────────
+   TABLA CON FICHA LATERAL ABIERTA (paso 60)
+   La ficha se lleva ~400 px de ancho. Las columnas que la propia ficha ya
+   muestra —correo y último acceso— se esconden mientras está abierta, en vez
+   de dejar que la tabla se apriete y parta el texto en tres renglones.
+   Vuelven solas al cerrarla.
+   ────────────────────────────────────────────────────────────────────────── */
+@media (min-width: 1024px) {
+  .con-ficha-abierta > thead > tr > th:nth-child(2),
+  .con-ficha-abierta > tbody > tr > td:nth-child(2),
+  .con-ficha-abierta > thead > tr > th:nth-child(5),
+  .con-ficha-abierta > tbody > tr > td:nth-child(5) {
+    display: none;
+  }
+}

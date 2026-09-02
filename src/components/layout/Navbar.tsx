@@ -3,10 +3,10 @@ import { LogOut, Menu, User as UserIcon } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import kotanLogo from "@/assets/logo.svg";
+import { AvatarUsuario } from "@/components/common/AvatarUsuario";
 import { useAuth } from "@/context/AuthContext";
 import { ROL_LABELS } from "@/types";
 import { Button } from "@/components/ui/button";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,14 +24,6 @@ export function Navbar() {
   const { usuario, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const iniciales = usuario?.nombre
-    ? usuario.nombre
-        .split(" ")
-        .map((parte) => parte[0])
-        .slice(0, 2)
-        .join("")
-        .toUpperCase()
-    : "K";
 
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-2.5 border-b bg-background/95 px-3 sm:px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80">
@@ -79,11 +71,8 @@ export function Navbar() {
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" className="flex items-center gap-2 px-2 h-9 rounded-lg hover:bg-accent">
-            <Avatar className="h-7 w-7 ring-1 ring-border">
-              <AvatarFallback className="text-xs font-bold bg-primary/10 text-primary">
-                {iniciales}
-              </AvatarFallback>
-            </Avatar>
+            {/* Misma foto que en el menú lateral y en la tabla de usuarios (paso 60). */}
+            <AvatarUsuario nombre={usuario?.nombre} foto={usuario?.fotoPerfilThumbUrl} tamano="sm" className="rounded-full" />
             <span className="hidden text-sm font-semibold sm:inline text-foreground">
               {usuario?.nombre ?? "Usuario"}
             </span>

@@ -43,11 +43,13 @@ function fechaInicioCobroATimestamp(fechaStr?: string): Timestamp | null {
   return Timestamp.fromDate(new Date(`${fechaStr}T12:00:00`));
 }
 
+/** LA consulta de vehículos — exportada para que useEstadoConexion vigile el mismo objeto y Firestore comparta el listener (regla del paso 53: la consulta se define UNA vez). */
+export const CONSULTA_VEHICULOS = query(collection(db, COLLECTIONS.VEHICULOS), orderBy("placas"));
+
 /** Suscripción en tiempo real a la colección "vehiculos". */
 export function subscribeVehiculos(onData: (vehiculos: Vehiculo[]) => void, onError?: (error: unknown) => void): Unsubscribe {
-  const q = query(collection(db, COLLECTIONS.VEHICULOS), orderBy("placas"));
   return onSnapshot(
-    q,
+    CONSULTA_VEHICULOS,
     (snap) => onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Vehiculo, "id">) }))),
     onError,
   );

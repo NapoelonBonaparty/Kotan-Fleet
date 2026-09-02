@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Calendar,
   Car,
@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { PanelUnidad, type SeccionUnidad } from "@/modules/clients/PanelUnidad";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { COLLECTIONS } from "@/lib/collections";
 import { cn } from "@/lib/utils";
@@ -36,7 +37,7 @@ import { EvidenciasSection, type GrupoEvidencia } from "@/modules/clients/Eviden
 import { avatarInmediato, obtenerFotoPerfilCliente } from "@/services/clienteService";
 import { estadoCuentaCliente, estadoCuentaVehiculo, etiquetaPeriodo, periodoDeFecha } from "@/utils/facturacion";
 import { subscribeDispositivosGps } from "@/services/gpsService";
-import { subscribePagos } from "@/services/pagoService";
+import { subscribePagosDeCliente } from "@/services/pagoService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
 import { MensajeWhatsAppDialog } from "@/components/common/MensajeWhatsAppDialog";
 import { formatearTelefono, formatFecha, formatMoneda } from "@/utils/format";
@@ -61,9 +62,14 @@ interface ClientDetailDialogProps {
   onEliminar?: (cliente: Cliente) => void;
   /** Abrir el registro de un pago para este cliente, desde donde se ve el adeudo. */
   onRegistrarPago?: (cliente: Cliente) => void;
-  /** Abrir el expediente de una de sus unidades. Sin esto el expediente era un callejón sin salida:
-   *  desde Vehículos se puede saltar al cliente, pero no al revés. */
+  /**
+   * Abrir el expediente COMPLETO de una unidad, en el módulo de Vehículos. Desde el paso 55 ya no
+   * es lo que pasa al tocar la fila —eso abre el panel lateral, sin salirse del expediente— sino
+   * el botón «Expediente completo» del panel, para cuando de verdad se quiere ir allá.
+   */
   onVerVehiculo?: (vehiculo: Vehiculo) => void;
+  /** Editar una unidad desde el panel lateral, sin cerrar el expediente del cliente (paso 55). */
+  onEditarVehiculo?: (vehiculo: Vehiculo) => void;
   /** Se apila POR ENCIMA del formulario de alta (ver un parecido sin perder lo capturado).
    *  Va por z-index explícito y no por el orden del DOM, que es demasiado frágil. */
   porEncima?: boolean;
@@ -85,6 +91,7 @@ function calcularEdad(fechaNacimiento?: { toDate?: () => Date } | null): string 
 }
 
 export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEliminar, onRegistrarPago, onVerVehiculo,
+  onEditarVehiculo,
   porEncima,
   recienCreado,
   onRegistrarOtro,
@@ -103,6 +110,18 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
   const [verTodosLosPagos, setVerTodosLosPagos] = useState(false);
   /** El panel lateral es un resumen: 15 placas bastan para reconocer al cliente. */
   const [mostrarTodasLasPlacas, setMostrarTodasLasPlacas] = useState(false);
+  /**
+   * La unidad abierta en el panel lateral (paso 55), y por qué puerta se entró. `origenPanel`
+   * guarda el botón que lo abrió para devolverle el foco al cerrar — sin eso el teclado se queda
+   * sin punto de retorno.
+   */
+  const [unidadPanel, setUnidadPanel] = useState<{ vehiculoId: string; seccion: SeccionUnidad } | null>(null);
+  const origenPanel = useRef<HTMLElement | null>(null);
+
+  function abrirPanel(vehiculoId: string, seccion: SeccionUnidad, origen: HTMLElement | null) {
+    origenPanel.current = origen;
+    setUnidadPanel({ vehiculoId, seccion });
+  }
   /** Diálogo de WhatsApp con plantillas (paso 43). */
   const [mensajeAbierto, setMensajeAbierto] = useState(false);
 
@@ -130,7 +149,8 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
       setVehiculos(data);
       marcar("vehiculos");
     }, console.error);
-    const unsubPagos = subscribePagos((data) => {
+    // Paso 53: consulta POR CLIENTE — antes se bajaba la colección completa para filtrar en memoria.
+    const unsubPagos = subscribePagosDeCliente(cliente.id, (data) => {
       setPagos(data);
       setPeriodoHoy(periodoDeFecha(new Date()));
       marcar("pagos");
@@ -155,6 +175,7 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
       setActiveTab("vehiculos");
       setVerTodosLosPagos(false);
       setMostrarTodasLasPlacas(false);
+      setUnidadPanel(null);
     }
   }, [open, cliente?.id]);
 
@@ -180,10 +201,8 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
     [vehiculos, cliente]
   );
 
-  const pagosCliente = useMemo(
-    () => (cliente ? pagos.filter((p) => p.clienteId === cliente.id) : []),
-    [pagos, cliente]
-  );
+  // Desde el paso 53 la suscripción ya llega filtrada por cliente.
+  const pagosCliente = pagos;
   const pagosVisibles = verTodosLosPagos ? pagosCliente : pagosCliente.slice(0, 50);
 
   const gpsPorId = useMemo(() => new Map(dispositivos.map((d) => [d.id, d])), [dispositivos]);
@@ -209,19 +228,17 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
    */
   const estadoCuenta = useMemo(() => {
     if (!cliente || !periodoHoy) return null;
+    // Paso 53: el adeudo sale de `vehiculo.periodosPagados` — la MISMA fuente que Finanzas y el
+    // Dashboard, así que las tres pantallas no pueden decir cifras distintas.
     const porVehiculo = vehiculosCliente.map((v) => ({
       vehiculo: v,
-      estado: estadoCuentaVehiculo(
-        v,
-        pagos.filter((p) => p.vehiculoIds.includes(v.id)),
-        periodoHoy,
-      ),
+      estado: estadoCuentaVehiculo(v, periodoHoy),
     }));
     return {
       resumen: estadoCuentaCliente(cliente.id, porVehiculo.map((x) => x.estado)),
       porVehiculo: porVehiculo.filter((x) => x.estado.facturable),
     };
-  }, [cliente, vehiculosCliente, pagos, periodoHoy]);
+  }, [cliente, vehiculosCliente, periodoHoy]);
 
   /** Cuántas unidades aportan de verdad al importe mensual. El rótulo decía "Total acumulado de N
    *  unidades" usando el total de vehículos, cuando la suma solo incluye las que tienen cuota. */
@@ -245,7 +262,12 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className={cn("max-w-5xl max-h-pantalla overflow-hidden flex flex-col p-0 gap-0 border shadow-2xl", porEncima && "z-popover")}
+        className={cn(
+          "max-h-pantalla overflow-hidden flex flex-col p-0 gap-0 border shadow-2xl transition-[max-width] duration-normal ease-out",
+          // Con el panel abierto la ventana crece en vez de encoger la tabla (paso 55).
+          unidadPanel ? "max-w-7xl" : "max-w-5xl",
+          porEncima && "z-popover",
+        )}
         classNameFondo={porEncima ? "z-modal" : undefined}
       >
         {/* Cabecera Principal del Modal */}
@@ -295,7 +317,8 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
         )}
 
 
-        {/* Cuerpo con Scroll y Layout de 2 Columnas */}
+        {/* Cuerpo + panel lateral (paso 55). `relative` ancla el panel cuando cubre en móvil. */}
+        <div className="relative flex min-h-0 flex-1">
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-muted/10 space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-[260px_1fr] gap-5 items-start">
             {/* ======================================================== */}
@@ -434,6 +457,11 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                   ) : estadoCuenta.resumen.vehiculosFacturables === 0 ? (
                     <p className="pt-1 text-[11px] text-muted-foreground">
                       No genera adeudo: ninguna unidad tiene cuota configurada.
+                    </p>
+                  ) : estadoCuenta.resumen.vehiculosSinCalcular > 0 ? (
+                    // Paso 53: sin inicializar no se muestra cifra — el aviso de Finanzas lo arregla en un clic.
+                    <p className="pt-1 text-[11px] text-muted-foreground">
+                      Adeudo sin calcular: inicializa el estado de cuenta en Finanzas.
                     </p>
                   ) : estadoCuenta.resumen.alCorriente ? (
                     <div className="flex items-center gap-1.5 pt-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
@@ -773,14 +801,31 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                               return (
                                 <TableRow
                                   key={v.id}
-                                  className={cn("hover:bg-muted/30", onVerVehiculo && "cursor-pointer")}
-                                  onClick={onVerVehiculo ? () => onVerVehiculo(v) : undefined}
-                                  title={onVerVehiculo ? "Abrir el expediente de esta unidad" : undefined}
+                                  data-fila-unidad={v.id}
+                                  className={cn(
+                                    "hover:bg-muted/30",
+                                    unidadPanel?.vehiculoId === v.id && "bg-primary/5 ring-1 ring-inset ring-primary/30",
+                                  )}
                                 >
+                                  {/*
+                                    ⚠ ANTES ESTO ERA UN `onClick` EN EL `<tr>` (corregido en el paso 55). Una fila de
+                                    tabla con onClick no existe para el teclado: no recibe foco, no responde a Enter y
+                                    un lector de pantalla no la anuncia como algo que se pueda activar. Ahora cada
+                                    celda que lleva a algún lado es un `<button>` de verdad, con su propia etiqueta —
+                                    tres puertas al mismo panel: placas → resumen, GPS → equipo, cuota → cobro.
+                                  */}
                                   <TableCell className="font-mono font-bold text-xs">
-                                    <span className="bg-muted px-1.5 py-0.5 rounded border">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => abrirPanel(v.id, "resumen", e.currentTarget)}
+                                      aria-label={`Ver la unidad ${v.placas}`}
+                                      // min-h-11 en táctil (44 px, el mínimo cómodo) y compacto en escritorio,
+                                      // donde el puntero es preciso y la tabla debe caber. Medido en el paso 55:
+                                      // sin esto el botón quedaba en 26 px de alto en un teléfono.
+                                      className="min-h-11 rounded border bg-muted px-2 py-1 transition-colors hover:border-primary/50 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-h-0"
+                                    >
                                       {v.placas}
-                                    </span>
+                                    </button>
                                   </TableCell>
                                   <TableCell className="text-xs font-medium">
                                     {v.marca} {v.modelo}
@@ -794,17 +839,35 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
                                     {v.anio}
                                   </TableCell>
                                   <TableCell className="text-xs">
-                                    {gps ? (
-                                      <div className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                                        <Radio className="h-3 w-3 shrink-0" />
-                                        <span className="font-mono font-semibold">{gps.imei}</span>
-                                      </div>
-                                    ) : (
-                                      <span className="text-muted-foreground italic">Sin GPS</span>
-                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={(e) => abrirPanel(v.id, "equipo", e.currentTarget)}
+                                      aria-label={gps ? `Ver el equipo GPS de ${v.placas}, IMEI ${gps.imei}` : `${v.placas} no tiene GPS — ver detalle`}
+                                      className="-mx-1 min-h-11 rounded px-1 py-1 text-left transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-h-0"
+                                    >
+                                      {gps ? (
+                                        <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                                          <Radio className="h-3 w-3 shrink-0" />
+                                          <span className="font-mono font-semibold">{gps.imei}</span>
+                                        </span>
+                                      ) : (
+                                        <span className="italic text-muted-foreground">Sin GPS</span>
+                                      )}
+                                    </button>
                                   </TableCell>
-                                  <TableCell className="text-xs font-mono font-medium">
-                                    {v.cuotaMensual ? formatMoneda(v.cuotaMensual) : "—"}
+                                  <TableCell className="font-mono text-xs font-medium">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => abrirPanel(v.id, "cobro", e.currentTarget)}
+                                      aria-label={
+                                        v.cuotaMensual
+                                          ? `Ver el cobro de ${v.placas}, cuota ${formatMoneda(v.cuotaMensual)} al mes`
+                                          : `${v.placas} no tiene cuota configurada — ver detalle`
+                                      }
+                                      className="-mx-1 min-h-11 rounded px-1 py-1 transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-h-0"
+                                    >
+                                      {v.cuotaMensual ? formatMoneda(v.cuotaMensual) : "—"}
+                                    </button>
                                   </TableCell>
                                   <TableCell className="text-right">
                                     <Badge
@@ -903,8 +966,32 @@ export function ClientDetailDialog({ cliente, open, onOpenChange, onEditar, onEl
           </div>
         </div>
 
-        {/* Pie del Diálogo */}
-        <div className="p-3 sm:p-4 border-t bg-card/80 backdrop-blur-md flex flex-wrap items-center justify-between gap-2">
+          <PanelUnidad
+            vehiculo={unidadPanel ? (vehiculosCliente.find((v) => v.id === unidadPanel.vehiculoId) ?? null) : null}
+            gps={(() => {
+              const v = unidadPanel ? vehiculosCliente.find((x) => x.id === unidadPanel.vehiculoId) : null;
+              return v?.gpsId ? (gpsPorId.get(v.gpsId) ?? null) : null;
+            })()}
+            seccion={unidadPanel?.seccion ?? "resumen"}
+            periodoHoy={periodoHoy}
+            origenRef={origenPanel}
+            onCerrar={() => setUnidadPanel(null)}
+            onEditar={onEditarVehiculo}
+            onExpedienteCompleto={onVerVehiculo}
+          />
+        </div>
+
+        {/* Pie del Diálogo.
+            En MÓVIL se esconde mientras el panel de una unidad cubre la pantalla (paso 55): estos
+            botones son del CLIENTE («Eliminar», «Editar cliente») y mostrarlos encima del detalle
+            de un vehículo confunde sobre a qué se aplican — además de comerse ~90 px de alto en un
+            teléfono. En escritorio el expediente nunca se tapa, así que ahí siguen visibles. */}
+        <div
+          className={cn(
+            "p-3 sm:p-4 border-t bg-card/80 backdrop-blur-md flex-wrap items-center justify-between gap-2",
+            unidadPanel ? "hidden lg:flex" : "flex",
+          )}
+        >
           <Button
             type="button"
             variant="outline"

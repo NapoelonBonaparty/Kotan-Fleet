@@ -4092,3 +4092,808 @@ así que el campo nuevo no exige republicar nada.
   técnico muestra sus evidencias; y **ningún botón le dice «Empezar»** — todos dicen revisar o ver.
 
 `tsc` limpio, `build` ✓, `oxlint` 32 (los mismos del paso 49).
+
+---
+
+## 9.50 · El mapa de operación, datos de prueba, y la verdad sobre las lecturas (Paso 51–52)
+
+Tres encargos en uno: **rediseñar el mapa** (que solo ubicaba clientes), **poder sembrar y borrar
+datos de prueba** desde la app, y **asegurar que el plan Spark no se desborde**. El tercero terminó
+siendo el más importante, pero no por lo que ahorró — sino por lo que encontró.
+
+### El mapa: de directorio a mapa de operación
+
+**Qué había:** `FleetMapPage` geocodificaba la dirección del cliente y ponía un pin. Todos los pines
+iguales. Respondía «¿dónde vive este cliente?», que es una pregunta de directorio, no de operación.
+
+**Qué se hizo:** el punto ahora es el **vehículo**, no el cliente, y el pin dice su estado.
+
+- Se agregó `subscribeDispositivosGps` para cruzar unidad ↔ GPS.
+- `estadoDe(sinGps, enTaller)` resuelve con prioridad explícita: **taller > sin GPS > ok**. Una
+  unidad en taller sin GPS se pinta como taller, porque eso es lo accionable hoy.
+- `COLOR_PUNTO`: ok `#00A040`, sin GPS `#64748B`, en taller `#B45309`. Pin dibujado como SVG en
+  línea (data-URL) — sin red, sin dependencia nueva.
+- Tres botones de capa con **conteo calculado sobre todos los puntos**, no sobre los visibles: si
+  se filtra a «en taller», el botón «sin GPS» sigue diciendo cuántos hay. Un contador que cambia
+  según el filtro no sirve para decidir.
+- La ventana de información pasó de nombre+dirección a placas, marca/modelo, cliente y estado GPS.
+
+`src/types/google-maps.d.ts` creció con `Icon`, `Size`, `Point`, `MarkerOptions.icon` y
+`Marker.setIcon` — solo lo que se usa, no el paquete de tipos completo.
+
+### Datos de prueba: la seguridad está en el dato, no en el botón
+
+`datosPruebaService.ts` siembra clientes, vehículos y GPS enlazados entre sí, con **direcciones
+reales de Comitán** para que el mapa tenga qué mostrar. El panel vive al final de **Usuarios**, que
+ya es pantalla exclusiva de ADMIN.
+
+La regla que hace esto seguro: **todo documento sembrado lleva `esPrueba: true`, y el borrado pide
+exactamente eso** — `where("esPrueba","==",true)`. No adivina por nombre, ni por fecha, ni por «los
+últimos creados». Un dato real nunca lleva la marca, así que **es imposible que el borrado se lo
+lleve**. Es la diferencia entre un botón de borrado masivo que da miedo y uno que no.
+
+No siembra pagos a propósito: alimentan la cartera vencida y mezclarlos con dinero real ensucia una
+cifra que se mira todos los días.
+
+### Lecturas: tres defectos propios, encontrados auditando
+
+Aquí es donde el paso se puso interesante. Para bajar lecturas se hicieron tres cambios en el paso
+51. **Al auditarlos en el paso 52, dos estaban mal y hubo que revertirlos.** Quedan documentados en
+el propio código para que nadie los reintente.
+
+**1. `limit(500)` en `pagos` — deuda fantasma.** `estadoCuentaVehiculo()` arma los meses esperados
+con `mesesEntre(fechaInicioCobro, hoy)`, que **no tiene tope hacia atrás**, y los compara contra los
+períodos hallados en los pagos cargados. Si un pago viejo cae fuera del `limit`, su mes desaparece
+del set de pagados y **se reporta como vencido**. Un cliente al corriente desde hace tres años
+aparecería debiendo 35 mensualidades. Acotar por `fechaPago` tampoco sirve: quien paga por
+adelantado tiene fecha vieja y períodos nuevos. **Revertido.**
+
+**2. `limit(400)` en `mantenimientos` — la alarma se apaga sola.** Peor que el anterior por sutil.
+El Dashboard cuenta `mantenimientosVencidos` = abiertos cuya fecha ya pasó. La consulta ordena por
+`fechaProgramada desc`, así que el corte deja arriba los más al futuro y **tira los más viejos** —
+o sea, recorta *exactamente* los vencidos, que son justo lo que la alarma vigila. Un `limit`
+ascendente tendría el problema simétrico. **Revertido.**
+
+**3. Hooks después de un `return null` — crash al abrir el expediente.** Encontrado de rebote:
+`oxlint` marcaba `rules-of-hooks` como **error**, no warning. `VehicleDetailDialog` está *siempre
+montado* desde `VehiclesPage` con `vehiculo={null}` mientras está cerrado, y el `useState` del
+diálogo de WhatsApp (paso 43) estaba **debajo** del early-return. Render cerrado: N hooks. Render
+abierto: N+1. React truena con «Rendered more hooks than during the previous render». Se movió el
+hook arriba. Lección vieja y cara: **un `error` de lint no es ruido de fondo.**
+
+**Lo que sí se quedó, porque no cambia semántica:**
+
+La regresión de `useEstadoConexion` (paso 49), que usaba `collection(db, nombre)` a secas. Para
+Firestore eso es una **consulta distinta** de la de los servicios (`query(collection, orderBy(...))`),
+así que abría un **segundo listener** por colección y volvía a descargar vehículos, GPS y
+mantenimientos completos. Replicando la consulta idéntica, el SDK **comparte el listener** y el
+contador de pendientes sale gratis. Nota: el arreglo solo quedó **completo** al revertir el
+`limit(400)`, porque mientras el servicio tenía tope y el hook no, las consultas seguían sin
+coincidir y el duplicado seguía vivo. *Dos arreglos que dependían el uno del otro sin saberlo.*
+
+### Los números, sin adornos
+
+Sesión fría completa (caché vacío, se abren las 10 pantallas una vez). Los tamaños de colección son
+**supuestos declarados**, no medidos:
+
+| Escenario | Antes | Ahora | Sesiones/día (de 50,000) |
+|---|---:|---:|---:|
+| Hoy (arranque) | 978 | **738** | 67 |
+| A 1 año | 7,262 | **5,742** | 8 |
+| A 3 años | 45,440 | **39,590** | 1 |
+
+Hoy sobra margen. **A tres años, una sola sesión fría se come el 79% del día** — y `pagos` es el
+**81%** de esa sesión. Con la caché de IndexedDB (`persistentLocalCache`) las cargas siguientes solo
+bajan cambios, así que el número real diario es bastante menor; pero el arranque en frío es el techo
+y el techo está bajando.
+
+**Lo que NO se hizo, a propósito:** el arreglo de verdad es un **estado de cuenta denormalizado por
+vehículo**, que sacaría `pagos` del Dashboard y de Finanzas (a 3 años: 39,590 → 7,190 lecturas, 6
+sesiones/día en vez de 1). Eso cambia estructura de datos, así que **se propone, no se implementa**
+— la regla de este proyecto es explicar antes de tocar estructura.
+
+`tsc` limpio, `build` ✓, `oxlint` sin errores (queda un warning conocido de `set-state-in-effect`).
+
+---
+
+## 9.51 · La mega-optimización de lecturas: gratis aunque haya mil clientes (Paso 53)
+
+El encargo, en palabras de Rodrigo: *«ahorremos en los servicios lo más que se pueda para que me
+salga gratis aun con mil personas o mucha info… mega optimizar las lecturas, sin perder
+funcionalidad asegúrate de eso»*. El paso 52 había dejado claro que los topes ingenuos corrompen
+cifras de dinero; este paso hace la optimización DE VERDAD, cambiando de dónde salen los números.
+
+### La idea central: el estado de cuenta vive en el vehículo
+
+**Qué había:** para saber quién debe, Dashboard, Finanzas, Reportes y los expedientes descargaban
+la colección `pagos` COMPLETA y reconstruían en memoria qué meses tenía pagados cada vehículo.
+`pagos` crece para siempre: a escala de mil clientes son ~65,000 documentos — **una sola apertura
+del Dashboard costaría más que todo el límite diario del plan Spark.**
+
+**Qué hay ahora:** cada vehículo lleva `periodosPagados: ["2026-07", …]` — sus meses de
+mensualidad ya cubiertos. Lo mantiene `pagoService` en el MISMO lote atómico que escribe cada
+pago; `facturacion.ts` calcula la cartera comparando esos meses contra los esperados
+(`fechaInicioCobro` → hoy). Como los vehículos ya estaban suscritos en todas esas pantallas, **la
+cartera vencida ahora cuesta CERO lecturas adicionales**.
+
+**Por qué es correcto** (la parte importante):
+
+- El formulario de pago ya validaba desde el paso 47 que un mes no se cobre dos veces para el
+  mismo vehículo. Esa invariante hace que `arrayUnion` al registrar sea el inverso exacto del
+  recálculo al corregir/borrar. La lista del vehículo y el set que antes se armaba leyendo todos
+  los pagos son matemáticamente el mismo conjunto.
+- **Registrar** un cobro usa transformaciones (`arrayUnion`) en lote atómico: funciona sin
+  conexión (se encola en IndexedDB), cuesta 2 escrituras y 0 lecturas.
+- **Corregir y borrar** un pago releen del servidor los pagos de los vehículos afectados
+  (`getDocsFromServer`) ANTES de escribir, y graban pago + listas en un lote atómico. Piden
+  conexión a propósito: para reescribir la verdad primero hay que leerla — un recálculo desde
+  caché a medias grabaría meses de menos y la app cobraría de más. Sin señal fallan claro y NO
+  escriben nada.
+- **Nunca se muestra una cifra inventada:** un vehículo anterior a este paso no trae el campo →
+  `estadoCuentaVehiculo` regresa `sinCalcular: true`, las pantallas pintan «—» y un aviso ámbar
+  en Finanzas ofrece «Inicializar ahora» (un clic, lee los pagos del servidor una vez, escribe
+  solo los vehículos desajustados). El mismo botón es el AUTO-REPARADOR si algún día alguien
+  edita a mano en la consola de Firebase. Los vehículos sembrados (`esPrueba`) se saltan: su
+  estado es sintético a propósito.
+- Cobrar a un vehículo sin inicializar tampoco miente: el formulario lee SUS pagos del servidor
+  (respaldo), muestra el adeudo real, y el cobro graba la lista completa — **cobrar lo migra de
+  paso**. Si no hay señal para leer, el formulario BLOQUEA la mensualidad de ese vehículo y lo
+  dice, en lugar de cobrar a ciegas.
+- 10 asserts ejecutables cubren la matemática: al corriente, moroso, **prepago** (el caso que
+  mataba cualquier tope por fecha), sin inicializar, override al editar, equivalencia
+  semántica vieja↔nueva, resumen mixto, y el ciclo cobrar-vencidos→al-corriente.
+
+### Ventanas con escotilla: nada desaparece, solo se pide cuando se necesita
+
+Las colecciones que crecen para siempre ya no se abren completas por defecto:
+
+| Pantalla | Por defecto carga | Botón de escape |
+|---|---|---|
+| Finanzas · historial | El mes en curso (los KPI son "del mes") | «Cargar 12 meses» / «Cargar todo» |
+| Reportes · pagos | Últimos 12 meses | «Cargar todo el histórico» |
+| Mantenimientos / Reportes | **TODOS los abiertos** + 3 meses | «Cargar histórico completo» |
+| Mi trabajo (técnico) | **TODAS sus abiertas** + 3 meses de hechas | — (histórico vive en Mantenimientos) |
+| Expediente de cliente | SOLO sus pagos (`where clienteId`) | no aplica: ya es exacto |
+| Expediente de vehículo | SOLO sus pagos y órdenes (`where`) | no aplica |
+
+Los abiertos de mantenimiento van SIEMPRE completos y aparte de la ventana — el paso 52 demostró
+que recortar por fecha tira exactamente los vencidos que la alarma vigila. Son dos consultas de
+un solo campo (`estatus in […]` sin orderBy + rango por `fechaProgramada`), unidas por id: **cero
+índices compuestos que configurar**. Cada banda dice en pantalla qué está cargado («Mostrando el
+mes en curso (N pagos)») para que la búsqueda nunca engañe.
+
+Los cortes de fecha viven en `lib/ventanas.ts` como CONSTANTES de módulo, anclados al primer día
+del mes: si cada pantalla calculara su propio `Timestamp.now()`, serían consultas distintas →
+listeners duplicados → la regresión del paso 51 disfrazada. Con el corte compartido, Finanzas y
+Reportes pidiendo «12 meses» comparten UN listener.
+
+### La regla anti-regresión: la consulta se define UNA vez
+
+Tras dos accidentes por consultas "casi iguales" (pasos 51 y 52), los servicios ahora EXPORTAN
+sus consultas (`CONSULTA_VEHICULOS`, `CONSULTA_DISPOSITIVOS_GPS`, `CONSULTA_MANTENIMIENTOS_*`) y
+`useEstadoConexion` las importa en lugar de reescribirlas. Ya no PUEDE divergir. De paso, el
+contador de pendientes ahora une IDs en vez de sumar conteos — una orden abierta Y reciente
+aparece en dos consultas vigiladas y se contaba doble.
+
+### Extras del mismo viaje
+
+- `contarDatosPrueba` usa `getCountFromServer`: 3 lecturas fijas en vez de descargar ~60
+  documentos cada vez que un ADMIN abre Usuarios.
+- El sembrado de prueba ahora genera vehículos con estado de cuenta coherente (unos al corriente,
+  otros debiendo 1–2 meses, facturando desde hace 1–7 meses) SIN sembrar pagos — Finanzas se ve
+  real sin ensuciar los ingresos del mes.
+- El expediente de cliente calcula el adeudo con la MISMA fuente que Finanzas y Dashboard
+  (`periodosPagados`), así que las tres pantallas no pueden decir cifras distintas.
+
+### Los números (sesión fría completa: caché vacío, las 10 pantallas)
+
+| Escenario | Antes (§9.49) | Paso 52 | **Ahora** | Sesiones frías/día |
+|---|---:|---:|---:|---:|
+| Hoy (arranque) | 978 | 738 | **423** | 118 |
+| 1 año (~300 vehículos) | 7,262 | 5,742 | **1,722** | 29 |
+| **Mil clientes, 3 años** | **94,375** | 80,775 | **8,345** | **5** |
+
+A escala de mil clientes, ANTES una sola pasada fría costaba casi DOS días de cuota — la app era
+literalmente imposible en Spark. Ahora caben 5 pasadas frías completas al día… y la fría es el
+peor caso: con la caché de IndexedDB las cargas siguientes bajan solo cambios (decenas). El uso
+real diario de una oficina queda en pocos miles de lecturas contra un límite de 50,000.
+El Dashboard solo pasó de 93,200 lecturas frías a 5,370; Finanzas de 67,600 a 4,600; abrir el
+expediente de un cliente, de bajar 64,800 pagos a ~40 (solo los suyos).
+
+Lo que suma lecturas ahora crece con el TAMAÑO DE LA FLOTA (clientes/vehículos/GPS), no con el
+paso del tiempo — y eso es exactamente lo que cabe en el plan gratis.
+
+**Reglas de Firestore:** cero cambios necesarios — `camposDineroValidos()` ya tolera el campo
+nuevo en updates de oficina, así que todo esto funciona contra las reglas HOY publicadas. Las
+cinco piezas pendientes de publicar siguen siendo las mismas del paso 52.
+
+`tsc` limpio, `build` ✓, `oxlint` 0 errores / 30 advertencias (antes 32), 10/10 asserts de dinero.
+
+---
+
+## 9.52 · El banco de pruebas: 10 personas usando el sistema (Paso 54)
+
+Rodrigo pidió auditar usabilidad y **comprobar que de verdad funciona** con datos cargados,
+simulando la app ya desplegada. No se hizo un maquetado: se montó un **Firestore falso en
+memoria** y se corrió **el código real de KOTAN** contra él, sin modificar una sola línea de
+`src/`. Vive en `banco/` y no entra en la compilación de producción.
+
+### Qué es el banco
+
+- `banco/firestore-falso.ts` — reemplazo del SDK con la superficie que la app usa de verdad
+  (`query/where/orderBy/limit/onSnapshot/writeBatch/runTransaction/arrayUnion/getCountFromServer/
+  Timestamp`). Replica dos comportamientos que un mock ingenuo esconde: **excluye documentos sin
+  el campo del `orderBy`**, y **comparte el listener cuando la consulta es idéntica** (la
+  propiedad exacta de la que depende el paso 53). Además **cuenta lecturas como las cobra
+  Firebase**: documentos entregados por el servidor.
+- `banco/siembra.ts` — la base como si llevara 14 meses operando: **10 clientes, 10 usuarios con
+  sus roles reales, 17 vehículos, 21 GPS, 136 pagos y 26 órdenes**. Los datos están elegidos para
+  que aparezcan los casos que ROMPEN cosas: el que paga por adelantado, el que se pone al
+  corriente de golpe, la unidad sin cuota, la orden vencida hace cinco meses, el cliente inactivo
+  con deuda, y **un vehículo sin `periodosPagados`** (anterior al paso 53).
+- `banco/integracion.ts` — la jornada completa: cobrar, corregir, borrar, migrar, recalcular.
+- La app REAL en un navegador (Playwright + Vite con Firebase aliaseado), recorrida como
+  **ADMIN, cabina y técnico**, en escritorio y en móvil de 390 px.
+
+### Lo que verificó (32/32)
+
+La comprobación que más importa no depende de aritmética escrita a mano: tras una jornada de
+cobros, correcciones y borrados, se **reconstruye la cartera leyendo los pagos** y se compara
+contra la denormalizada. **Coinciden exactamente ($8,100 = $8,100).** También: cobrar 6 meses
+deja al corriente y **no cuesta ni una lectura de `pagos`**; corregir a 4 meses deja debiendo
+$600; borrar el pago devuelve los $1,800 íntegros; el prepago sale al corriente; la unidad sin
+cuota no factura; el cliente inactivo sigue en la cartera; **cobrar un vehículo sin inicializar
+lo migra** y su campo queda igual a TODOS sus pagos históricos; el recálculo es idempotente; y la
+vista operativa de mantenimientos trae **las 9 abiertas y los 5 vencidos exactos**.
+
+### Tres defectos reales encontrados
+
+**1. Un solo dato inesperado tumbaba el Dashboard a pantalla blanca.** `ICONO_EVENTO[tipoEvento]`
+devolvía `undefined` para un valor fuera del catálogo, y renderizar `<undefined />` reventaba
+TODA la pantalla. **Las reglas de Firestore solo exigen que `tipoEvento` sea un string**, así que
+un dato viejo, una edición manual en la consola o un tipo nuevo agregado primero al servicio
+bastan para provocarlo en producción. Arreglado con respaldo (`?? Radio`) aquí y en el mismo
+patrón de `MovimientosDialog` (`?? ClipboardCheck`).
+
+**2. La barra inferior del móvil ignoraba los permisos.** La lista estaba FIJA: un técnico veía
+«Clientes», «Vehículos» y «Mapa», y al tocarlas `ProtectedRoute` lo rebotaba al inicio — **tres
+de sus cinco pestañas no llevaban a ningún lado**. El Sidebar sí filtraba; la barra no, y en
+móvil la barra es lo único que se ve. Ahora se filtra con `tieneAccesoModulo` y se toman los tres
+primeros candidatos: el técnico ve **Inicio · Órdenes · Inventario · Más** y oficina no cambia.
+
+**3. El técnico no podía ver qué órdenes estaban vencidas.** El Dashboard sí marcaba «Vencido»,
+pero la pantalla del técnico —**quien tiene que ir**— pintaba «Programada: 15 abr 2026» idéntica
+a una de hoy. Con seis órdenes, la de hace cinco meses no se distinguía. Ahora lleva badge
+«Vencida», borde ámbar y la fecha resaltada. El «ahora» se fija en el callback del listener,
+nunca en el render (regla de pureza de `facturacion.ts`).
+
+### Un hallazgo descartado por medirlo
+
+La captura de página completa sugería que la barra inferior tapaba contenido. **Medido, no era
+cierto**: `pb-barra-movil` reserva 56 px, el último botón termina en y=755 y la barra empieza en
+y=788 — cero controles obstruidos. Era artefacto de `fullPage`.
+
+### Lo que costó de verdad, con la base llena
+
+Medido en el navegador, no estimado:
+
+| Pantalla | Lecturas |
+|---|---:|
+| Dashboard | 73 |
+| Finanzas (mes en curso, por defecto) | 32 |
+| Finanzas (12 meses) | 138 |
+| Finanzas (todo el historial — escotilla) | 164 |
+| Expediente de un cliente | 59 |
+| Expediente de un vehículo | 8 |
+| Mantenimientos (operativa) | 63 |
+| Mi trabajo (técnico) | 40 |
+
+**Una jornada de las 10 personas, todas en frío: 1,334 lecturas — el 3 % del límite diario.**
+Registrar un cobro cuesta **2 escrituras y 0 lecturas**. Con la caché de IndexedDB el uso real es
+todavía menor.
+
+### Pendientes de usabilidad (no corregidos, para decidir)
+
+- **Objetivos táctiles chicos en móvil:** «Abrir menú» y el cambio de tema miden 34×36 px; las
+  pestañas 28 px de alto. Pasan el mínimo de WCAG 2.2 (24×24) pero quedan por debajo de los 44 px
+  cómodos — y quien más lo sufre es el técnico, con una mano y a la intemperie.
+- **Las reglas no validan `tipoEvento`** contra el catálogo (solo `is string`), a diferencia de
+  `mantenimientos.estatus`, que sí. El respaldo del punto 1 ya impide el desastre; cerrar la
+  regla sería el cinturón además del tirante.
+- El contraste del texto secundario es 4.77:1 sobre blanco — pasa AA, sin margen de sobra.
+
+`tsc` limpio, `build` ✓, `oxlint` 0 errores / 30 advertencias, 32/32 pruebas de integración,
+0 errores de consola en las 30 visitas a pantalla de los tres roles.
+
+---
+
+## 9.53 · Tocar una unidad sin perder el expediente: el panel lateral (Paso 55)
+
+**Qué había.** En el expediente de un cliente, la fila de un vehículo llevaba un `onClick` que
+hacía `expediente.cerrar()` y `navigate("/vehiculos?expediente=…")`. Tocar una unidad **cerraba el
+expediente y te sacaba a otro módulo**; para volver al cliente había que regresar a Clientes y
+buscarlo otra vez. Mirar tres unidades costaba seis viajes. Y el GPS y la cuota mensual no eran
+tocables: se veían, pero no llevaban a ningún lado.
+
+**Qué hay ahora.** Un **panel de detalle que se abre al lado**, sin cerrar nada. Tres puertas de
+entrada al mismo panel: las **placas** abren el resumen, el **IMEI** abre el equipo, la **cuota**
+abre el cobro. La sección pedida se trae a la vista con `scrollIntoView` en lugar de esconder las
+otras — así nunca se pierde de vista que hay más.
+
+- **Escritorio (≥1024 px):** columna fija de 400 px a la derecha, y **la ventana se ensancha de
+  1024 a 1280 px** para hacerle lugar en vez de apretar la tabla. El expediente del cliente sigue
+  entero a la izquierda y se puede seguir usando: sus tres unidades continúan visibles y se salta
+  de una a otra sin cerrar nada.
+- **Móvil:** el panel cubre el contenido con un botón **«Regresar»** arriba — el gesto que se
+  espera en un teléfono. La ventana de abajo NO se cierra: al regresar sigues justo donde estabas.
+
+### Por qué NO es otro diálogo encima
+
+Un `<Dialog>` anidado sería modal: atraparía el foco y volvería **inerte** el expediente de abajo
+—se vería, pero no se podría usar— además de taparlo. El panel es una **región dentro del mismo
+diálogo** (`role="region"` + `aria-labelledby`), así que hay UN solo ámbito de foco, cero peleas
+de `z-index`, y la lista de la izquierda sigue viva.
+
+### Accesibilidad: lo que se arregló midiéndolo
+
+**La fila ya no es lo que se toca.** Era un `<tr onClick>`, que **no existe para el teclado**: no
+recibe foco, no responde a Enter y un lector de pantalla no la anuncia como algo activable. Ahora
+cada celda que lleva a algún lado es un `<button>` real con su propia etiqueta —
+«Ver el cobro de CHP-5501-E, cuota $300.00 al mes» — así que se llega con Tab y se abre con Enter.
+
+**Escape va en `window`, no en `document`.** La primera versión escuchaba en `document` y una sola
+tecla Escape cerraba el panel **y el expediente completo**: Radix registra su cierre también en
+`document` y, habiéndose montado antes, su oyente corría primero. El recorrido de captura empieza
+en `window` y de ahí baja, así que escuchar arriba gana **sin depender del orden de montaje**.
+Verificado: Escape deja el expediente abierto.
+
+**El foco regresa al botón exacto que abrió el panel.** El regreso va en la LIMPIEZA del efecto,
+no en una rama `else`: quien usa el panel lo **desmonta** para cerrarlo (`if (!vehiculo) return
+null`), así que la rama de cierre nunca corría y con teclado cerrar te dejaba en la nada. Además
+el origen se captura **al abrir**, no al cerrar, para que abrir otra unidad no mande el foco al
+botón equivocado. Al abrir, el foco va a la región, que anuncia las placas.
+
+**Objetivos táctiles:** los botones nuevos medían 26 px de alto en un teléfono. Ahora `min-h-11`
+(44 px) en táctil y compacto en escritorio, donde el puntero es preciso: **90×44 medidos**. Las
+columnas de GPS y cuota se ocultan en móvil con `display:none`, así que sus botones no son
+enfocables — no hay trampas de foco invisibles.
+
+**El pie del cliente se esconde en móvil mientras el panel cubre.** «Cerrar Expediente»,
+«Eliminar» y «Editar cliente» son acciones del CLIENTE; mostrarlas encima del detalle de un
+vehículo confunde sobre a qué se aplican, y se comían ~90 px de alto en un teléfono.
+
+### Editar sin salir
+
+El panel lleva **«Editar unidad»** y **«Expediente completo»**. En Vehículos, editar reusa el
+formulario que ya vivía ahí. En Clientes se montó `VehicleFormDialog` — sale barato porque solo
+necesita la lista de clientes, que esa pantalla ya tiene suscrita. El adeudo del panel NO se
+recalcula: sale de `estadoCuentaVehiculo`, la misma función que usan Finanzas y el Dashboard, para
+que las tres pantallas no puedan decir cifras distintas.
+
+**Archivos nuevos:** `src/components/common/PanelDetalle.tsx` (el panel reusable, con su propia
+gestión de foco y Escape) y `src/modules/clients/PanelUnidad.tsx` (las tres secciones).
+
+`tsc` limpio, `build` ✓, `oxlint` 0 errores / 30 advertencias (misma base), 32/32 de integración,
+y 0 errores de consola en el recorrido de los tres roles.
+
+---
+
+## 9.54 · Explorar el padrón cuando ya son muchos clientes (Paso 56)
+
+**Qué había.** Cuatro filtros, todos en desplegables arriba de la tabla, lejos de la columna a la
+que se refieren — y **ninguna tabla del sistema se podía ordenar**. Con diez clientes eso se
+recorre con la vista; con doscientos, no: no había forma de pedir «primero los que más unidades
+tienen» ni de saber cuántos empresariales hay antes de filtrar.
+
+### Cada cabecera ordena y filtra desde su propio menú
+
+`CabeceraTabla` es el patrón nuevo (y el primero de este tipo en la app). Un toque en el título
+abre un menú con el **orden** arriba y los **filtros de esa columna** abajo:
+
+| Columna | Ordenar | Filtrar |
+|---|---|---|
+| Nombre / Padrón | A→Z · Z→A | — |
+| Tipo | A→Z · Z→A | Particular · Flotillero · Empresarial |
+| Flota Asignada | **Menos** · **Más unidades primero** | Con unidades · Sin unidades |
+| Estatus | **Activos** · **Inactivos primero** | Solo activos · Solo inactivos |
+
+Los textos del orden se personalizan por columna a propósito: «A → Z» no significa nada en una
+columna de números. Por lo mismo los iconos son **flechas neutras** y no las de alfabeto.
+
+Elegir dos veces la misma opción **quita el orden** y vuelve al natural — sin tener que buscar
+dónde está el «sin ordenar».
+
+**Los contadores son por facetas.** «Empresarial (1)» cuenta aplicando **los demás filtros pero no
+el propio**; si contara el suyo, cualquier opción no elegida diría cero siempre. Para que los
+números no puedan mentir, el filtrado se sacó a **una sola función** (`pasaFiltros`, con un
+parámetro `omitir`) que usan tanto la lista como los conteos: duplicarla era garantizar que un día
+divergieran.
+
+### Chips de lo que se está filtrando
+
+Con filtros repartidos entre desplegables y cabeceras es fácil olvidar cuál quedó puesto — y
+entonces la lista «no encuentra» a alguien que sí existe. Ahora arriba se ve
+`Mostrando 3 de 10 clientes` y un chip por filtro, cada uno con su ✕ que suelta **solo ese**.
+Antes únicamente existía «limpiar todo», que obligaba a rehacer los otros tres. El conteo lleva
+`aria-live` para que se anuncie al filtrar.
+
+### Agrupar y compactar
+
+- **Agrupar por tipo o por estatus** *(los botones se quitaron de la barra en el paso 57 — la
+  capacidad sigue viva y se lee de la URL, `?grupo=tipo`)*: encabezados plegables con su conteo — `EMPRESARIAL (1)`,
+  `FLOTILLERO (2)`, `PARTICULAR (7)`. Agrupar está implementado como **ordenar primero por la
+  clave del grupo**, así los grupos salen contiguos y **la paginación que ya existía sigue
+  funcionando sin tocarla**. Los conteos se calculan sobre lo filtrado, no sobre el total: el
+  encabezado describe lo que se está viendo.
+- **Filas compactas** *(igual: botón quitado en el paso 57, sigue disponible con `?densidad=compacto`)*:
+  de 89 px a **47–67 px** según el contenido. Apretar el padding solo quitaba
+  8 px, porque la fila es alta por el CONTENIDO: se encoge el avatar (36→24 px) y se esconden los
+  renglones de apoyo (empresa, ID, correo, segunda línea de dirección). Nada se borra —todo sigue
+  en el expediente— y «Cómodo» lo devuelve al instante.
+
+**Orden, densidad y agrupación viven en la URL** igual que los filtros: una vista armada —«los
+flotilleros, de más a menos unidades, agrupados»— se comparte por WhatsApp y sobrevive a recargar
+y a ir y volver. El plegado de grupos NO va a la URL: es estado efímero, nadie comparte «con
+Particular plegado».
+
+### Accesibilidad
+
+- **`aria-sort` va en el `<th>`**, no en el botón: es el atributo que un lector de pantalla lee al
+  recorrer la tabla. Verificado en el navegador: `descending` tras ordenar por flota.
+- El botón dice su estado completo en voz alta: *«Flota Asignada: ordenar o filtrar. Ordenado Más
+  unidades primero. Filtrando: Con unidades.»*
+- El estado se ve **sin depender del color**: flecha para el orden, embudo para el filtro.
+- **Teclado, medido:** el menú abre con Enter, se recorre con flechas y elige con Enter — Radix ya
+  trae el manejo correcto (flechas, Home/End, escribir para buscar, Escape), que reimplementar a
+  mano sale mal.
+- **Objetivos táctiles de 44 px** en las cabeceras, medidos en 390 px. Sin desbordamiento
+  horizontal. En móvil solo Nombre y Estatus tienen menú porque las demás columnas están ocultas —
+  sus filtros siguen disponibles en los desplegables de arriba, no se pierde nada.
+- Los encabezados de grupo son `<button>` con `aria-expanded` y etiqueta hablada
+  («Empresarial, 1 clientes. Plegar el grupo»).
+
+**Archivos nuevos:** `src/components/common/CabeceraTabla.tsx` y
+`src/components/common/ChipsFiltros.tsx` — ambos genéricos, listos para las otras trece tablas.
+
+`tsc` limpio, `build` ✓, `oxlint` 0 errores / 30 advertencias (misma base), 32/32 de integración,
+y 0 errores de consola en el recorrido de los tres roles.
+
+---
+
+## 9.55 · La barra de filtros, solo para filtros (Paso 57)
+
+Al ver el paso 56 funcionando, Rodrigo pidió quitar el grupo de botones «Agrupar: Ninguno / Por
+tipo / Por estatus / Compacto» y recuperar ese espacio para los chips.
+
+Tenía razón: ese renglón hacía dos trabajos distintos —decir qué filtros están puestos, y elegir
+cómo se ve la lista— y el segundo empujaba al primero contra la izquierda. Los chips son lo que se
+consulta todo el día; la agrupación, algo que se toca de vez en cuando. Ahora la fila hace **una
+sola cosa** y usa el ancho completo.
+
+**No se borró la capacidad.** Agrupar y compactar siguen funcionando y se leen de la URL
+(`?grupo=tipo`, `?densidad=compacto`); lo único que se quitó fue el control visual. Por eso el
+`useFiltroEnUrl` de esos dos toma solo el valor y no el setter — así no quedan variables muertas y
+volver a exponerlos (en un menú, en Ajustes, donde convenga) es **agregar el control**, no
+reescribir la lógica de agrupación ni el CSS compacto, que siguen enteros.
+
+`tsc` limpio, `oxlint` 0 errores / 30 advertencias, 0 errores de consola.
+
+---
+
+## 9.56 · El mismo patrón en cuatro módulos, y dos incoherencias que salieron en la revisión (Paso 58)
+
+Rodrigo pidió llevar a Vehículos la accesibilidad que ganó Clientes, revisarlo, y **mantener
+coherentes los módulos en general**. La revisión encontró más de lo que se buscaba.
+
+### Lo primero: un barrido de accesibilidad
+
+Se buscó en TODO el sistema el defecto que apareció en el expediente (una `<tr>` con `onClick`,
+invisible para el teclado). **Cero casos** — ya estaba limpio. Los dos `onClick` que salieron son
+botones dentro de una fila, que es lo correcto.
+
+### El patrón, ahora en cuatro listas
+
+`CabeceraTabla` + `ChipsFiltros` se aplicaron a **Vehículos, Mantenimientos e Inventario** con la
+misma forma que ya tenía Clientes:
+
+| Módulo | Columnas con menú | Filtran |
+|---|---|---|
+| Clientes | Nombre · Tipo · Flota · Estatus | Tipo, con/sin unidades, estatus |
+| Vehículos | Placa · Vehículo y Tipo · Propietario · GPS · Cuota · Estatus | Tipo, con/sin rastreador, estatus |
+| Mantenimientos | Vehículo · Servicio · Técnico · Programado · Estatus | Estatus |
+| Inventario | IMEI · Marca/Modelo · Estatus · Fecha Ingreso | Marca, estatus |
+
+Los textos del orden se escriben para cada columna: «De mayor a menor» en Cuota, «Más antiguas
+primero» en Programado, «Activos primero» en Estatus. Todos los contadores son **por facetas** —
+verificado en Vehículos: dentro del filtro «Taxi», el menú de GPS dice *Con rastreador 4 · Sin
+rastreador 1*, que es exactamente lo que hay dentro de ese filtro.
+
+**Dos criterios de desempate que evitan listas que "saltan":**
+- Segundo criterio SIEMPRE fijo (placas o IMEI): sin él, dos unidades con la misma cuota se
+  barajan en cada render.
+- Las fechas nulas van al final **en los dos sentidos** (`?? Infinity`): una orden sin fecha
+  programada no es «la más antigua».
+
+### Dos incoherencias reales, encontradas comparando módulos
+
+**1. Mantenimientos guardaba su filtro de estatus en `useState`, no en la URL.** Era el único de
+los seis módulos que lo hacía así: se perdía al ir a otra pantalla y volver, no sobrevivía a
+recargar, y una lista filtrada —«enséñame las pendientes»— no se podía mandar por WhatsApp.
+
+**2. Inventario tenía lo mismo con la búsqueda y el filtro de marca.** Mismo síntoma.
+
+Los tres pasaron a `useFiltroEnUrl`, que es lo que ya hacían Clientes y Vehículos. Ahora los seis
+módulos se comportan igual.
+
+**3. Un error de idioma en el componente compartido:** `ChipsFiltros` pluralizaba con un `+ "s"`
+fijo, así que Mantenimientos habría dicho «9 **ordens**». Se agregó un `plural` opcional para los
+casos que no son regulares — «orden» → «órdenes».
+
+### Verificado en el navegador, los cuatro módulos
+
+- Cada uno con sus menús, sus `aria-sort` en el `<th>` y el orden viajando en la URL
+  (`?orden=placas`, `?orden=vehiculo`, `?orden=imei`…).
+- Conteos correctos: 10 clientes · 17 vehículos · 9 órdenes · 21 equipos.
+- **Móvil (390 px):** sin desbordamiento horizontal, todos los objetivos táctiles ≥44 px, y en los
+  cuatro se ven las mismas dos cabeceras con menú (las demás columnas se ocultan por diseño; sus
+  filtros siguen en los desplegables de arriba, no se pierde nada).
+- **0 errores de consola** en los cuatro módulos y en el recorrido de los tres roles.
+
+`tsc` limpio, `build` ✓, `oxlint` 0 errores / 30 advertencias (misma base), 32/32 de integración.
+
+---
+
+## 9.57 · Reportes que dicen qué está pasando, y el de unidades sin monitoreo (Paso 59)
+
+### Lo primero: una verdad incómoda que había que decir
+
+Rodrigo pidió un reporte de «GPS que no reportan». **KOTAN Fleet no recibe telemetría**: no hay
+integración con ninguna plataforma de rastreo y `dispositivos_gps` no tenía ningún campo de última
+posición. Verificado buscando en todo el código: cero coincidencias. Así que «no reporta» no se
+podía deducir de una posición que no llegó — y decirlo era mejor que inventar un número.
+
+Elegido por Rodrigo: **agregar el campo**. `DispositivoGps.ultimaComunicacion` se captura a mano
+revisando la plataforma donde de verdad se ven las posiciones. El día que esa plataforma exponga
+una API, ese es el campo que hay que alimentar y **todo lo que se apoya en él sigue funcionando
+igual**.
+
+Cómo se captura: un botón **«Reportó hoy»** en la columna de fechas del inventario, junto al
+equipo — no escondido en un formulario. Una escritura, cero lecturas, y funciona sin conexión. El
+equipo que nunca se ha revisado lleva la etiqueta ámbar «Sin revisar», que es el aviso de que
+alguien tiene que ir a mirarlo. **Las reglas de Firestore no necesitan cambio**: la actualización
+de `dispositivos_gps` ya se valida sobre el documento resultante, y el estatus sigue siendo válido.
+
+### El reporte «Sin monitoreo» — y por qué separa dos cosas
+
+Es la **primera pestaña** de Reportes, a propósito: «¿qué no estoy viendo?» es la pregunta de
+todos los días; el padrón de vehículos se consulta mucho menos.
+
+`utils/monitoreo.ts` junta seis situaciones y **marca de dónde sale cada una**:
+
+| Motivo | Gravedad | Origen |
+|---|---|---|
+| Sin reportar hace N días | atención (crítico al triple del umbral) | **capturado** |
+| Nunca se ha revisado | aviso | **capturado** |
+| Sin rastreador instalado | crítico | deducido |
+| Enlace roto / inconsistente | crítico | deducido |
+| Equipo extraviado | crítico | deducido |
+| Equipo en reparación o de baja | atención | deducido |
+| Unidad en taller | aviso | deducido |
+
+La columna **«Origen»** va en pantalla y en el PDF. Sin ella se vendería como «el equipo dejó de
+reportar» algo que en realidad es «nadie ha ido a revisarlo» — dos problemas distintos con dueños
+distintos. El umbral se elige en pantalla (1, 3, 7 o 15 días); 3 por defecto, porque menos genera
+ruido con equipos que solo estuvieron apagados un rato.
+
+El cálculo es puro y recibe `ahora` ya calculado, igual que `facturacion.ts`, para poder usarse
+dentro de un `useMemo` sin romper la pureza del render.
+
+### Todas las secciones ahora dicen de qué van
+
+Cada pestaña de Reportes ganó **una línea que la explica** y **cuatro cifras clave** arriba de la
+tabla, con las de alerta en ámbar cuando no son cero:
+
+| Sección | Cifras |
+|---|---|
+| Sin monitoreo | vigentes · monitoreadas · críticas · atención · avisos · nunca revisadas |
+| Vehículos | listadas · activas · en taller · sin rastreador |
+| Clientes | listados · activos · con unidades · sin unidades |
+| Inventario | equipos · instalados · en stock · fuera de servicio |
+| Mantenimientos | órdenes · completadas · en proceso · pendientes |
+| Historial | eventos · instalaciones · desmontes · traspasos |
+| Pagos | cobros · **total cobrado** · mensualidades · otros conceptos |
+
+**Y esas mismas cifras salen impresas en el PDF**, en una franja antes de la tabla. Sin eso, un
+PDF de 300 renglones obligaba a leerlos todos para saber si la cosa iba bien o mal — que es justo
+lo que uno quiere saber al abrirlo.
+
+### Verificado generando un PDF de verdad
+
+No se dio por bueno mirando la pantalla: se descargó `sin_monitoreo_2026-09-01.pdf` desde el
+navegador y se abrió para leerlo. Sale el título, el subtítulo con fecha y conteo, la franja
+—`UNIDADES VIGENTES 17 · MONITOREADAS 4 · CRÍTICAS 5 · REQUIEREN ATENCIÓN 5 · AVISOS 5 · NUNCA
+REVISADAS 3`— y la tabla con su columna de origen. Las cifras cuadran: 5+5+5 = 15 renglones, y
+13 unidades con problema + 2 equipos fuera de servicio sin unidad = esos mismos 15.
+
+Un detalle de honestidad corregido en el camino: la cifra decía «Unidades activas» pero contaba
+también las que están en taller. Ahora dice **«Unidades vigentes»**, que es lo que de verdad mide.
+
+`tsc` limpio, `build` ✓, `oxlint` 0 errores / 30 advertencias, 32/32 de integración, 0 errores de
+consola en los tres roles.
+
+---
+
+## 9.58 · Usuarios con cara, permisos que se ven, y el menú que se encoge (Pasos 60–61)
+
+Cuatro pedidos de Rodrigo: ver más fácil a los usuarios y sus permisos «suponiendo que haya más
+roles», foto de perfil, menú lateral colapsable — y, a mitad del trabajo, que editar una unidad
+desde el expediente no te haga perder el lugar.
+
+### La ficha de usuario: lo que NO tiene es tan informativo como lo que sí
+
+**Qué había:** la tabla listaba los módulos concedidos como etiquetas sueltas — un muro de badges
+por renglón, y sin forma de ver lo que a la persona **le falta**. Para saber si a un operador le
+faltaba Finanzas había que recordar los siete módulos y buscar cuál no estaba.
+
+**Qué hay:** la columna dice «5 de 7 módulos» y al tocarla (o al nombre) se abre la **ficha en
+panel lateral** — el mismo `PanelDetalle` del expediente de clientes, con su Escape que cierra
+solo la capa y su foco que regresa al botón. La ficha muestra **los siete módulos con palomita o
+tache** (el tache lleva el nombre tachado, no solo color), el rol, la cuenta, el último acceso y
+las acciones (editar permisos, correo de contraseña). Con la ficha abierta, la tabla **esconde
+las columnas que la ficha ya muestra** (correo, último acceso) en vez de apretarse hasta partir
+el texto en tres renglones — vuelven solas al cerrarla.
+
+### Foto de perfil sin tocar las reglas
+
+`Usuario.fotoPerfilThumbUrl`: la foto se recorta a **96×96 (~4 KB)** en el navegador ANTES de
+guardarse — lo que se sube son 4 KB, no los 3 MB de la cámara. A diferencia de la de clientes NO
+va en subcolección: los usuarios son decenas, no miles, y una subcolección exigiría publicar
+reglas nuevas — justo lo que está atorado. **`usuarioValido()` no restringe campos, así que esto
+funciona con las reglas YA publicadas.** Verificado contra el texto de la regla.
+
+La misma foto sale en **cuatro lugares** vía un solo componente (`AvatarUsuario`: foto, o
+iniciales si no hay): pie del menú lateral, barra superior, tabla de usuarios y la ficha. Se
+captura en el formulario de usuario (elegir, cambiar, quitar), y se guarda **aparte** del resto
+del perfil para no recomprimirla en cada guardado.
+
+### El menú lateral se encoge
+
+Botón «Encoger menú» al pie: **256 → 72 px**, solo iconos. Medido y verificado:
+
+- Cada enlace conserva su nombre por `title` (ratón) y `aria-label` (lector) — sin eso el menú
+  encogido son siete iconos mudos. Verificado: 10/10 enlaces con etiqueta.
+- Los rótulos de sección se vuelven líneas divisorias; el pie deja solo el avatar.
+- La preferencia va en `localStorage` (no en la URL: es «cómo me gusta ver la app», no «dónde
+  estoy») y se lee ANTES del primer render para que no parpadee ancho y luego se encoja.
+- El estado va por **contexto** y no por prop: las mismas piezas del menú viven en el cajón «Más»
+  del móvil, donde nunca debe encogerse — el cajón simplemente no provee el contexto.
+- Verificado: encoge, se recuerda al volver, se amplía.
+
+### «Editar unidad» ya no te saca del expediente (pedido a mitad del paso)
+
+**Qué pasaba:** desde el panel de una unidad, «Editar unidad» **cerraba el expediente** y abría
+el formulario; al terminar quedabas en la lista, sin rastro de dónde ibas.
+
+**Qué pasa ahora:** el expediente **no se cierra** — el formulario se apila encima (por z-index
+explícito, `porEncima`, no por orden del DOM, que es frágil) y el botón de cancelar dice
+**«Regresar al expediente»**, porque eso es exactamente lo que hace. Cerrar o guardar te deja
+donde estabas, **con el panel de la unidad todavía abierto**. Es mejor que el botón temporal
+pedido: no hay que regresar porque nunca te fuiste.
+
+Verificado paso a paso en el navegador: expediente+panel → editar (2 diálogos, expediente detrás)
+→ regresar (1 diálogo, panel en CHP-5501-E) → editar y **guardar** (regresa igual, con el dato
+actualizado). En la prueba de guardado salió un falso positivo instructivo: la placa SEMBRADA en
+el banco medía 10 caracteres y la validación real exige 5–8 — **la app validó bien**; el banco
+tenía placas irreales.
+
+`tsc` limpio, `build` ✓, `oxlint` 0 errores / 31 advertencias (la nueva es `only-export-components`
+en Sidebar por exportar el hook del colapso junto al componente — misma categoría ya aceptada en
+AuthContext y ThemeContext), 32/32 de integración, 0 errores de consola en los tres roles.
+
+---
+
+## 9.58 · Fotos de perfil, la ficha de cada persona, y el menú que se encoge (Pasos 60–62)
+
+Tres pedidos de Rodrigo pensando en que habrá más roles y más gente: ver fácil quién puede entrar
+a qué, foto de perfil por persona, y poder encoger el menú lateral.
+
+### La foto de perfil — sin castigar las lecturas
+
+`Usuario.fotoPerfilThumbUrl`: la imagen se comprime **en el cliente** a 96×96 (~4 KB, reusando
+`generarMiniatura`/`MINIATURA_AVATAR` de los clientes) y se guarda como data URL en el documento.
+
+**Por qué en el documento y no en una subcolección**, a diferencia de la foto de clientes:
+`usuarios` son decenas, no miles — 4 KB por persona no mueve la aguja — y una subcolección
+exigiría publicar reglas nuevas, que es justo lo que está atorado. Verificado contra las reglas:
+`usuarioValido()` no restringe campos, así que **esto funciona con las reglas YA publicadas**.
+
+Se captura en el formulario de usuario (elegir/cambiar/quitar, con vista previa) y se guarda
+APARTE del resto del perfil, solo si de verdad cambió (`fotoTocada`). El componente nuevo
+`AvatarUsuario` (foto, o iniciales si no hay) se usa en los **cuatro** lugares donde aparece una
+persona — pie del menú, barra superior, tabla de usuarios y su ficha — para que no haya cuatro
+versiones del mismo círculo.
+
+### La ficha: lo que NO tiene es tan informativo como lo que sí
+
+La tabla listaba los módulos concedidos como etiquetas sueltas — un muro de badges por renglón, y
+sin forma de ver lo que a alguien **le falta**. Ahora la celda dice `5 de 7 módulos` y abre
+`PanelUsuario`: la ficha lateral (reusa `PanelDetalle`, el mismo panel del expediente de clientes)
+con **los siete módulos con palomita o tache**, el rol, la cuenta, el último acceso y las acciones
+de siempre. La pregunta «¿por qué Erik no ve Reportes?» se responde de un vistazo: *Reportes ✗ No*.
+Tabla y ficha van lado a lado en escritorio (`relative flex`); en móvil la ficha cubre con
+«Regresar», y Escape cierra solo la ficha — todo heredado del panel del paso 55.
+
+### El menú lateral se encoge — y el botón vive junto a la marca
+
+- Colapsado: **72 px**, solo iconos, con `title` + `aria-label` en cada enlace — sin eso el menú
+  encogido son siete iconos sin nombre. Los rótulos de sección se vuelven líneas divisorias.
+- El botón es **solo un icono, arriba, junto a «KOTAN Fleet»** (iterado con Rodrigo en el paso 62:
+  la primera versión era un renglón con texto al pie, lejos de donde uno mira). Encogido, marca y
+  botón se apilan en columna.
+- Va por **prop** (`onAlternar`) y no por contexto, a propósito: la marca también vive en el cajón
+  «Más» del móvil, donde el botón no debe existir — el cajón simplemente no pasa la prop.
+  Verificado: el cajón móvil sale completo y sin botón.
+- La preferencia se guarda en `localStorage` (no en la URL: es «cómo me gusta ver la app», no
+  «dónde estoy») y se lee ANTES del primer render para que no parpadee. Verificado: 256 → 72 px,
+  sobrevive a recargar, y el pie muestra solo el avatar.
+- El estado va por contexto interno (`ProveedorMenu`) para que las tres piezas —marca, navegación,
+  pie— lo compartan sin acordarse de pasarlo; los helpers quedaron privados del módulo para no
+  romper Fast Refresh (`only-export-components`).
+
+### Verificado en el navegador
+
+10 usuarios sembrados con roles reales, 4 con foto y 2 con módulos recortados. La ficha de Erik
+(técnico) muestra: *Clientes ✗ · Vehículos ✗ · Mapa ✗ · Inventario ✓ · Mantenimientos ✓ ·
+Reportes ✗ · Finanzas ✗*. El foco regresa al botón que abrió la ficha; cero errores de consola;
+el recorrido de los tres roles sigue limpio.
+
+`tsc` limpio, `build` ✓, `oxlint` 0 errores / 30 advertencias (misma base).
+
+---
+
+## 9.59 · GitHub Pages en pantalla negra: los secretos llegaban vacíos (Paso 63)
+
+**Síntoma.** `https://napoelonbonaparty.github.io/Kotan-Fleet/` cargaba en negro. Consola:
+`[KOTAN Fleet] Faltan las variables VITE_FIREBASE_*` y `FirebaseError: auth/invalid-api-key`.
+
+**Diagnóstico, en orden.** El aviso lo escribe la propia app (`lib/firebase.ts`) cuando
+`apiKey` o `projectId` están **vacíos** — no cuando son incorrectos. Así que el bundle publicado se
+compiló sin credenciales. Se revisó `deploy.yml`: pasa los 7 secretos como `env` al paso de build,
+correctamente. `vite.config.ts` pone `base: "/Kotan-Fleet/"` cuando `GITHUB_PAGES=true`, y el
+`index.html` compilado apunta a `/Kotan-Fleet/assets/…` — verificado con un build local. El
+código y el workflow están sanos. Lo que llega vacío son **los secretos del repositorio**: en
+GitHub Actions, `${{ secrets.X }}` de un secreto inexistente **no es un error, es una cadena
+vacía**. Vite la incrusta tal cual, el build sale en verde y el fallo aparece hasta que alguien
+abre el sitio.
+
+**Por qué "antes funcionaba".** No cambió nada del código que lea las variables. Lo que cambia sin
+tocar el repositorio son los secretos: se borran, se recrean con otro nombre, o quedan en otro
+repositorio/environment al mover el proyecto (el job corre en `environment: github-pages`; los
+secretos de repositorio sirven, los de environment solo si están en ese environment). Verificarlos
+ya estaba en la lista de pendientes desde antes.
+
+**Qué se arregló en el repo (lo que sí está en nuestras manos):** el workflow ahora tiene **dos
+redes** para que esto no pueda volver a pasar en silencio:
+
+1. **Antes de compilar**, un paso comprueba que las seis variables de Firebase existan. Si falta
+   alguna, el despliegue se detiene con un `::error` que **nombra cuáles faltan** y explica dónde
+   se crean. La de Google Maps solo avisa: sin ella la app funciona (documentado en `.env.example`).
+2. **Después de compilar**, otro paso busca el `projectId` dentro de `dist/assets/`. Si por
+   cualquier otra razón no quedó incrustado, tampoco se publica.
+
+Probado localmente: sin variables el script lista las 6; con cuatro lista las 2 que faltan; con
+todas pasa. Y el build con variables sí incrusta el `projectId`; sin variables deja el guard — que
+es exactamente el estado del sitio publicado hoy.
+
+**Lo que tiene que hacer Rodrigo** (yo no debo manejar esas claves): en GitHub, *Settings → Secrets
+and variables → Actions*, confirmar que existen como **repository secrets** con estos nombres
+exactos — `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`,
+`VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID` (y
+`VITE_GOOGLE_MAPS_API_KEY` para el mapa). Los valores están en la consola de Firebase
+(*Configuración del proyecto → Tus apps → SDK setup*) y son los mismos del `.env` local. Luego
+subir el workflow nuevo y correr *Actions → Deploy to GitHub Pages → Run workflow*. Si algo falta,
+el registro lo dirá por su nombre.
+
+Un recordatorio que sigue abierto y se cruza con esto: el dominio `napoelonbonaparty.github.io`
+debe estar en *Authentication → Settings → Authorized domains* de Firebase, si no el login del
+sitio publicado fallará aunque las claves estén bien.

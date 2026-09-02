@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Car,
@@ -18,6 +18,7 @@ import {
   Users,
   UserX,
   X,
+  ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -42,14 +43,28 @@ import {
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CabeceraTabla, type DireccionOrden } from "@/components/common/CabeceraTabla";
+import { ChipsFiltros, type ChipFiltro } from "@/components/common/ChipsFiltros";
 import { FilaMostrarMas } from "@/components/common/FilaMostrarMas";
 import { usePaginacion } from "@/hooks/usePaginacion";
+import { cn } from "@/lib/utils";
 import { ClientDetailDialog } from "@/modules/clients/ClientDetailDialog";
 import { ClientFormDialog } from "@/modules/clients/ClientFormDialog";
 import { avatarInmediato, clienteTieneFoto, eliminarCliente, setEstatusCliente, subscribeClientes } from "@/services/clienteService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
+import { VehicleFormDialog } from "@/modules/vehicles/VehicleFormDialog";
 import { coincideTelefono, incluyeTexto, normalizarTexto } from "@/utils/format";
 import type { Cliente, EstatusCliente, TipoCliente, Vehiculo } from "@/types";
+
+/** Cómo se lee cada filtro de documentación en un chip — el valor crudo («SinINE») no se entiende. */
+const ETIQUETA_DOC: Record<string, string> = {
+  ConVehiculos: "Con unidades",
+  SinVehiculos: "Sin unidades",
+  ConINE: "Con INE",
+  SinINE: "Pendiente de INE",
+  Geolocalizado: "Geolocalizado",
+  SinGeolocalizar: "Sin geolocalizar",
+};
 
 const TIPO_BADGE: Record<TipoCliente, string> = {
   Particular: "Particular",
@@ -60,11 +75,16 @@ const TIPO_BADGE: Record<TipoCliente, string> = {
 type FiltroEstatus = "Todos" | EstatusCliente;
 type FiltroTipo = "Todos" | TipoCliente;
 type FiltroDocumentacion = "Todos" | "ConINE" | "SinINE" | "Geolocalizado" | "SinGeolocalizar" | "ConVehiculos" | "SinVehiculos";
+/** Por qué columna se ordena. "" = el orden natural del servidor (por nombre, como llega). */
+type ClaveOrden = "" | "nombre" | "tipo" | "flota" | "estatus";
+type Agrupacion = "ninguno" | "tipo" | "estatus";
 
 export default function ClientsPage() {
   const navigate = useNavigate();
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
+  /** Editar una unidad desde el panel lateral del expediente (paso 55), sin cambiar de módulo. */
+  const [vehiculoEditando, setVehiculoEditando] = useState<Vehiculo | null>(null);
   const [cargando, setCargando] = useState(true);
 
   // Filtros con valor por defecto "Todos"
@@ -74,6 +94,21 @@ export default function ClientsPage() {
   const [filtroEstatus, setFiltroEstatus] = useFiltroEnUrl<FiltroEstatus>("estatus", "Todos");
   const [filtroTipo, setFiltroTipo] = useFiltroEnUrl<FiltroTipo>("tipo", "Todos");
   const [filtroDoc, setFiltroDoc] = useFiltroEnUrl<FiltroDocumentacion>("doc", "Todos");
+  /**
+   * Orden, densidad y agrupación viven en la URL igual que los filtros (paso 56): así una vista
+   * armada —«los flotilleros, de más a menos unidades»— se puede compartir por WhatsApp y
+   * sobrevive a recargar y a ir y volver.
+   *
+   * NOTA (paso 57): los botones de agrupar y compactar se quitaron de la barra por decisión de
+   * diseño, pero la capacidad sigue viva y se lee de la URL (`?grupo=tipo`, `?densidad=compacto`).
+   * Por eso aquí solo se toma el valor y no el setter. Volver a exponerlas es agregar el control;
+   * la lógica de abajo no hay que reescribirla.
+   */
+  const [ordenClave, setOrdenClave] = useFiltroEnUrl<ClaveOrden>("orden", "");
+  const [ordenDir, setOrdenDir] = useFiltroEnUrl<DireccionOrden>("dir", "asc");
+  const [compacto] = useFiltroEnUrl<string>("densidad", "");
+  const [agrupacion] = useFiltroEnUrl<Agrupacion>("grupo", "ninguno");
+  const esCompacto = compacto === "compacto";
 
   const [dialogAbierto, setDialogAbierto] = useState(false);
   const [clienteEditando, setClienteEditando] = useState<Cliente | null>(null);
@@ -150,18 +185,21 @@ export default function ClientsPage() {
     setFiltroDoc("Todos");
   }
 
-  const clientesFiltrados = useMemo(() => {
-    const texto = normalizarTexto(busqueda);
+  /**
+   * ¿Este cliente pasa los filtros? Se saca a una función suelta —y no queda enterrada dentro del
+   * useMemo— porque la usan DOS cosas: la lista filtrada y los contadores de cada opción. Si
+   * estuviera duplicada, un cambio en la regla dejaría los números mintiendo (paso 56).
+   *
+   * `omitir` deja fuera un filtro a propósito: para contar cuántos habría en «Empresarial» hay
+   * que aplicar todos los demás filtros PERO no el de tipo — si no, la opción que no está elegida
+   * siempre contaría cero. Es el conteo por facetas de toda la vida.
+   */
+  const pasaFiltros = useCallback(
+    (c: Cliente, omitir?: "estatus" | "tipo" | "doc" | "busqueda") => {
+      if (omitir !== "estatus" && filtroEstatus !== "Todos" && c.estatus !== filtroEstatus) return false;
+      if (omitir !== "tipo" && filtroTipo !== "Todos" && c.tipoCliente !== filtroTipo) return false;
 
-    return clientes.filter((c) => {
-      // 1. Filtro de Estatus
-      if (filtroEstatus !== "Todos" && c.estatus !== filtroEstatus) return false;
-
-      // 2. Filtro de Tipo de Cliente
-      if (filtroTipo !== "Todos" && c.tipoCliente !== filtroTipo) return false;
-
-      // 3. Filtro de Documentación / Operativo
-      if (filtroDoc !== "Todos") {
+      if (omitir !== "doc" && filtroDoc !== "Todos") {
         const tieneIne = clienteTieneFoto(c);
         const tieneGeo = Boolean(c.lat && c.lng);
         const cantAutos = vehiculosPorCliente.get(c.id)?.length ?? 0;
@@ -174,7 +212,8 @@ export default function ClientsPage() {
         if (filtroDoc === "SinVehiculos" && cantAutos > 0) return false;
       }
 
-      // 4. Búsqueda de texto amplia
+      if (omitir === "busqueda") return true;
+      const texto = normalizarTexto(busqueda);
       if (!texto) return true;
       return (
         incluyeTexto(c.nombreCompleto, texto) ||
@@ -187,8 +226,85 @@ export default function ClientsPage() {
         incluyeTexto((c.direccion ?? ""), texto) ||
         incluyeTexto((c.empresaRazonSocial ?? ""), texto)
       );
+    },
+    [busqueda, filtroEstatus, filtroTipo, filtroDoc, vehiculosPorCliente],
+  );
+
+  const clientesFiltrados = useMemo(() => {
+    const lista = clientes.filter((c) => pasaFiltros(c));
+    const claveGrupo = (c: Cliente) => (agrupacion === "tipo" ? c.tipoCliente : agrupacion === "estatus" ? c.estatus : "");
+    if (!ordenClave && agrupacion === "ninguno") return lista;
+
+    const signo = ordenDir === "asc" ? 1 : -1;
+    const autos = (c: Cliente) => vehiculosPorCliente.get(c.id)?.length ?? 0;
+    // `localeCompare` con "es" para que la Ñ y los acentos queden donde un hispanohablante los
+    // busca; `sort` sobre una copia porque `filter` ya devolvió un arreglo nuevo, pero el orden
+    // debe ser estable y explícito.
+    return [...lista].sort((a, b) => {
+      // Agrupar es, en el fondo, ordenar primero por la clave del grupo: así los grupos salen
+      // contiguos y la paginación que ya existía sigue sirviendo tal cual (paso 56).
+      if (agrupacion !== "ninguno") {
+        const g = claveGrupo(a).localeCompare(claveGrupo(b), "es");
+        if (g !== 0) return g;
+      }
+      switch (ordenClave) {
+        case "flota":
+          // A igual número de unidades, por nombre: si no, dos clientes con 2 autos se barajan
+          // en cada render y la lista "salta" sola.
+          return (autos(a) - autos(b)) * signo || a.nombreCompleto.localeCompare(b.nombreCompleto, "es");
+        case "tipo":
+          return a.tipoCliente.localeCompare(b.tipoCliente, "es") * signo || a.nombreCompleto.localeCompare(b.nombreCompleto, "es");
+        case "estatus":
+          return a.estatus.localeCompare(b.estatus, "es") * signo || a.nombreCompleto.localeCompare(b.nombreCompleto, "es");
+        case "nombre":
+          return a.nombreCompleto.localeCompare(b.nombreCompleto, "es") * signo;
+        default:
+          return a.nombreCompleto.localeCompare(b.nombreCompleto, "es");
+      }
     });
-  }, [clientes, busqueda, filtroEstatus, filtroTipo, filtroDoc, vehiculosPorCliente]);
+  }, [clientes, pasaFiltros, ordenClave, ordenDir, vehiculosPorCliente, agrupacion]);
+
+  /** Lo que está filtrando ahora, para pintarlo como chips quitables uno por uno. */
+  const chipsActivos: ChipFiltro[] = [
+    busqueda ? { campo: "Buscando", valor: busqueda, onQuitar: () => setBusqueda("") } : null,
+    filtroEstatus !== "Todos" ? { campo: "Estatus", valor: filtroEstatus, onQuitar: () => setFiltroEstatus("Todos") } : null,
+    filtroTipo !== "Todos" ? { campo: "Tipo", valor: filtroTipo, onQuitar: () => setFiltroTipo("Todos") } : null,
+    filtroDoc !== "Todos" ? { campo: "Filtro", valor: ETIQUETA_DOC[filtroDoc], onQuitar: () => setFiltroDoc("Todos") } : null,
+  ].filter((c): c is ChipFiltro => c !== null);
+
+  /** A qué grupo pertenece un cliente según la agrupación elegida. */
+  const claveDeGrupo = useCallback(
+    (c: Cliente) => (agrupacion === "tipo" ? c.tipoCliente : agrupacion === "estatus" ? c.estatus : ""),
+    [agrupacion],
+  );
+
+  /** Cuántos hay en cada grupo, contados sobre lo FILTRADO (no sobre el total): el encabezado
+   *  debe describir lo que se está viendo. */
+  const conteoPorGrupo = useMemo(() => {
+    const m = new Map<string, number>();
+    if (agrupacion !== "ninguno") clientesFiltrados.forEach((c) => m.set(claveDeGrupo(c), (m.get(claveDeGrupo(c)) ?? 0) + 1));
+    return m;
+  }, [clientesFiltrados, agrupacion, claveDeGrupo]);
+
+  /** Grupos plegados. Es estado efímero de la vista, no va a la URL: nadie comparte «con
+   *  Particular plegado». */
+  const [gruposPlegados, setGruposPlegados] = useState<Set<string>>(new Set());
+
+  /** Elegir orden desde una cabecera. Repetir la misma opción lo QUITA — así se vuelve al orden
+   *  natural sin tener que adivinar dónde está el "sin orden". */
+  function aplicarOrden(clave: string, direccion: DireccionOrden) {
+    if (ordenClave === clave && ordenDir === direccion) {
+      setOrdenClave("");
+      return;
+    }
+    setOrdenClave(clave as ClaveOrden);
+    setOrdenDir(direccion);
+  }
+
+  /** Cuántos clientes quedarían con cada opción, contando los demás filtros pero no el propio. */
+  function contar(omitir: "estatus" | "tipo" | "doc", cumple: (c: Cliente) => boolean) {
+    return clientes.filter((c) => pasaFiltros(c, omitir) && cumple(c)).length;
+  }
 
   /** Se pintan por tandas: la lista completa son decenas de miles de nodos DOM. */
   const pagClientes = usePaginacion(clientesFiltrados);
@@ -482,22 +598,96 @@ export default function ClientsPage() {
             </div>
           </div>
 
+          {/* Lo que se está filtrando, en todo el ancho (paso 57).
+
+              Aquí vivían también los botones de «Agrupar» y «Compacto». Se quitaron a pedido de
+              Rodrigo: en la práctica el renglón se veía cargado y esa fila debe servir para UNA
+              cosa —decir qué filtros están puestos y poder soltarlos—, que es lo que se consulta
+              todo el día. El espacio que ocupaban ahora es de los chips, que antes se apretaban
+              contra la izquierda. */}
+          <div className="mb-3">
+            <ChipsFiltros
+              chips={chipsActivos}
+              mostrados={clientesFiltrados.length}
+              total={clientes.length}
+              onLimpiarTodo={limpiarFiltros}
+              sustantivo="cliente"
+            />
+          </div>
+
           {/* Tabla de Clientes Enriquecida */}
           <div className="rounded-md border overflow-hidden">
             {/* móvil: Nombre|Estatus|Acciones */}
             <Table className="col-movil-2 col-movil-3 col-tableta-4 col-tableta-5">
               <TableHeader>
                 <TableRow className="bg-muted/40">
-                  <TableHead>Nombre / Padrón</TableHead>
-                  <TableHead>Tipo</TableHead>
+                  {/* Cada cabecera ordena y filtra desde su propio menú (paso 56). Los contadores
+                      se calculan por facetas: cuentan aplicando los DEMÁS filtros, no el propio. */}
+                  <CabeceraTabla
+                    titulo="Nombre / Padrón"
+                    claveOrden="nombre"
+                    ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null}
+                    onOrdenar={aplicarOrden}
+                  />
+                  <CabeceraTabla
+                    titulo="Tipo"
+                    claveOrden="tipo"
+                    ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null}
+                    onOrdenar={aplicarOrden}
+                    etiquetaFiltro="Mostrar solo"
+                    valorFiltro={filtroTipo}
+                    onFiltrar={(v) => setFiltroTipo(v as FiltroTipo)}
+                    opcionesFiltro={[
+                      { valor: "Todos", etiqueta: "Todos los tipos", cuantos: contar("tipo", () => true) },
+                      ...(Object.keys(TIPO_BADGE) as TipoCliente[]).map((t) => ({ valor: t, etiqueta: t, cuantos: contar("tipo", (c) => c.tipoCliente === t) })),
+                    ]}
+                  />
                   <TableHead>Contacto</TableHead>
-                  <TableHead>Flota Asignada</TableHead>
+                  <CabeceraTabla
+                    titulo="Flota Asignada"
+                    claveOrden="flota"
+                    ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null}
+                    onOrdenar={aplicarOrden}
+                    etiquetaAsc="Menos unidades primero"
+                    etiquetaDesc="Más unidades primero"
+                    etiquetaFiltro="Mostrar solo"
+                    valorFiltro={filtroDoc === "ConVehiculos" || filtroDoc === "SinVehiculos" ? filtroDoc : "Todos"}
+                    onFiltrar={(v) => setFiltroDoc(v as FiltroDocumentacion)}
+                    opcionesFiltro={[
+                      { valor: "Todos", etiqueta: "Con y sin unidades", cuantos: contar("doc", () => true) },
+                      { valor: "ConVehiculos", etiqueta: "Con unidades", cuantos: contar("doc", (c) => (vehiculosPorCliente.get(c.id)?.length ?? 0) > 0) },
+                      { valor: "SinVehiculos", etiqueta: "Sin unidades", cuantos: contar("doc", (c) => (vehiculosPorCliente.get(c.id)?.length ?? 0) === 0) },
+                    ]}
+                  />
                   <TableHead>Dirección</TableHead>
-                  <TableHead>Estatus</TableHead>
+                  <CabeceraTabla
+                    titulo="Estatus"
+                    claveOrden="estatus"
+                    ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null}
+                    onOrdenar={aplicarOrden}
+                    etiquetaAsc="Activos primero"
+                    etiquetaDesc="Inactivos primero"
+                    etiquetaFiltro="Mostrar solo"
+                    valorFiltro={filtroEstatus}
+                    onFiltrar={(v) => setFiltroEstatus(v as FiltroEstatus)}
+                    opcionesFiltro={[
+                      { valor: "Todos", etiqueta: "Activos e inactivos", cuantos: contar("estatus", () => true) },
+                      { valor: "Activo", etiqueta: "Solo activos", cuantos: contar("estatus", (c) => c.estatus === "Activo") },
+                      { valor: "Inactivo", etiqueta: "Solo inactivos", cuantos: contar("estatus", (c) => c.estatus === "Inactivo") },
+                    ]}
+                  />
                   <TableHead className="text-right">Acciones</TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              {/*
+                MODO COMPACTO (paso 56). Va como una clase en el <tbody> y no celda por celda: la
+                fila es alta por el CONTENIDO —avatar de 36 px y dos o tres renglones de texto—,
+                así que apretar el padding solo quitaba 8 px. Aquí se encoge el avatar y se
+                esconden los renglones secundarios (empresa, ID, correo, segunda línea de
+                dirección), que es lo que de verdad hace que quepan al doble. Los datos siguen
+                estando: se leen en el expediente, y basta un toque para volver a «Cómodo».
+              */}
+              <TableBody className={cn(esCompacto && "tabla-compacta")}>
                 {cargando && (
                   <TableRow>
                     <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
@@ -522,13 +712,49 @@ export default function ClientsPage() {
                   </TableRow>
                 )}
                 {!cargando &&
-                  pagClientes.visibles.map((cliente) => {
+                  pagClientes.visibles.map((cliente, indice) => {
                     const autos = vehiculosPorCliente.get(cliente.id) ?? [];
                     const tieneIne = clienteTieneFoto(cliente);
                     const avatarUrl = avatarInmediato(cliente);
                     const tieneGeo = Boolean(cliente.lat && cliente.lng);
 
+                    // El encabezado de grupo se emite cuando cambia la clave respecto a la fila
+                    // anterior. Como la lista ya viene ordenada por grupo, esto los deja
+                    // contiguos sin tocar la paginación que ya existía.
+                    const grupo = claveDeGrupo(cliente);
+                    const grupoAnterior = indice > 0 ? claveDeGrupo(pagClientes.visibles[indice - 1]) : null;
+                    const abreGrupo = agrupacion !== "ninguno" && grupo !== grupoAnterior;
+                    const plegado = gruposPlegados.has(grupo);
+
                     return (
+                      <Fragment key={cliente.id}>
+                      {abreGrupo && (
+                        <TableRow className="border-y bg-muted/60 hover:bg-muted/60" data-grupo={grupo}>
+                          <TableCell colSpan={7} className="p-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setGruposPlegados((prev) => {
+                                  const s = new Set(prev);
+                                  if (s.has(grupo)) s.delete(grupo);
+                                  else s.add(grupo);
+                                  return s;
+                                })
+                              }
+                              aria-expanded={!plegado}
+                              aria-label={`${grupo}, ${conteoPorGrupo.get(grupo) ?? 0} clientes. ${plegado ? "Desplegar" : "Plegar"} el grupo`}
+                              className="flex min-h-11 w-full items-center gap-2 px-3 text-left text-xs font-bold uppercase tracking-wide text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                            >
+                              <ChevronRight className={cn("h-4 w-4 shrink-0 transition-transform", !plegado && "rotate-90")} aria-hidden />
+                              <span>{grupo}</span>
+                              <span className="font-mono text-[11px] font-normal text-muted-foreground">
+                                ({conteoPorGrupo.get(grupo) ?? 0})
+                              </span>
+                            </button>
+                          </TableCell>
+                        </TableRow>
+                      )}
+                      {!plegado && (
                       <TableRow key={cliente.id} className="hover:bg-muted/30">
                         {/* Columna Nombre y Avatar */}
                         <TableCell>
@@ -562,7 +788,7 @@ export default function ClientsPage() {
                               <div className="font-semibold text-sm text-foreground flex items-center gap-1.5">
                                 <span>{cliente.nombreCompleto}</span>
                               </div>
-                              <div className="text-xs text-muted-foreground flex items-center gap-2">
+                              <div className="fila-secundaria text-xs text-muted-foreground flex items-center gap-2">
                                 {cliente.empresaRazonSocial ? (
                                   <span className="font-medium text-primary">{cliente.empresaRazonSocial}</span>
                                 ) : (
@@ -592,7 +818,7 @@ export default function ClientsPage() {
                             <span>{cliente.telefono}</span>
                           </div>
                           {cliente.correo && (
-                            <div className="flex items-center gap-1.5 text-muted-foreground truncate max-w-[180px] mt-0.5">
+                            <div className="fila-secundaria flex items-center gap-1.5 text-muted-foreground truncate max-w-[180px] mt-0.5">
                               <Mail className="h-3.5 w-3.5 shrink-0" />
                               <span className="truncate">{cliente.correo}</span>
                             </div>
@@ -693,6 +919,8 @@ export default function ClientsPage() {
                           </div>
                         </TableCell>
                       </TableRow>
+                      )}
+                      </Fragment>
                     );
                   })}
                 <FilaMostrarMas columnas={7} paginacion={pagClientes} que="clientes" />
@@ -757,9 +985,26 @@ export default function ClientsPage() {
           navigate(`/finanzas?nuevoPago=${encodeURIComponent(cliente.id)}`);
         }}
         onVerVehiculo={(vehiculo) => {
+          // Solo desde el botón «Expediente completo» del panel: tocar la fila ya NO sale de aquí.
           expediente.cerrar();
           navigate(`/vehiculos?expediente=${encodeURIComponent(vehiculo.id)}`);
         }}
+        onEditarVehiculo={(vehiculo) => {
+          // El expediente NO se cierra (paso 61): el formulario se apila encima y al cerrarlo
+          // sigues exactamente donde estabas, con el panel de la unidad abierto. Antes se cerraba
+          // y al terminar de editar te quedabas en la lista, sin rastro de dónde ibas.
+          setVehiculoEditando(vehiculo);
+        }}
+      />
+
+      {/* Editar una unidad sin salir de Clientes (paso 55). Solo necesita la lista de clientes,
+          que esta pantalla ya tiene suscrita — de ahí que salga barato montarlo aquí. */}
+      <VehicleFormDialog
+        open={!!vehiculoEditando}
+        onOpenChange={(abierto) => !abierto && setVehiculoEditando(null)}
+        vehiculo={vehiculoEditando}
+        clientes={clientes}
+        porEncima
       />
 
       {/* Diálogo de confirmación para eliminar cliente */}

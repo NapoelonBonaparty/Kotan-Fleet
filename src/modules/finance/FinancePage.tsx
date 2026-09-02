@@ -38,7 +38,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { PaymentFormDialog } from "@/modules/finance/PaymentFormDialog";
 import { subscribeClientes } from "@/services/clienteService";
-import { eliminarPago, subscribePagos } from "@/services/pagoService";
+import { eliminarPago, recalcularEstadosCuenta, subscribePagos, subscribePagosDesde } from "@/services/pagoService";
+import { CORTE_12_MESES, CORTE_MES_ACTUAL } from "@/lib/ventanas";
 import { subscribeVehiculos } from "@/services/vehiculoService";
 import { CONCEPTO_PAGO_LABELS, CONCEPTOS_PAGO, METODO_PAGO_LABELS, type Cliente, type ConceptoPago, type Pago, type Vehiculo, type MetodoPago } from "@/types";
 import { calcularResumenFinanzas, etiquetaPeriodo, periodoDeFecha } from "@/utils/facturacion";
@@ -79,6 +80,14 @@ export default function FinancePage() {
    *  en una lista sin buscador. */
   const [paramsUrl, setParamsUrl] = useSearchParams();
   const [pagoParaEliminar, setPagoParaEliminar] = useState<Pago | null>(null);
+  /**
+   * Cuánto historial de pagos está cargado (paso 53). Por defecto SOLO el mes en curso — que es
+   * lo que los KPI enseñan — y los niveles siguientes se piden con un botón. La cartera vencida
+   * NO depende de esto (sale del estado de cuenta de cada vehículo), así que recortar la ventana
+   * no puede inventar deuda; solo decide cuántos renglones tiene la tabla de historial.
+   */
+  const [nivelHistorial, setNivelHistorial] = useState<"mes" | "12meses" | "todo">("mes");
+  const [inicializando, setInicializando] = useState(false);
   const [eliminando, setEliminando] = useState(false);
 
   useEffect(() => {
@@ -115,26 +124,52 @@ export default function FinancePage() {
       setVehiculos(data);
       marcarLista("vehiculos");
     }, manejarError);
-    const unsubPagos = subscribePagos((data) => {
+    const alLlegarPagos = (data: Pago[]) => {
       setPagos(data);
       setPeriodoHoy(periodoDeFecha(new Date()));
       marcarLista("pagos");
-    }, manejarError);
+    };
+    // El nivel decide la consulta. Los cortes vienen de lib/ventanas.ts para que Reportes y esta
+    // pantalla compartan el MISMO listener de Firestore cuando piden la misma ventana.
+    const unsubPagos =
+      nivelHistorial === "todo"
+        ? subscribePagos(alLlegarPagos, manejarError)
+        : subscribePagosDesde(nivelHistorial === "12meses" ? CORTE_12_MESES : CORTE_MES_ACTUAL, alLlegarPagos, manejarError);
 
     return () => {
       unsubClientes();
       unsubVehiculos();
       unsubPagos();
     };
-  }, []);
+  }, [nivelHistorial]);
 
   const clientesPorId = useMemo(() => new Map(clientes.map((c) => [c.id, c])), [clientes]);
   const vehiculosPorId = useMemo(() => new Map(vehiculos.map((v) => [v.id, v])), [vehiculos]);
 
+  // Paso 53: la cartera sale del estado de cuenta denormalizado de los vehículos — esta pantalla
+  // ya no necesita un solo documento de `pagos` para saber quién debe.
   const resumen = useMemo(
-    () => (periodoHoy ? calcularResumenFinanzas(clientes, vehiculos, pagos, periodoHoy) : null),
-    [clientes, vehiculos, pagos, periodoHoy],
+    () => (periodoHoy ? calcularResumenFinanzas(clientes, vehiculos, periodoHoy) : null),
+    [clientes, vehiculos, periodoHoy],
   );
+
+  /** Inicializa (o auto-repara) los estados de cuenta leyendo los pagos del servidor — el botón del aviso ámbar. */
+  async function inicializarEstados() {
+    setInicializando(true);
+    try {
+      const r = await recalcularEstadosCuenta(vehiculos);
+      toast.success(
+        r.vehiculosActualizados === 0
+          ? "Los estados de cuenta ya estaban al día."
+          : `Estado de cuenta inicializado: ${r.vehiculosActualizados} vehículos actualizados (leyendo ${r.pagosLeidos} pagos).`,
+      );
+    } catch (error) {
+      console.error(error);
+      toast.error(error instanceof Error ? error.message : "No se pudo inicializar el estado de cuenta.");
+    } finally {
+      setInicializando(false);
+    }
+  }
 
   const cobradoEsteMes = useMemo(() => {
     if (!periodoHoy) return 0;
@@ -221,12 +256,13 @@ export default function FinancePage() {
     if (!pagoParaEliminar) return;
     setEliminando(true);
     try {
-      await eliminarPago(pagoParaEliminar.id);
-      toast.success("Pago eliminado del historial correctamente.");
+      await eliminarPago(pagoParaEliminar);
+      toast.success("Pago eliminado y estado de cuenta actualizado.");
       setPagoParaEliminar(null);
     } catch (error) {
       console.error("Error al eliminar pago:", error);
-      toast.error("No se pudo eliminar el pago.");
+      // El servicio explica el caso sin conexión (necesita releer del servidor); se muestra tal cual.
+      toast.error(error instanceof Error ? error.message : "No se pudo eliminar el pago.");
     } finally {
       setEliminando(false);
     }
@@ -243,6 +279,25 @@ export default function FinancePage() {
         </Button>
       }
     >
+      {resumen && resumen.vehiculosSinCalcular > 0 && (
+        <Card className="mb-4 border-warning/50 bg-warning/5" data-aviso-inicializar="">
+          <CardContent className="flex flex-wrap items-center gap-3 py-4">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-warning" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold">Falta inicializar el estado de cuenta de {resumen.vehiculosSinCalcular} vehículo{resumen.vehiculosSinCalcular === 1 ? "" : "s"}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Es un paso de una sola vez: se leen los pagos ya registrados y cada vehículo guarda sus meses pagados. Hasta entonces,
+                la cartera muestra «—» en lugar de una cifra incompleta. Necesita conexión.
+              </p>
+            </div>
+            <Button size="sm" onClick={() => void inicializarEstados()} disabled={inicializando} className="gap-2">
+              {inicializando && <Loader2 className="h-4 w-4 animate-spin" />}
+              {inicializando ? "Inicializando…" : "Inicializar ahora"}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
       <div className="mb-4 grid gap-4 sm:grid-cols-3">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -251,12 +306,14 @@ export default function FinancePage() {
           </CardHeader>
           <CardContent>
             <div className={cn("text-2xl font-bold", (resumen?.totalAdeudado ?? 0) > 0 && "text-warning")}>
-              {formatMoneda(resumen?.totalAdeudado ?? 0)}
+              {resumen && resumen.vehiculosSinCalcular > 0 ? "—" : formatMoneda(resumen?.totalAdeudado ?? 0)}
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
-              {resumen && resumen.clientesAtrasados > 0
-                ? `${resumen.clientesAtrasados} de ${resumen.clientesFacturables} clientes atrasados`
-                : "todos al corriente"}
+              {resumen && resumen.vehiculosSinCalcular > 0
+                ? "se muestra al inicializar (aviso de arriba)"
+                : resumen && resumen.clientesAtrasados > 0
+                  ? `${resumen.clientesAtrasados} de ${resumen.clientesFacturables} clientes atrasados`
+                  : "todos al corriente"}
             </p>
           </CardContent>
         </Card>
@@ -365,8 +422,12 @@ export default function FinancePage() {
                               <p className="truncate text-xs text-muted-foreground">{fila.cliente.empresaRazonSocial}</p>
                             )}
                           </div>
-                          <Badge variant={fila.resumen.alCorriente ? "success" : "warning"} className="shrink-0">
-                            {fila.resumen.alCorriente ? "Al corriente" : `${fila.resumen.mesesAtrasoMax} mes${fila.resumen.mesesAtrasoMax === 1 ? "" : "es"}`}
+                          <Badge variant={fila.resumen.vehiculosSinCalcular > 0 ? "outline" : fila.resumen.alCorriente ? "success" : "warning"} className="shrink-0">
+                            {fila.resumen.vehiculosSinCalcular > 0
+                              ? "Sin inicializar"
+                              : fila.resumen.alCorriente
+                                ? "Al corriente"
+                                : `${fila.resumen.mesesAtrasoMax} mes${fila.resumen.mesesAtrasoMax === 1 ? "" : "es"}`}
                           </Badge>
                         </div>
 
@@ -374,7 +435,7 @@ export default function FinancePage() {
                           <div>
                             <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Adeudo</p>
                             <p className={cn("text-xl font-bold", !fila.resumen.alCorriente && "text-warning")}>
-                              {formatMoneda(fila.resumen.montoAdeudado)}
+                              {fila.resumen.vehiculosSinCalcular > 0 ? "—" : formatMoneda(fila.resumen.montoAdeudado)}
                             </p>
                           </div>
                           <p className="pb-1 text-xs text-muted-foreground">
@@ -408,7 +469,9 @@ export default function FinancePage() {
                               {fila.vehiculos.map(({ vehiculo, estado }) => (
                                 <div key={vehiculo.id} className="flex items-center justify-between gap-2 text-xs">
                                   <span className="font-mono font-medium">{vehiculo.placas}</span>
-                                  {estado.mesesAtrasados > 0 ? (
+                                  {estado.sinCalcular ? (
+                                    <span className="text-muted-foreground">Sin inicializar</span>
+                                  ) : estado.mesesAtrasados > 0 ? (
                                     <span className="text-right text-warning">{formatMoneda(estado.montoAdeudado)}</span>
                                   ) : (
                                     <span className="text-muted-foreground">Al corriente</span>
@@ -492,14 +555,14 @@ export default function FinancePage() {
                               </TableCell>
                               <TableCell className="text-sm text-muted-foreground">{fila.resumen.vehiculosFacturables}</TableCell>
                               <TableCell>
-                                <Badge variant={fila.resumen.alCorriente ? "success" : "warning"}>
-                                  {fila.resumen.alCorriente ? "Al corriente" : "Atrasado"}
+                                <Badge variant={fila.resumen.vehiculosSinCalcular > 0 ? "outline" : fila.resumen.alCorriente ? "success" : "warning"}>
+                                  {fila.resumen.vehiculosSinCalcular > 0 ? "Sin inicializar" : fila.resumen.alCorriente ? "Al corriente" : "Atrasado"}
                                 </Badge>
                               </TableCell>
                               <TableCell className="text-sm text-muted-foreground">
                                 {fila.resumen.mesesAtrasoMax > 0 ? `${fila.resumen.mesesAtrasoMax} mes${fila.resumen.mesesAtrasoMax === 1 ? "" : "es"}` : "—"}
                               </TableCell>
-                              <TableCell className="text-sm font-medium">{formatMoneda(fila.resumen.montoAdeudado)}</TableCell>
+                              <TableCell className="text-sm font-medium">{fila.resumen.vehiculosSinCalcular > 0 ? "—" : formatMoneda(fila.resumen.montoAdeudado)}</TableCell>
                               <TableCell className="text-right">
                                 {/* Era `variant="ghost"`: sin fondo ni borde, se leía como texto de la
                                     tabla y nadie lo tomaba por botón. Ahora es un botón de verdad, y
@@ -583,6 +646,29 @@ export default function FinancePage() {
         <TabsContent value="pagos">
           <Card>
             <CardContent className="space-y-4 pt-6">
+              {/* Cuánto historial está cargado (paso 53). El default es el mes en curso: la tabla
+                  del día a día. Los botones piden más SOLO cuando alguien lo necesita — así una
+                  colección que crece para siempre no se descarga entera en cada apertura. */}
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2" data-nivel-historial="">
+                <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+                  {nivelHistorial === "todo"
+                    ? <>Mostrando <span className="font-semibold text-foreground">todo el historial</span> ({pagos.length} pagos).</>
+                    : nivelHistorial === "12meses"
+                      ? <>Mostrando los últimos <span className="font-semibold text-foreground">12 meses</span> ({pagos.length} pagos). La búsqueda solo busca en lo cargado.</>
+                      : <>Mostrando <span className="font-semibold text-foreground">el mes en curso</span> ({pagos.length} pagos). La búsqueda solo busca en lo cargado.</>}
+                </p>
+                {nivelHistorial === "mes" && (
+                  <Button variant="outline" size="sm" className="h-8 rounded-lg text-xs" onClick={() => setNivelHistorial("12meses")}>
+                    Cargar 12 meses
+                  </Button>
+                )}
+                {nivelHistorial !== "todo" && (
+                  <Button variant="outline" size="sm" className="h-8 rounded-lg text-xs" onClick={() => setNivelHistorial("todo")}>
+                    Cargar todo el historial
+                  </Button>
+                )}
+              </div>
+
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="relative sm:max-w-sm sm:flex-1">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -634,7 +720,11 @@ export default function FinancePage() {
                     {!cargando && pagosFiltrados.length === 0 && (
                       <TableRow>
                         <TableCell colSpan={8} className="py-10 text-center text-sm text-muted-foreground">
-                          {busquedaPagos ? "No hay pagos que coincidan con la búsqueda." : "Aún no hay pagos registrados."}
+                          {busquedaPagos
+                            ? "No hay pagos que coincidan con la búsqueda en lo cargado."
+                            : nivelHistorial === "todo"
+                              ? "Aún no hay pagos registrados."
+                              : "Sin pagos en el período cargado — usa «Cargar todo el historial» para ver los anteriores."}
                         </TableCell>
                       </TableRow>
                     )}
@@ -687,7 +777,6 @@ export default function FinancePage() {
         pago={pagoEditando}
         clientes={clientes}
         vehiculos={vehiculos}
-        pagos={pagos}
         periodoHoy={periodoHoy}
         clienteIdInicial={clienteParaNuevoPago}
       />

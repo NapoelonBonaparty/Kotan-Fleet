@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Car, CreditCard, History, Radio, Receipt, Users, Wrench } from "lucide-react";
+import { Car, CreditCard, History, Radio, Receipt, Users, Wrench, SatelliteDish } from "lucide-react";
 import { toast } from "sonner";
 
 import { PageContainer } from "@/components/layout/PageContainer";
 import { useFiltroEnUrl } from "@/hooks/useUrlEstado";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ClientesReportTab,
@@ -11,14 +12,16 @@ import {
   HistorialReportTab,
   InventarioReportTab,
   MantenimientosReportTab,
+  MonitoreoReportTab,
   PagosReportTab,
   VehiculosReportTab,
 } from "@/modules/reports/ReportTabs";
 import { subscribeClientes } from "@/services/clienteService";
 import { subscribeDispositivosGps } from "@/services/gpsService";
 import { subscribeHistorialTraspasos } from "@/services/historialGpsService";
-import { subscribeMantenimientos } from "@/services/mantenimientoService";
-import { subscribePagos } from "@/services/pagoService";
+import { subscribeMantenimientos, subscribeMantenimientosOperativos } from "@/services/mantenimientoService";
+import { subscribePagos, subscribePagosDesde } from "@/services/pagoService";
+import { CORTE_12_MESES } from "@/lib/ventanas";
 import { listarStaffActivo } from "@/services/usuarioService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
 import type { Cliente, DispositivoGps, HistorialGpsTraspaso, Mantenimiento, Pago, Usuario, Vehiculo } from "@/types";
@@ -31,6 +34,26 @@ import { periodoDeFecha } from "@/utils/facturacion";
  * ReportTable.tsx y reportService.ts). Todas las suscripciones viven aquí arriba y se pasan como
  * props a cada pestaña, para no repetir 5 veces la misma lectura de Firestore.
  */
+/** Aviso de ventana (paso 53): dice qué parte del histórico está cargada y ofrece traerlo todo. */
+function BandaHistorial({ texto, completo, onCargarTodo }: { texto: string; completo: boolean; onCargarTodo: () => void }) {
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2" data-banda-historial="">
+      <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+        {completo ? (
+          <>Mostrando <span className="font-semibold text-foreground">todo el histórico</span>. El reporte exporta lo que ves.</>
+        ) : (
+          <>Mostrando <span className="font-semibold text-foreground">{texto}</span>. El reporte exporta lo que ves — para el histórico completo usa el botón.</>
+        )}
+      </p>
+      {!completo && (
+        <Button variant="outline" size="sm" className="h-8 rounded-lg text-xs" onClick={onCargarTodo}>
+          Cargar todo el histórico
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export default function ReportsPage() {
   // La pestaña activa vive en la URL. Antes era `defaultValue` (no controlado): al ir a otro
   // módulo y volver, o al recargar, siempre se regresaba a la primera pestaña.
@@ -46,6 +69,15 @@ export default function ReportsPage() {
   // "Hoy" en formato "YYYY-MM". Se fija al llegar la primera instantánea de pagos y nunca dentro
   // de un useMemo — misma razón que en Finanzas (ver la nota de pureza en facturacion.ts).
   const [periodoHoy, setPeriodoHoy] = useState<string | null>(null);
+  /**
+   * Paso 53: por defecto los reportes cargan 12 meses de pagos y la vista operativa de
+   * mantenimientos (abiertos + 3 meses). El botón «cargar todo» de cada pestaña trae el resto —
+   * un reporte de TODO el histórico se paga solo cuando de verdad se exporta, no en cada visita.
+   */
+  const [todoElHistorial, setTodoElHistorial] = useState(false);
+  /** "Ahora" para el reporte de monitoreo. Se fija al llegar los datos, nunca en el render
+   *  (misma regla de pureza que en facturacion.ts). */
+  const [ahora, setAhora] = useState(0);
 
   const [cargado, setCargado] = useState({
     clientes: false,
@@ -78,9 +110,11 @@ export default function ReportsPage() {
     }, manejarError("los vehículos"));
     const unsubDispositivos = subscribeDispositivosGps((data) => {
       setDispositivos(data);
+      setAhora(Date.now());
       marcarCargado("dispositivos");
     }, manejarError("el inventario de GPS"));
-    const unsubMantenimientos = subscribeMantenimientos((data) => {
+    const suscribirMantenimientos = todoElHistorial ? subscribeMantenimientos : subscribeMantenimientosOperativos;
+    const unsubMantenimientos = suscribirMantenimientos((data) => {
       setMantenimientos(data);
       marcarCargado("mantenimientos");
     }, manejarError("los mantenimientos"));
@@ -88,11 +122,16 @@ export default function ReportsPage() {
       setHistorial(data);
       marcarCargado("historial");
     }, manejarError("el historial de traspasos"));
-    const unsubPagos = subscribePagos((data) => {
+    const alLlegarPagos = (data: Pago[]) => {
       setPagos(data);
       setPeriodoHoy(periodoDeFecha(new Date()));
       marcarCargado("pagos");
-    }, manejarError("los pagos"));
+    };
+    // El corte de 12 meses viene de lib/ventanas.ts — la MISMA consulta que puede tener abierta
+    // Finanzas, así que Firestore comparte el listener en vez de duplicar la descarga.
+    const unsubPagos = todoElHistorial
+      ? subscribePagos(alLlegarPagos, manejarError("los pagos"))
+      : subscribePagosDesde(CORTE_12_MESES, alLlegarPagos, manejarError("los pagos"));
     listarStaffActivo()
       .then(setTecnicos)
       .catch((error) => console.error(error));
@@ -105,7 +144,7 @@ export default function ReportsPage() {
       unsubHistorial();
       unsubPagos();
     };
-  }, []);
+  }, [todoElHistorial]);
 
   const clientesPorId = useMemo(() => new Map(clientes.map((c) => [c.id, c])), [clientes]);
   const vehiculosPorId = useMemo(() => new Map(vehiculos.map((v) => [v.id, v])), [vehiculos]);
@@ -113,10 +152,16 @@ export default function ReportsPage() {
   const tecnicosPorId = useMemo(() => new Map(tecnicos.map((t) => [t.uid, t])), [tecnicos]);
 
   return (
-    <PageContainer title="Reportes" description="Exportación de vehículos, clientes, inventario, mantenimientos y pagos en PDF y Excel.">
+    <PageContainer title="Reportes" description="Qué está pasando en cada área, con las cifras clave arriba — y todo exportable a PDF y Excel.">
       <Tabs value={pestana} onValueChange={setPestana}>
         <div className="overflow-x-auto pt-3 pb-1">
           <TabsList className="w-max min-w-full sm:w-fit sm:min-w-0">
+          {/* Primera a propósito (paso 59): «¿qué no estoy viendo?» es la pregunta que se hace
+              todos los días; el padrón de vehículos se consulta mucho menos. */}
+          <TabsTrigger value="monitoreo">
+            <SatelliteDish className="h-3.5 w-3.5" />
+            Sin monitoreo
+          </TabsTrigger>
           <TabsTrigger value="vehiculos">
             <Car className="h-3.5 w-3.5" />
             Vehículos
@@ -148,6 +193,16 @@ export default function ReportsPage() {
           </TabsList>
         </div>
 
+        <TabsContent value="monitoreo">
+          <MonitoreoReportTab
+            vehiculos={vehiculos}
+            dispositivos={dispositivos}
+            clientes={clientes}
+            ahora={ahora}
+            cargando={cargando}
+          />
+        </TabsContent>
+
         <TabsContent value="vehiculos">
           <VehiculosReportTab vehiculos={vehiculos} clientesPorId={clientesPorId} dispositivosPorId={dispositivosPorId} cargando={cargando} />
         </TabsContent>
@@ -161,6 +216,7 @@ export default function ReportsPage() {
         </TabsContent>
 
         <TabsContent value="mantenimientos">
+          <BandaHistorial texto="órdenes abiertas + últimos 3 meses" completo={todoElHistorial} onCargarTodo={() => setTodoElHistorial(true)} />
           <MantenimientosReportTab
             mantenimientos={mantenimientos}
             vehiculosPorId={vehiculosPorId}
@@ -174,11 +230,13 @@ export default function ReportsPage() {
         </TabsContent>
 
         <TabsContent value="pagos">
+          <BandaHistorial texto="los últimos 12 meses de pagos" completo={todoElHistorial} onCargarTodo={() => setTodoElHistorial(true)} />
           <PagosReportTab pagos={pagos} clientesPorId={clientesPorId} vehiculosPorId={vehiculosPorId} cargando={cargando} />
         </TabsContent>
 
         <TabsContent value="estado-cuenta">
-          <EstadoCuentaReportTab clientes={clientes} vehiculos={vehiculos} pagos={pagos} periodoHoy={periodoHoy} cargando={cargando} />
+          {/* Paso 53: el estado de cuenta sale de vehiculo.periodosPagados — ya no necesita pagos. */}
+          <EstadoCuentaReportTab clientes={clientes} vehiculos={vehiculos} periodoHoy={periodoHoy} cargando={cargando} />
         </TabsContent>
       </Tabs>
     </PageContainer>

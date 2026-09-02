@@ -1,20 +1,40 @@
-import { Car, LayoutDashboard, Map, Menu, Users } from "lucide-react";
+import { Car, LayoutDashboard, Map, Menu, Radio, Users, Wrench } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useState } from "react";
 
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/context/AuthContext";
+import { tieneAccesoModulo } from "@/utils/permisos";
+import type { ModuloApp } from "@/types";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { SidebarBrand, SidebarNav, SidebarUserFooter } from "@/components/layout/Sidebar";
+
+/**
+ * Candidatos de la barra, en orden de prioridad. Se filtran por permisos y se toman los primeros
+ * tres — «Inicio» y «Más» son fijos.
+ *
+ * ⚠ POR QUÉ SE FILTRA (defecto encontrado en el paso 54, simulando la app con 10 usuarios): esta
+ * lista estaba FIJA. Un técnico —que solo tiene Inventario y Mantenimientos— veía «Clientes»,
+ * «Vehículos» y «Mapa» en su barra, y al tocarlas `ProtectedRoute` lo rebotaba al inicio. Tres de
+ * sus cinco pestañas no llevaban a ningún lado. El Sidebar sí filtraba; esta barra no, y en
+ * móvil la barra es lo único que se ve.
+ */
+const CANDIDATOS: { to: string; label: string; icon: typeof Users; modulo: ModuloApp }[] = [
+  { to: "/clientes", label: "Clientes", icon: Users, modulo: "clientes" },
+  { to: "/vehiculos", label: "Vehículos", icon: Car, modulo: "vehiculos" },
+  { to: "/mapa", label: "Mapa", icon: Map, modulo: "mapa" },
+  { to: "/mantenimientos", label: "Órdenes", icon: Wrench, modulo: "mantenimientos" },
+  { to: "/inventario", label: "Inventario", icon: Radio, modulo: "inventario" },
+];
 
 export function MobileBottomNav() {
   const [menuOpen, setMenuOpen] = useState(false);
   const { pathname } = useLocation();
+  const { usuario } = useAuth();
 
   const navLinks = [
     { to: "/", label: "Inicio", icon: LayoutDashboard },
-    { to: "/clientes", label: "Clientes", icon: Users },
-    { to: "/vehiculos", label: "Vehículos", icon: Car },
-    { to: "/mapa", label: "Mapa", icon: Map },
+    ...(usuario ? CANDIDATOS.filter((c) => tieneAccesoModulo(usuario, c.modulo)).slice(0, 3) : []),
   ];
 
   /**

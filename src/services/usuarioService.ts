@@ -1,6 +1,8 @@
 import { deleteApp, initializeApp } from "firebase/app";
 import { createUserWithEmailAndPassword, getAuth, sendPasswordResetEmail, signOut } from "firebase/auth";
-import { collection, doc, getDocs, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, type Unsubscribe } from "firebase/firestore";
+import { collection, deleteField, doc, getDocs, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, type Unsubscribe } from "firebase/firestore";
+
+import { generarMiniatura, MINIATURA_AVATAR } from "@/utils/imageCompression";
 
 import { auth, db, firebaseConfig } from "@/lib/firebase";
 import { COLLECTIONS } from "@/lib/collections";
@@ -127,6 +129,27 @@ export async function actualizarUsuarioPerfil(uid: string, datos: EditarUsuarioF
     modulosPermitidos: datos.modulosPermitidos,
     activo: datos.activo,
   });
+}
+
+/**
+ * Guarda (o quita) la foto de perfil de una persona (paso 60).
+ *
+ * Recibe el data URL tal cual salió del archivo y aquí se reduce a 96×96 (~4 KB) antes de
+ * escribir: subir la original de 3 MB a un documento que TODA la app tiene suscrito sería
+ * castigar cada carga de pantalla por una foto que se ve a 36 px.
+ *
+ * `deleteField()` explícito al quitarla: con `ignoreUndefinedProperties` activo (ver
+ * lib/firebase.ts) un `undefined` no borraría el campo, solo se omitiría del update — y la foto
+ * vieja se quedaría ahí. Mismo cuidado que en `setFotoPerfilCliente`.
+ */
+export async function setFotoPerfilUsuario(uid: string, fotoDataUrl: string | null): Promise<void> {
+  const ref = doc(db, COLLECTIONS.USUARIOS, uid);
+  if (!fotoDataUrl) {
+    await updateDoc(ref, { fotoPerfilThumbUrl: deleteField() });
+    return;
+  }
+  const miniatura = await generarMiniatura(fotoDataUrl, MINIATURA_AVATAR);
+  await updateDoc(ref, { fotoPerfilThumbUrl: miniatura.dataUrl });
 }
 
 /** Activa/desactiva una cuenta sin abrir el diálogo completo — para el botón rápido de la tabla. */

@@ -14,6 +14,7 @@ interface MovimientosDialogProps {
   articulo: Articulo | null;
 }
 
+/** Mismo respaldo que en Dashboard (paso 54): un `tipo` inesperado no debe tumbar el diálogo. */
 const ICONO = { ENTRADA: ArrowDownToLine, SALIDA: ArrowUpFromLine, AJUSTE: ClipboardCheck } as const;
 const COLOR = {
   ENTRADA: "text-emerald-600 dark:text-emerald-400",
@@ -71,7 +72,7 @@ export function MovimientosDialog({ open, onOpenChange, articulo }: MovimientosD
           ) : (
             <ol className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
               {movimientos.map((m) => {
-                const Icono = ICONO[m.tipo];
+                const Icono = ICONO[m.tipo] ?? ClipboardCheck;
                 const signo = m.tipo === "ENTRADA" ? "+" : m.tipo === "SALIDA" ? "−" : "=";
                 return (
                   <li

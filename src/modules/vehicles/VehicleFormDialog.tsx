@@ -87,11 +87,20 @@ interface VehicleFormDialogProps {
   vehiculo: Vehiculo | null;
   clientes: Cliente[];
   onSaved?: () => void;
+  /**
+   * Se abrió DESDE el expediente de un cliente (paso 61): se apila por encima sin cerrarlo, y el
+   * botón de cancelar dice «Regresar al expediente» — porque eso es exactamente lo que hace.
+   * Pedido de Rodrigo: al editar una unidad desde el expediente, antes se perdía el lugar; cerrar
+   * el formulario ahora te deja donde estabas, con el panel de la unidad todavía abierto.
+   * El apilado va por z-index explícito y no por orden del DOM, que es demasiado frágil (misma
+   * regla que `porEncima` en ClientDetailDialog).
+   */
+  porEncima?: boolean;
 }
 
 type CampoVehiculo = "placas" | "marca" | "modelo" | "anio" | "clienteId" | "numeroSerieVin";
 
-export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSaved }: VehicleFormDialogProps) {
+export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSaved, porEncima }: VehicleFormDialogProps) {
   const { firebaseUser } = useAuth();
   const [form, setForm] = useState<VehiculoFormData>(vacio());
   const [guardando, setGuardando] = useState(false);
@@ -409,7 +418,11 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
       <DialogContent
         /* max-w-3xl/4xl (antes 2xl): petición del paso 40 — con dos columnas a 672px los campos
            quedaban apretados; a 768/896px la misma retícula respira sin cambiar de estructura. */
-        className="w-[96vw] max-h-[96vh] overflow-y-auto rounded-2xl border-slate-200/90 p-6 shadow-2xl dark:border-slate-800 sm:max-w-3xl sm:rounded-3xl sm:p-7 lg:max-w-4xl"
+        className={cn(
+          "w-[96vw] max-h-[96vh] overflow-y-auto rounded-2xl border-slate-200/90 p-6 shadow-2xl dark:border-slate-800 sm:max-w-3xl sm:rounded-3xl sm:p-7 lg:max-w-4xl",
+          porEncima && "z-popover",
+        )}
+        classNameFondo={porEncima ? "z-modal" : undefined}
         // Al abrir, el foco va al primer campo real y no al botón de cerrar: quien captura empieza escribiendo.
         onOpenAutoFocus={(evento) => {
           evento.preventDefault();
@@ -778,7 +791,7 @@ export function VehicleFormDialog({ open, onOpenChange, vehiculo, clientes, onSa
             ) : (
               <>
                 <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={guardando} className="h-10 rounded-xl px-4 text-xs font-medium">
-                  Cancelar
+                  {porEncima ? "Regresar al expediente" : "Cancelar"}
                 </Button>
                 <Button type="submit" disabled={guardando} className="h-10 gap-2 rounded-xl px-5 text-xs font-semibold">
                   {guardando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}

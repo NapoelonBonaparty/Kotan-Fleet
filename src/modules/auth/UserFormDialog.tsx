@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Copy, KeyRound, Loader2, Mail, Save, User, UserCog, UserPlus } from "lucide-react";
+import { Copy, KeyRound, Loader2, Mail, Save, User, UserCog, UserPlus, Camera } from "lucide-react";
 import { toast } from "sonner";
 
+import { AvatarUsuario } from "@/components/common/AvatarUsuario";
 import { propsInvalido } from "@/components/common/CampoError";
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
 import {
@@ -22,11 +23,13 @@ import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   actualizarUsuarioPerfil,
+  setFotoPerfilUsuario,
   crearUsuarioCompleto,
   enviarCorreoRestablecerPassword,
   type EditarUsuarioFormData,
 } from "@/services/usuarioService";
 import { useCierreSeguro } from "@/hooks/useCierreSeguro";
+import { generarMiniatura, MINIATURA_AVATAR } from "@/utils/imageCompression";
 import { useErroresCampo } from "@/hooks/useErroresCampo";
 import { isValidCorreo } from "@/utils/validators";
 import { modulosDeUsuario } from "@/utils/permisos";
@@ -94,6 +97,14 @@ interface UserFormDialogProps {
 export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved }: UserFormDialogProps) {
   const [form, setForm] = useState<FormState>(VACIO);
   const [guardando, setGuardando] = useState(false);
+  /**
+   * La foto se guarda APARTE del resto del formulario (paso 60): `actualizarUsuarioPerfil` manda
+   * un update con nombre/rol/módulos/activo, y meter ahí la imagen obligaría a recomprimirla en
+   * cada guardado aunque no se haya tocado. `fotoTocada` marca si de verdad cambió.
+   */
+  const [foto, setFoto] = useState<string | null>(null);
+  const [fotoTocada, setFotoTocada] = useState(false);
+  const [procesandoFoto, setProcesandoFoto] = useState(false);
   /** true en cuanto la persona toca cualquier campo. Es lo que decide si preguntar al salir. */
   const [tocado, setTocado] = useState(false);
   const { errores, mostrar, limpiar, limpiarTodos } = useErroresCampo<CampoUsuario>();
@@ -104,6 +115,8 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
     if (!open) return;
     setTocado(false);
     limpiarTodos();
+    setFotoTocada(false);
+    setFoto(usuario?.fotoPerfilThumbUrl ?? null);
     if (usuario) {
       setForm({
         nombre: usuario.nombre,
@@ -177,15 +190,17 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
           activo: form.activo,
         };
         await actualizarUsuarioPerfil(usuario.uid, datos);
+        if (fotoTocada) await setFotoPerfilUsuario(usuario.uid, foto);
         toast.success("Usuario actualizado.");
       } else if (form.enviarCorreoPassword) {
-        await crearUsuarioCompleto({
+        const uidNuevo = await crearUsuarioCompleto({
           nombre: form.nombre,
           correo: form.correo,
           password: generarPasswordDescartable(),
           rol: form.rol,
           modulosPermitidos: form.modulosPermitidos,
         });
+        if (foto) await setFotoPerfilUsuario(uidNuevo, foto);
         try {
           await enviarCorreoRestablecerPassword(form.correo);
           toast.success("Usuario creado. Le enviamos un correo para que establezca su contraseña.");
@@ -194,13 +209,14 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
           toast.error("El usuario se creó, pero no se pudo enviar el correo de contraseña. Usa \"Enviar correo\" desde su fila en la lista.");
         }
       } else {
-        await crearUsuarioCompleto({
+        const uidNuevo = await crearUsuarioCompleto({
           nombre: form.nombre,
           correo: form.correo,
           password: form.password,
           rol: form.rol,
           modulosPermitidos: form.modulosPermitidos,
         });
+        if (foto) await setFotoPerfilUsuario(uidNuevo, foto);
         toast.success("Usuario creado.");
       }
       onOpenChange(false);
@@ -237,6 +253,63 @@ export function UserFormDialog({ open, onOpenChange, usuario, uidActual, onSaved
           />
 
           <div className="grid gap-4">
+            {/* Foto de perfil (paso 60). Se comprime a 96×96 en el cliente ANTES de guardarla:
+                lo que se sube son ~4 KB, no los 3 MB que salen de la cámara de un teléfono. */}
+            <div className="flex items-center gap-4 rounded-xl border bg-muted/20 p-3">
+              <AvatarUsuario nombre={form.nombre} foto={foto ?? undefined} tamano="lg" className="rounded-xl" />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border bg-background px-3 text-xs font-medium transition-colors hover:bg-accent focus-within:ring-2 focus-within:ring-ring">
+                  {procesandoFoto ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
+                  <span>{procesandoFoto ? "Procesando…" : foto ? "Cambiar foto" : "Elegir foto"}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    disabled={procesandoFoto || guardando}
+                    onChange={async (e) => {
+                      const archivo = e.target.files?.[0];
+                      e.target.value = ""; // permite volver a elegir el MISMO archivo
+                      if (!archivo) return;
+                      setProcesandoFoto(true);
+                      try {
+                        const dataUrl = await new Promise<string>((listo, falla) => {
+                          const lector = new FileReader();
+                          lector.onload = () => listo(String(lector.result));
+                          lector.onerror = () => falla(new Error("No se pudo leer el archivo."));
+                          lector.readAsDataURL(archivo);
+                        });
+                        const mini = await generarMiniatura(dataUrl, MINIATURA_AVATAR);
+                        setFoto(mini.dataUrl);
+                        setFotoTocada(true);
+                        setTocado(true);
+                      } catch (error) {
+                        console.error(error);
+                        toast.error("No se pudo procesar esa imagen. Intenta con otra.");
+                      } finally {
+                        setProcesandoFoto(false);
+                      }
+                    }}
+                  />
+                </label>
+                {foto && !procesandoFoto && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFoto(null);
+                      setFotoTocada(true);
+                      setTocado(true);
+                    }}
+                    className="block text-[11px] text-muted-foreground underline-offset-2 hover:text-destructive hover:underline"
+                  >
+                    Quitar foto
+                  </button>
+                )}
+                <p className="text-[11px] text-muted-foreground">
+                  JPG o PNG. Se recorta a un cuadro de 96 px para que la app siga siendo ligera.
+                </p>
+              </div>
+            </div>
+
             <div className="grid gap-4 sm:grid-cols-2">
               <CampoFormulario
                 etiqueta="Nombre completo"

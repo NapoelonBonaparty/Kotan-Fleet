@@ -5,16 +5,52 @@ import { toast } from "sonner";
 
 import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { PageContainer } from "@/components/layout/PageContainer";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { CENTRO_COMITAN, loadGoogleMaps } from "@/lib/googleMaps";
 import { reintentarGeocodificacion, subscribeClientes } from "@/services/clienteService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
-import type { Cliente, Vehiculo } from "@/types";
+import { subscribeDispositivosGps } from "@/services/gpsService";
+import type { Cliente, DispositivoGps, Vehiculo } from "@/types";
+
+/** Qué se pinta en el mapa. */
+type Capa = "todos" | "sin-gps" | "taller";
+
+/** El estado operativo de un punto, que es lo que decide el COLOR del pin. Con prioridad: si una
+ *  unidad está en taller eso manda sobre «le falta GPS», porque es lo que hay que atender hoy. */
+type EstadoPunto = "ok" | "sin-gps" | "taller";
+
+function estadoDe(sinGps: number, enTaller: number): EstadoPunto {
+  if (enTaller > 0) return "taller";
+  if (sinGps > 0) return "sin-gps";
+  return "ok";
+}
+
+/** Los pines se dibujan con SVG en línea y no con imágenes: cero peticiones extra y el color sale
+ *  del estado. Google Maps acepta una data-URL como icono. */
+const COLOR_PUNTO: Record<EstadoPunto, string> = {
+  ok: "#00A040",
+  "sin-gps": "#64748B",
+  taller: "#B45309",
+};
+
+function iconoPin(estado: EstadoPunto): google.maps.Icon {
+  const color = COLOR_PUNTO[estado];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="40" viewBox="0 0 30 40"><path d="M15 0C6.7 0 0 6.7 0 15c0 10.5 15 25 15 25s15-14.5 15-25C30 6.7 23.3 0 15 0z" fill="${color}"/><circle cx="15" cy="15" r="6" fill="#fff"/></svg>`;
+  return {
+    url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
+    scaledSize: new google.maps.Size(30, 40),
+    labelOrigin: new google.maps.Point(15, 14),
+  };
+}
 
 interface GrupoUbicacion {
   cliente: Cliente;
   vehiculos: Vehiculo[];
+  sinGps: number;
+  enTaller: number;
+  estado: EstadoPunto;
 }
 
 function escapeHtml(value: string): string {
@@ -32,12 +68,20 @@ function abrirGlobo(
   marcador: google.maps.Marker,
 ) {
   const filas = vs
-    .map(
-      (v) =>
-        `<div style="font-size:12px;padding:3px 0;border-top:1px solid #eee">${escapeHtml(v.placas)} — ${escapeHtml(v.marca)} ${escapeHtml(v.modelo)}${v.gpsId ? " · GPS instalado" : " · sin GPS"}</div>`,
-    )
+    .map((v) => {
+      const conGps = !!v.gpsId;
+      const enTaller = v.estatus === "En Taller";
+      const etiqueta = enTaller
+        ? '<span style="color:#B45309;font-weight:600">en taller</span>'
+        : conGps
+          ? '<span style="color:#00A040">GPS instalado</span>'
+          : '<span style="color:#64748B;font-weight:600">sin GPS</span>';
+      return `<div style="font-size:12px;padding:3px 0;border-top:1px solid #eee;display:flex;justify-content:space-between;gap:10px"><span><b>${escapeHtml(v.placas)}</b> ${escapeHtml(v.marca)} ${escapeHtml(v.modelo)}</span>${etiqueta}</div>`;
+    })
     .join("");
-  const html = `<div style="font-family:system-ui,sans-serif;min-width:190px"><p style="font-weight:600;margin:0 0 4px">${escapeHtml(cliente.nombreCompleto)}</p><p style="margin:0 0 6px;color:#666;font-size:12px">${escapeHtml(cliente.direccion ?? "")}</p>${filas}</div>`;
+  const conGps = vs.filter((v) => v.gpsId).length;
+  const resumen = `<p style="margin:0 0 6px;font-size:11px;color:#444"><b>${vs.length}</b> unidad(es) · <b>${conGps}</b> con GPS · <b>${vs.length - conGps}</b> sin GPS</p>`;
+  const html = `<div style="font-family:system-ui,sans-serif;min-width:220px"><p style="font-weight:600;margin:0 0 2px">${escapeHtml(cliente.nombreCompleto)}</p><p style="margin:0 0 6px;color:#666;font-size:12px">${escapeHtml(cliente.direccion ?? "")}</p>${resumen}${filas}</div>`;
   infoWindow.setContent(html);
   infoWindow.open({ map: mapa, anchor: marcador });
 }
@@ -45,7 +89,7 @@ function abrirGlobo(
 /** Lo que hay que comparar para saber si un pin cambió de verdad. Si la firma es la misma, el
  *  marcador se deja tal cual: no se destruye ni se vuelve a crear. */
 function firmaDe(g: GrupoUbicacion): string {
-  return `${g.cliente.lat}|${g.cliente.lng}|${g.cliente.nombreCompleto}|${g.vehiculos.length}`;
+  return `${g.cliente.lat}|${g.cliente.lng}|${g.cliente.nombreCompleto}|${g.vehiculos.length}|${g.estado}`;
 }
 
 interface EntradaMarcador {
@@ -76,6 +120,9 @@ export default function FleetMapPage() {
 
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
+  const [dispositivos, setDispositivos] = useState<DispositivoGps[]>([]);
+  /** Qué se pinta. Es el filtro que convierte el mapa en una herramienta y no en un adorno. */
+  const [capa, setCapa] = useState<Capa>("todos");
   const [mapaListo, setMapaListo] = useState(false);
   /** `?cliente=<id>`: a quién hay que enfocar al llegar. Antes «Ver en mapa» navegaba a /mapa a
    *  secas y el mapa hacía fitBounds sobre TODOS los clientes: la persona aterrizaba en un mapa con
@@ -89,9 +136,15 @@ export default function FleetMapPage() {
   useEffect(() => {
     const unsubClientes = subscribeClientes(setClientes, (error) => console.error(error));
     const unsubVehiculos = subscribeVehiculos(setVehiculos, (error) => console.error(error));
+    // La capa de equipos: es lo que convierte el mapa de un directorio de direcciones en un mapa
+    // de operación («¿dónde tengo unidades sin GPS?»). Se comparte con el listener que ya usan
+    // Inventario y el Dashboard, así que no cuesta lecturas nuevas — ver la nota de Spark en
+    // useEstadoConexion sobre por qué la consulta tiene que ser idéntica.
+    const unsubGps = subscribeDispositivosGps(setDispositivos, (error) => console.error(error));
     return () => {
       unsubClientes();
       unsubVehiculos();
+      unsubGps();
     };
   }, []);
 
@@ -118,6 +171,14 @@ export default function FleetMapPage() {
     };
   }, []);
 
+  const gpsInstaladosPorVehiculo = useMemo(() => {
+    const mapa = new Map<string, DispositivoGps>();
+    dispositivos.forEach((d) => {
+      if (d.vehiculoId) mapa.set(d.vehiculoId, d);
+    });
+    return mapa;
+  }, [dispositivos]);
+
   const grupos = useMemo<GrupoUbicacion[]>(() => {
     const porCliente = new Map<string, Vehiculo[]>();
     vehiculos.forEach((v) => {
@@ -127,8 +188,36 @@ export default function FleetMapPage() {
     });
     return clientes
       .filter((c) => c.lat != null && c.lng != null && porCliente.has(c.id))
-      .map((c) => ({ cliente: c, vehiculos: porCliente.get(c.id) ?? [] }));
-  }, [clientes, vehiculos]);
+      .map((c) => {
+        const suyos = porCliente.get(c.id) ?? [];
+        const sinGps = suyos.filter((v) => !gpsInstaladosPorVehiculo.has(v.id)).length;
+        const enTaller = suyos.filter((v) => v.estatus === "En Taller").length;
+        return { cliente: c, vehiculos: suyos, sinGps, enTaller, estado: estadoDe(sinGps, enTaller) };
+      })
+      // El filtro de capa: se aplica ANTES de crear los pines, así que el mapa se limpia de
+      // verdad en vez de pintar cien alfileres y esconder noventa.
+      .filter((g) => (capa === "todos" ? true : capa === "sin-gps" ? g.sinGps > 0 : g.enTaller > 0));
+  }, [clientes, vehiculos, gpsInstaladosPorVehiculo, capa]);
+
+  /** Los conteos de cada capa. Se calculan sobre TODOS los puntos ubicables, no sobre los ya
+   *  filtrados: si no, elegir «Sin GPS» dejaría el resto de los botones en cero. */
+  const conteos = useMemo(() => {
+    const porCliente = new Map<string, Vehiculo[]>();
+    vehiculos.forEach((v) => {
+      const lista = porCliente.get(v.clienteId) ?? [];
+      lista.push(v);
+      porCliente.set(v.clienteId, lista);
+    });
+    const ubicables = clientes.filter((c) => c.lat != null && c.lng != null && porCliente.has(c.id));
+    let sinGps = 0;
+    let taller = 0;
+    ubicables.forEach((c) => {
+      const suyos = porCliente.get(c.id) ?? [];
+      if (suyos.some((v) => !gpsInstaladosPorVehiculo.has(v.id))) sinGps++;
+      if (suyos.some((v) => v.estatus === "En Taller")) taller++;
+    });
+    return { todos: ubicables.length, sinGps, taller };
+  }, [clientes, vehiculos, gpsInstaladosPorVehiculo]);
 
   const clientesSinUbicar = useMemo(() => clientes.filter((c) => c.direccion?.trim() && (c.lat == null || c.lng == null)), [clientes]);
   /** Los que nunca se han intentado. Los que ya fallaron por dirección irresoluble se separan:
@@ -161,7 +250,7 @@ export default function FleetMapPage() {
       const posicion = { lat: grupo.cliente.lat as number, lng: grupo.cliente.lng as number };
       const etiqueta =
         grupo.vehiculos.length > 1
-          ? { text: String(grupo.vehiculos.length), color: "#fff", fontSize: "11px", fontWeight: "600" }
+          ? { text: String(grupo.vehiculos.length), color: COLOR_PUNTO[grupo.estado], fontSize: "11px", fontWeight: "700" }
           : undefined;
 
       const existente = vivos.get(id);
@@ -172,6 +261,7 @@ export default function FleetMapPage() {
           existente.marcador.setPosition(posicion);
           existente.marcador.setTitle(grupo.cliente.nombreCompleto);
           existente.marcador.setLabel(etiqueta ?? null);
+          existente.marcador.setIcon(iconoPin(grupo.estado));
         }
         return;
       }
@@ -181,6 +271,7 @@ export default function FleetMapPage() {
         map: mapa,
         title: grupo.cliente.nombreCompleto,
         label: etiqueta,
+        icon: iconoPin(grupo.estado),
       });
       // El listener se crea una sola vez y lee los datos frescos del Map, no de un closure viejo.
       marcador.addListener("click", () => {
@@ -279,7 +370,41 @@ export default function FleetMapPage() {
   }
 
   return (
-    <PageContainer title="Mapa de flota" description="Ubicación aproximada de clientes con vehículos, a partir de su dirección registrada.">
+    <PageContainer
+      title="Mapa de flota"
+      description="Dónde están tus unidades y cuáles necesitan atención, a partir de la dirección registrada de cada cliente."
+    >
+      {/* LAS CAPAS (paso 51): antes el mapa solo respondía «¿dónde vive este cliente?». Con esto
+          responde las preguntas que de verdad se hacen en la oficina: ¿a quién le falta equipo?
+          ¿quién tiene una unidad parada? Filtrar ANTES de crear los pines (ver `grupos`) hace que
+          el mapa se limpie de verdad, en vez de pintar cien alfileres y esconder noventa. */}
+      <div className="mb-4 flex flex-wrap items-center gap-2" data-capas="">
+        {([
+          ["todos", "Todos", conteos.todos],
+          ["sin-gps", "Sin GPS", conteos.sinGps],
+          ["taller", "En taller", conteos.taller],
+        ] as const).map(([valor, etiqueta, cuantos]) => (
+          <button
+            key={valor}
+            type="button"
+            data-capa={valor}
+            aria-pressed={capa === valor}
+            onClick={() => setCapa(valor)}
+            className={cn(
+              "flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors duration-rapida",
+              capa === valor
+                ? "border-primary/40 bg-primary/10 text-primary"
+                : "border-slate-200 text-muted-foreground hover:bg-accent dark:border-slate-800",
+            )}
+          >
+            {valor !== "todos" && (
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: COLOR_PUNTO[valor] }} aria-hidden="true" />
+            )}
+            {etiqueta}
+            <span className="font-mono opacity-70">{cuantos}</span>
+          </button>
+        ))}
+      </div>
       <Card className="mb-4 border-dashed">
         <CardContent className="flex items-start gap-3 pt-4 text-sm text-muted-foreground">
           <MapPin className="mt-0.5 h-4 w-4 shrink-0" />

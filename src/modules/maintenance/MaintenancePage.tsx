@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { History, Loader2, Pencil, Plus, Search, Trash2, Wrench } from "lucide-react";
 import { toast } from "sonner";
 
 import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { PageContainer } from "@/components/layout/PageContainer";
 import { useFiltroEnUrl } from "@/hooks/useUrlEstado";
+import { CabeceraTabla, type DireccionOrden } from "@/components/common/CabeceraTabla";
+import { ChipsFiltros, type ChipFiltro } from "@/components/common/ChipsFiltros";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -25,7 +27,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { MaintenanceFormDialog } from "@/modules/maintenance/MaintenanceFormDialog";
 import { subscribeDispositivosGps } from "@/services/gpsService";
 import { subscribeHistorialTraspasos } from "@/services/historialGpsService";
-import { eliminarMantenimiento, subscribeMantenimientos } from "@/services/mantenimientoService";
+import { eliminarMantenimiento, subscribeMantenimientos, subscribeMantenimientosOperativos } from "@/services/mantenimientoService";
 import { listarStaffActivo } from "@/services/usuarioService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
 import {
@@ -42,6 +44,7 @@ import {
 import { formatFecha, incluyeTexto, normalizarTexto } from "@/utils/format";
 
 type FiltroEstatus = "Todos" | EstatusMantenimiento;
+type ClaveOrden = "" | "vehiculo" | "servicio" | "tecnico" | "fecha" | "estatus";
 
 const ESTATUS_BADGE: Record<EstatusMantenimiento, "success" | "secondary" | "warning"> = {
   PENDIENTE: "warning",
@@ -61,15 +64,27 @@ export default function MaintenancePage() {
   const [tecnicos, setTecnicos] = useState<Usuario[]>([]);
   const [cargando, setCargando] = useState(true);
   const [busqueda, setBusqueda] = useState("");
-  const [filtroEstatus, setFiltroEstatus] = useState<FiltroEstatus>("Todos");
+  /**
+   * ⚠ ESTE FILTRO VIVÍA EN `useState` Y NO EN LA URL (corregido en el paso 58). Era el único de
+   * los seis módulos que lo hacía así: se perdía al ir a otra pantalla y volver, no sobrevivía a
+   * recargar, y una lista filtrada —«enséñame las pendientes»— no se podía mandar por WhatsApp.
+   * Encontrado en la revisión de coherencia entre módulos.
+   */
+  const [filtroEstatus, setFiltroEstatus] = useFiltroEnUrl<FiltroEstatus>("estatus", "Todos");
+  const [ordenClave, setOrdenClave] = useFiltroEnUrl<ClaveOrden>("orden", "");
+  const [ordenDir, setOrdenDir] = useFiltroEnUrl<DireccionOrden>("dir", "asc");
 
   const [dialogAbierto, setDialogAbierto] = useState(false);
   const [mantenimientoEditando, setMantenimientoEditando] = useState<Mantenimiento | null>(null);
   const [mantenimientoParaEliminar, setMantenimientoParaEliminar] = useState<Mantenimiento | null>(null);
   const [eliminando, setEliminando] = useState(false);
+  /** Paso 53: por defecto se cargan TODOS los abiertos + 3 meses de historia; el histórico
+   *  completo (que crece para siempre) solo cuando alguien lo pide con el botón. */
+  const [historicoCompleto, setHistoricoCompleto] = useState(false);
 
   useEffect(() => {
-    const unsubMant = subscribeMantenimientos(
+    const suscribir = historicoCompleto ? subscribeMantenimientos : subscribeMantenimientosOperativos;
+    const unsubMant = suscribir(
       (data) => {
         setMantenimientos(data);
         setCargando(false);
@@ -92,16 +107,18 @@ export default function MaintenancePage() {
       unsubGps();
       unsubHist();
     };
-  }, []);
+  }, [historicoCompleto]);
 
   const vehiculosPorId = useMemo(() => new Map(vehiculos.map((v) => [v.id, v])), [vehiculos]);
   const tecnicosPorId = useMemo(() => new Map(tecnicos.map((t) => [t.uid, t])), [tecnicos]);
   const vehiculosDisponibles = useMemo(() => vehiculos.filter((v) => v.estatus !== "Inactivo"), [vehiculos]);
 
-  const mantenimientosFiltrados = useMemo(() => {
-    const texto = normalizarTexto(busqueda);
-    return mantenimientos.filter((m) => {
-      if (filtroEstatus !== "Todos" && m.estatus !== filtroEstatus) return false;
+  /** Una sola regla de filtrado, usada por la lista Y por los contadores (patrón del paso 56). */
+  const pasaFiltros = useCallback(
+    (m: Mantenimiento, omitir?: "estatus" | "busqueda") => {
+      if (omitir !== "estatus" && filtroEstatus !== "Todos" && m.estatus !== filtroEstatus) return false;
+      if (omitir === "busqueda") return true;
+      const texto = normalizarTexto(busqueda);
       if (!texto) return true;
       const vehiculo = vehiculosPorId.get(m.vehiculoId);
       const tecnico = m.tecnicoId ? tecnicosPorId.get(m.tecnicoId) : null;
@@ -111,8 +128,56 @@ export default function MaintenancePage() {
         incluyeTexto((tecnico?.nombre ?? ""), texto) ||
         incluyeTexto((m.observaciones ?? ""), texto)
       );
+    },
+    [busqueda, filtroEstatus, vehiculosPorId, tecnicosPorId],
+  );
+
+  const mantenimientosFiltrados = useMemo(() => {
+    const lista = mantenimientos.filter((m) => pasaFiltros(m));
+    if (!ordenClave) return lista;
+
+    const signo = ordenDir === "asc" ? 1 : -1;
+    const placas = (m: Mantenimiento) => vehiculosPorId.get(m.vehiculoId)?.placas ?? "";
+    const nombreTecnico = (m: Mantenimiento) => (m.tecnicoId ? tecnicosPorId.get(m.tecnicoId)?.nombre ?? "" : "");
+    const desempate = (a: Mantenimiento, b: Mantenimiento) => placas(a).localeCompare(placas(b), "es");
+
+    return [...lista].sort((a, b) => {
+      switch (ordenClave) {
+        case "servicio":
+          return TIPO_SERVICIO_MANTENIMIENTO_LABELS[a.tipoServicio].localeCompare(TIPO_SERVICIO_MANTENIMIENTO_LABELS[b.tipoServicio], "es") * signo || desempate(a, b);
+        case "tecnico":
+          return nombreTecnico(a).localeCompare(nombreTecnico(b), "es") * signo || desempate(a, b);
+        case "fecha":
+          // Las órdenes sin fecha programada al final SIEMPRE, no al principio en un sentido y al
+          // final en el otro: una orden sin fecha no es "la más antigua".
+          return ((a.fechaProgramada?.toMillis() ?? Infinity) - (b.fechaProgramada?.toMillis() ?? Infinity)) * signo || desempate(a, b);
+        case "estatus":
+          return a.estatus.localeCompare(b.estatus, "es") * signo || desempate(a, b);
+        default:
+          return desempate(a, b) * signo;
+      }
     });
-  }, [mantenimientos, busqueda, filtroEstatus, vehiculosPorId, tecnicosPorId]);
+  }, [mantenimientos, pasaFiltros, ordenClave, ordenDir, vehiculosPorId, tecnicosPorId]);
+
+  function contar(cumple: (m: Mantenimiento) => boolean) {
+    return mantenimientos.filter((m) => pasaFiltros(m, "estatus") && cumple(m)).length;
+  }
+
+  function aplicarOrden(clave: string, direccion: DireccionOrden) {
+    if (ordenClave === clave && ordenDir === direccion) {
+      setOrdenClave("");
+      return;
+    }
+    setOrdenClave(clave as ClaveOrden);
+    setOrdenDir(direccion);
+  }
+
+  const chipsActivos: ChipFiltro[] = [
+    busqueda ? { campo: "Buscando", valor: busqueda, onQuitar: () => setBusqueda("") } : null,
+    filtroEstatus !== "Todos"
+      ? { campo: "Estatus", valor: ESTATUS_MANTENIMIENTO_LABELS[filtroEstatus], onQuitar: () => setFiltroEstatus("Todos") }
+      : null,
+  ].filter((c): c is ChipFiltro => c !== null);
 
   /** Se pintan por tandas: la lista completa son decenas de miles de nodos DOM. */
   const pagMantenimientos = usePaginacion(mantenimientosFiltrados);
@@ -170,6 +235,35 @@ export default function MaintenancePage() {
         <TabsContent value="mantenimientos">
           <Card>
             <CardContent className="space-y-4 pt-6">
+              <ChipsFiltros
+                chips={chipsActivos}
+                mostrados={mantenimientosFiltrados.length}
+                total={mantenimientos.length}
+                onLimpiarTodo={() => {
+                  setBusqueda("");
+                  setFiltroEstatus("Todos");
+                }}
+                sustantivo="orden"
+                plural="órdenes"
+              />
+
+              {/* Paso 53: la vista por defecto trae TODOS los abiertos (las alarmas nunca se
+                  recortan) + 3 meses de historia. El histórico completo se pide con el botón. */}
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2" data-nivel-historico="">
+                <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+                  {historicoCompleto ? (
+                    <>Mostrando <span className="font-semibold text-foreground">todo el histórico</span> ({mantenimientos.length} órdenes).</>
+                  ) : (
+                    <>Mostrando <span className="font-semibold text-foreground">todas las abiertas</span> + últimos 3 meses ({mantenimientos.length} órdenes). La búsqueda solo busca en lo cargado.</>
+                  )}
+                </p>
+                {!historicoCompleto && (
+                  <Button variant="outline" size="sm" className="h-8 rounded-lg text-xs" onClick={() => setHistoricoCompleto(true)}>
+                    Cargar histórico completo
+                  </Button>
+                )}
+              </div>
+
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="relative sm:max-w-sm sm:flex-1">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -198,11 +292,35 @@ export default function MaintenancePage() {
                 <Table className="col-movil-2 col-movil-4 col-tableta-3">
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Vehículo</TableHead>
-                      <TableHead>Servicio</TableHead>
-                      <TableHead>Técnico</TableHead>
-                      <TableHead>Programado</TableHead>
-                      <TableHead>Estatus</TableHead>
+                      {/* Mismo patrón que Clientes y Vehículos (paso 58). */}
+                      <CabeceraTabla titulo="Vehículo" claveOrden="vehiculo" ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null} onOrdenar={aplicarOrden} />
+                      <CabeceraTabla titulo="Servicio" claveOrden="servicio" ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null} onOrdenar={aplicarOrden} />
+                      <CabeceraTabla titulo="Técnico" claveOrden="tecnico" ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null} onOrdenar={aplicarOrden} />
+                      <CabeceraTabla
+                        titulo="Programado"
+                        claveOrden="fecha"
+                        ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null}
+                        onOrdenar={aplicarOrden}
+                        etiquetaAsc="Más antiguas primero"
+                        etiquetaDesc="Más recientes primero"
+                      />
+                      <CabeceraTabla
+                        titulo="Estatus"
+                        claveOrden="estatus"
+                        ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null}
+                        onOrdenar={aplicarOrden}
+                        etiquetaFiltro="Mostrar solo"
+                        valorFiltro={filtroEstatus}
+                        onFiltrar={(v) => setFiltroEstatus(v as FiltroEstatus)}
+                        opcionesFiltro={[
+                          { valor: "Todos", etiqueta: "Todos los estatus", cuantos: contar(() => true) },
+                          ...(["PENDIENTE", "EN_PROCESO", "COMPLETADO"] as const).map((e) => ({
+                            valor: e,
+                            etiqueta: ESTATUS_MANTENIMIENTO_LABELS[e],
+                            cuantos: contar((m) => m.estatus === e),
+                          })),
+                        ]}
+                      />
                       <TableHead className="text-right">Acciones</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -217,7 +335,11 @@ export default function MaintenancePage() {
                     {!cargando && mantenimientosFiltrados.length === 0 && (
                       <TableRow>
                         <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
-                          {busqueda ? "No hay mantenimientos que coincidan con la búsqueda." : "Aún no hay mantenimientos registrados."}
+                          {busqueda
+                            ? "No hay mantenimientos que coincidan con la búsqueda en lo cargado."
+                            : historicoCompleto
+                              ? "Aún no hay mantenimientos registrados."
+                              : "Sin órdenes abiertas ni recientes — usa «Cargar histórico completo» para ver las anteriores."}
                         </TableCell>
                       </TableRow>
                     )}

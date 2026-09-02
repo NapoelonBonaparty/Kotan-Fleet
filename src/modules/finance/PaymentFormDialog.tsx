@@ -24,7 +24,7 @@ import { useCierreSeguro } from "@/hooks/useCierreSeguro";
 import { COLLECTIONS } from "@/lib/collections";
 import { EvidenciasSection, type GrupoEvidencia } from "@/modules/clients/EvidenciasSection";
 import { useErroresCampo } from "@/hooks/useErroresCampo";
-import { actualizarPago, registrarPago, type PagoFormData } from "@/services/pagoService";
+import { actualizarPago, leerSetsDePagosDesdeServidor, registrarPago, type PagoFormData } from "@/services/pagoService";
 import { CONCEPTO_PAGO_LABELS, CONCEPTOS_PAGO, METODO_PAGO_LABELS, METODOS_PAGO, type Cliente, type ConceptoPago, type MetodoPago, type Pago, type Vehiculo } from "@/types";
 import { estadoCuentaVehiculo, etiquetaPeriodo, periodoDeFecha } from "@/utils/facturacion";
 import { formatMoneda, hoyISO, mesHoyISO } from "@/utils/format";
@@ -67,7 +67,6 @@ interface PaymentFormDialogProps {
   pago: Pago | null;
   clientes: Cliente[];
   vehiculos: Vehiculo[];
-  pagos: Pago[];
   /** "YYYY-MM" de hoy, calculado por FinancePage (ver nota de pureza en facturacion.ts). null mientras carga. */
   periodoHoy: string | null;
   /** Si se abre desde la fila de un cliente en "Estado de cuenta", precarga ese cliente. */
@@ -75,7 +74,7 @@ interface PaymentFormDialogProps {
   onSaved?: () => void;
 }
 
-export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculos, pagos, periodoHoy, clienteIdInicial, onSaved }: PaymentFormDialogProps) {
+export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculos, periodoHoy, clienteIdInicial, onSaved }: PaymentFormDialogProps) {
   const { firebaseUser } = useAuth();
   const [form, setForm] = useState<PagoFormData>(vacio());
   const [montoTocado, setMontoTocado] = useState(false);
@@ -127,6 +126,16 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
     }
   }, [open, pago, clienteIdInicial]);
 
+  /**
+   * Respaldo para vehículos SIN `periodosPagados` (anteriores al paso 53): se leen SUS pagos del
+   * servidor una vez al elegir el cliente, y con eso el adeudo se muestra exacto y el cobro graba
+   * la lista completa (cobrar lo migra de paso). `null` = nada pendiente o aún no se pide;
+   * `"error"` = no hubo conexión — en ese caso el diálogo BLOQUEA cobrar mensualidad a esos
+   * vehículos (sin la lista no se puede verificar qué meses ya están pagados) y lo dice claro.
+   */
+  const [setsRespaldo, setSetsRespaldo] = useState<Map<string, string[]> | null>(null);
+  const [respaldo, setRespaldo] = useState<"ocioso" | "cargando" | "error">("ocioso");
+
   const { errores, mostrar, limpiar, limpiarTodos } = useErroresCampo<CampoPago>();
 
   function update<K extends keyof PagoFormData>(key: K, value: PagoFormData[K]) {
@@ -136,6 +145,53 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
   }
 
   const vehiculosDelCliente = useMemo(() => vehiculos.filter((v) => v.clienteId === form.clienteId), [vehiculos, form.clienteId]);
+
+  // Vehículos del cliente sin estado de cuenta inicializado — para ellos existe el respaldo.
+  const idsSinInicializar = useMemo(
+    () => vehiculosDelCliente.filter((v) => v.periodosPagados === undefined).map((v) => v.id),
+    [vehiculosDelCliente],
+  );
+
+  useEffect(() => {
+    if (!open || idsSinInicializar.length === 0) {
+      setSetsRespaldo(null);
+      setRespaldo("ocioso");
+      return;
+    }
+    let cancelado = false;
+    setRespaldo("cargando");
+    leerSetsDePagosDesdeServidor(idsSinInicializar)
+      .then((sets) => {
+        if (cancelado) return;
+        setSetsRespaldo(sets);
+        setRespaldo("ocioso");
+      })
+      .catch((error: unknown) => {
+        console.error("Sin conexión para leer los pagos del vehículo sin inicializar:", error);
+        if (cancelado) return;
+        setSetsRespaldo(null);
+        setRespaldo("error");
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [open, idsSinInicializar]);
+
+  /**
+   * Los meses YA pagados de un vehículo, desde el campo denormalizado o el respaldo — y si se
+   * está EDITANDO un pago, como si ese pago no existiera (para poder re-ofrecer sus meses).
+   * `undefined` = no se puede saber (sin inicializar y sin conexión): quien llama debe tratarlo
+   * como "no verificable", nunca como "no debe nada".
+   */
+  function mesesPagadosDe(v: Vehiculo): string[] | undefined {
+    const base = v.periodosPagados ?? setsRespaldo?.get(v.id);
+    if (base === undefined) return undefined;
+    if (pago && pago.concepto === "Mensualidad" && pago.vehiculoIds.includes(v.id)) {
+      const delPago = new Set(pago.periodos);
+      return base.filter((m) => !delPago.has(m));
+    }
+    return base;
+  }
 
   // Si se cambia de cliente, se limpia cualquier vehículo seleccionado que ya no le pertenezca.
   useEffect(() => {
@@ -187,16 +243,11 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
   const adeudosDelCliente = useMemo(() => {
     if (!periodoHoy || !form.clienteId) return [];
     return vehiculosDelCliente
-      .map((v) => ({
-        vehiculo: v,
-        estado: estadoCuentaVehiculo(
-          v,
-          pagos.filter((p) => p.vehiculoIds.includes(v.id) && p.id !== pago?.id),
-          periodoHoy,
-        ),
-      }))
+      .map((v) => ({ vehiculo: v, estado: estadoCuentaVehiculo(v, periodoHoy, mesesPagadosDe(v)) }))
       .filter((r) => r.estado.mesesAtrasados > 0);
-  }, [vehiculosDelCliente, pagos, periodoHoy, pago, form.clienteId]);
+    // mesesPagadosDe depende de setsRespaldo y pago, que están en la lista; la función en sí es estable por render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vehiculosDelCliente, periodoHoy, pago, form.clienteId, setsRespaldo]);
 
   const adeudoTotal = adeudosDelCliente.reduce((sum, r) => sum + r.estado.montoAdeudado, 0);
   /** «Cobrar todo» solo cuando TODAS las unidades deben exactamente los mismos meses: el pago
@@ -224,23 +275,21 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
   }
 
   /**
-   * Meses que YA tienen un pago de mensualidad registrado, por vehículo (excluyendo el pago que se
-   * está editando). El componente ya recibía `pagos` completo y lo usaba para el adeudo sugerido;
-   * solo faltaba usarlo también para no cobrar dos veces.
+   * Meses que YA tienen un pago de mensualidad registrado, por vehículo (excluyendo el pago que
+   * se está editando). Desde el paso 53 sale del `periodosPagados` del vehículo (o del respaldo
+   * leído del servidor) — es el candado que impide cobrar dos veces el mismo mes, y esa
+   * invariante es la que hace correcto todo el estado de cuenta denormalizado. Un vehículo cuyo
+   * estado no se puede saber NO aparece en el mapa, y `validar()` lo bloquea explícitamente.
    */
   const periodosYaCobrados = useMemo(() => {
     const porVehiculo = new Map<string, Set<string>>();
-    pagos
-      .filter((p) => p.concepto === "Mensualidad" && p.id !== pago?.id)
-      .forEach((p) =>
-        p.vehiculoIds.forEach((vId) => {
-          const meses = porVehiculo.get(vId) ?? new Set<string>();
-          p.periodos.forEach((periodo) => meses.add(periodo));
-          porVehiculo.set(vId, meses);
-        }),
-      );
+    vehiculosDelCliente.forEach((v) => {
+      const meses = mesesPagadosDe(v);
+      if (meses !== undefined) porVehiculo.set(v.id, new Set(meses));
+    });
     return porVehiculo;
-  }, [pagos, pago]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vehiculosDelCliente, pago, setsRespaldo]);
 
   /** Devuelve TODOS los problemas de una vez, no el primero. */
   function validar(): Partial<Record<CampoPago, string>> {
@@ -269,6 +318,19 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
       });
       if (!err.periodos && yaPagados.length > 0) {
         err.periodos = `Estos meses ya están pagados: ${yaPagados.join(" — ")}. Quítalos de la lista o corrige el pago anterior.`;
+      }
+
+      // Vehículo sin estado de cuenta inicializado Y sin conexión para leerlo: no se puede
+      // verificar qué meses ya están pagados, así que no se cobra a ciegas (paso 53).
+      const noVerificables = form.vehiculoIds.filter(
+        (id) => vehiculosDelCliente.some((v) => v.id === id && v.periodosPagados === undefined) && !setsRespaldo?.has(id),
+      );
+      if (!err.vehiculoIds && noVerificables.length > 0) {
+        const placas = noVerificables.map((id) => vehiculos.find((v) => v.id === id)?.placas ?? id).join(", ");
+        err.vehiculoIds =
+          respaldo === "cargando"
+            ? `Espera un momento: se está leyendo el estado de cuenta de ${placas}.`
+            : `Sin conexión no se puede verificar el estado de cuenta de ${placas}. Recupera la señal e intenta de nuevo, o inicializa el estado de cuenta en Finanzas.`;
       }
     }
     if (!form.monto || form.monto <= 0) err.monto = "El monto debe ser mayor a cero.";
@@ -301,11 +363,19 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
       };
 
       if (esEdicion && pago) {
-        await actualizarPago(pago.id, datosLimpios);
-        toast.success("Pago actualizado.");
+        // Recalcula el estado de cuenta de los vehículos afectados desde el servidor (pide conexión).
+        await actualizarPago(pago, datosLimpios);
+        toast.success("Pago actualizado y estado de cuenta al día.");
         onOpenChange(false);
       } else {
-        const nuevoId = await registrarPago(datosLimpios, firebaseUser.uid);
+        // Para vehículos aún sin inicializar va la lista COMPLETA leída del servidor: cobrar los migra.
+        const setsAbsolutos = new Map<string, string[]>();
+        datosLimpios.vehiculoIds.forEach((id) => {
+          const v = vehiculosDelCliente.find((x) => x.id === id);
+          const respaldoDeEste = setsRespaldo?.get(id);
+          if (v && v.periodosPagados === undefined && respaldoDeEste) setsAbsolutos.set(id, respaldoDeEste);
+        });
+        const nuevoId = await registrarPago(datosLimpios, firebaseUser.uid, setsAbsolutos.size > 0 ? setsAbsolutos : undefined);
         toast.success("Pago registrado.");
         // No se cierra: el mismo diálogo queda listo para el comprobante y la confirmación.
         const cliente = clientes.find((c) => c.id === form.clienteId);
@@ -327,7 +397,7 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
       onSaved?.();
     } catch (error) {
       console.error(error);
-      toast.error("No se pudo guardar el pago. Revisa tu conexión a Firebase e intenta de nuevo.");
+      toast.error(error instanceof Error && error.message.includes("conexión") ? error.message : "No se pudo guardar el pago. Revisa tu conexión a Firebase e intenta de nuevo.");
     } finally {
       setGuardando(false);
     }

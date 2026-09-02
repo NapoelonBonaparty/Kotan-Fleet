@@ -30,19 +30,53 @@ function subtitulo(totalFilas: number): string {
  * jspdf-autotable (que ya maneja el salto de página solo si la tabla no cabe en una hoja).
  * Usa orientación horizontal cuando hay muchas columnas, para que no queden apretadas.
  */
-export function generarPDF(titulo: string, columnas: string[], filas: (string | number)[][], nombreArchivo: string): void {
+export function generarPDF(
+  titulo: string,
+  columnas: string[],
+  filas: (string | number)[][],
+  nombreArchivo: string,
+  /**
+   * Cifras clave que se imprimen ANTES de la tabla (paso 59). Sin esto, un PDF de 300 renglones
+   * obligaba a leerlos todos para saber si la cosa iba bien o mal — que es justo lo que uno
+   * quiere saber al abrirlo. Con el resumen arriba, la primera línea ya responde.
+   */
+  resumen?: { etiqueta: string; valor: string | number }[],
+): void {
   const doc = new jsPDF({ orientation: columnas.length > 5 ? "landscape" : "portrait", unit: "mm" });
 
   doc.setFontSize(14);
+  doc.setTextColor(20);
   doc.text(titulo, 14, 15);
   doc.setFontSize(9);
   doc.setTextColor(120);
   doc.text(subtitulo(filas.length), 14, 21);
 
+  let inicioTabla = 26;
+  if (resumen?.length) {
+    // Una franja de cifras en dos renglones como mucho, para no comerse la primera página.
+    const anchoUtil = doc.internal.pageSize.getWidth() - 28;
+    const porRenglon = Math.max(1, Math.min(resumen.length, Math.floor(anchoUtil / 45)));
+    resumen.forEach((r, i) => {
+      const col = i % porRenglon;
+      const ren = Math.floor(i / porRenglon);
+      const x = 14 + col * (anchoUtil / porRenglon);
+      const y = 30 + ren * 11;
+      doc.setFontSize(7.5);
+      doc.setTextColor(130);
+      doc.text(r.etiqueta.toUpperCase(), x, y);
+      doc.setFontSize(12);
+      doc.setTextColor(20);
+      doc.text(String(r.valor), x, y + 5.5);
+    });
+    inicioTabla = 30 + Math.ceil(resumen.length / porRenglon) * 11 + 3;
+    doc.setDrawColor(220);
+    doc.line(14, inicioTabla - 3, doc.internal.pageSize.getWidth() - 14, inicioTabla - 3);
+  }
+
   autoTable(doc, {
     head: [columnas],
     body: filas,
-    startY: 26,
+    startY: inicioTabla,
     styles: { fontSize: 8, cellPadding: 2.5, overflow: "linebreak" },
     headStyles: { fillColor: [30, 41, 59] },
     alternateRowStyles: { fillColor: [246, 247, 249] },

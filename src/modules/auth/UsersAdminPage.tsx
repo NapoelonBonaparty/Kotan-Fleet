@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Mail, Pencil, Plus, Power, PowerOff, Search } from "lucide-react";
 import { toast } from "sonner";
 
+import { DatosPruebaPanel } from "@/modules/auth/DatosPruebaPanel";
 import { CargandoKotan } from "@/components/common/CargandoKotan";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { PageContainer } from "@/components/layout/PageContainer";
@@ -12,13 +13,16 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { useAuth } from "@/context/AuthContext";
 import { UserFormDialog } from "@/modules/auth/UserFormDialog";
 import { enviarCorreoRestablecerPassword, setActivoUsuario, subscribeUsuarios } from "@/services/usuarioService";
 import { formatFechaHora } from "@/utils/format";
 import { modulosDeUsuario } from "@/utils/permisos";
 import { incluyeTexto, normalizarTexto } from "@/utils/format";
-import { MODULO_LABELS, ROL_LABELS, type RolUsuario, type Usuario } from "@/types";
+import { MODULOS_APP, ROL_LABELS, type RolUsuario, type Usuario } from "@/types";
+import { AvatarUsuario } from "@/components/common/AvatarUsuario";
+import { PanelUsuario } from "@/modules/auth/PanelUsuario";
 
 type FiltroRol = "Todos" | RolUsuario;
 type FiltroEstatus = "Todos" | "Activo" | "Inactivo";
@@ -35,6 +39,10 @@ export default function UsersAdminPage() {
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [cargando, setCargando] = useState(true);
   const [busqueda, setBusqueda] = useState("");
+  /** La persona abierta en el panel lateral (paso 60), y el botón que lo abrió para devolverle el foco. */
+  const [usuarioPanel, setUsuarioPanel] = useState<string | null>(null);
+  const origenPanel = useRef<HTMLElement | null>(null);
+
   const [filtroRol, setFiltroRol] = useState<FiltroRol>("Todos");
   const [filtroEstatus, setFiltroEstatus] = useState<FiltroEstatus>("Todos");
   const [correosEnviando, setCorreosEnviando] = useState<Set<string>>(new Set());
@@ -163,9 +171,17 @@ export default function UsersAdminPage() {
             </div>
           </div>
 
-          <div className="overflow-x-auto rounded-md border">
+          {/* Tabla + ficha lateral, en una fila (paso 60). `relative` es lo que ancla la ficha
+              cuando en móvil cubre la lista en vez de ponerse al lado. */}
+          <div className="relative flex gap-4">
+          <div className="min-w-0 flex-1 overflow-x-auto rounded-md border">
             {/* Nombre|Correo|Rol|Módulos|Estatus|Acciones -> móvil: Nombre|Estatus|Acciones */}
-            <Table className="col-movil-2 col-movil-3 col-tableta-4 col-tableta-5">
+            {/*
+              Con la ficha abierta se esconden Correo y Último acceso (paso 60): la ficha ya los
+              muestra, y dejarlos duplicados apretaba la tabla hasta partir «7 de 7 módulos» en
+              tres renglones. Al cerrar la ficha vuelven solos.
+            */}
+            <Table className={cn("col-movil-2 col-movil-3 col-tableta-4 col-tableta-5", usuarioPanel && "con-ficha-abierta")}>
               <TableHeader>
                 <TableRow>
                   <TableHead>Nombre</TableHead>
@@ -199,21 +215,46 @@ export default function UsersAdminPage() {
                     return (
                       <TableRow key={u.uid}>
                         <TableCell className="text-sm font-medium">
-                          {u.nombre}
-                          {esUnoMismo && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(tú)</span>}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              origenPanel.current = e.currentTarget;
+                              setUsuarioPanel(u.uid);
+                            }}
+                            aria-label={`Ver la ficha de ${u.nombre}`}
+                            className="-m-1 flex min-h-11 items-center gap-2.5 rounded-lg p-1 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <AvatarUsuario nombre={u.nombre} foto={u.fotoPerfilThumbUrl} tamano="sm" />
+                            <span className="min-w-0">
+                              <span className="block truncate">{u.nombre}</span>
+                              {esUnoMismo && <span className="text-xs font-normal text-muted-foreground">(tú)</span>}
+                            </span>
+                          </button>
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground">{u.correo}</TableCell>
                         <TableCell>
                           <Badge variant={ROL_BADGE[u.rol]}>{ROL_LABELS[u.rol]}</Badge>
                         </TableCell>
                         <TableCell>
-                          <div className="flex max-w-[240px] flex-wrap gap-1">
-                            {modulosDeUsuario(u).map((modulo) => (
-                              <Badge key={modulo} variant="outline" className="text-[10px] font-normal">
-                                {MODULO_LABELS[modulo]}
-                              </Badge>
-                            ))}
-                          </div>
+                          {/*
+                            ANTES: los módulos concedidos como etiquetas sueltas — un muro por
+                            renglón, y sin forma de ver lo que la persona NO tiene. Ahora una cifra
+                            «5 de 7» que abre la ficha, donde salen los siete con palomita o tache.
+                          */}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              origenPanel.current = e.currentTarget;
+                              setUsuarioPanel(u.uid);
+                            }}
+                            aria-label={`${u.nombre} tiene ${modulosDeUsuario(u).length} de ${MODULOS_APP.length} módulos. Ver cuáles`}
+                            className="-mx-1 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-1.5 text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <span className="font-semibold tabular-nums">
+                              {modulosDeUsuario(u).length} de {MODULOS_APP.length}
+                            </span>
+                            <span className="text-muted-foreground">módulos</span>
+                          </button>
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           {u.ultimoLogin ? formatFechaHora(u.ultimoLogin) : "—"}
@@ -247,6 +288,19 @@ export default function UsersAdminPage() {
               </TableBody>
             </Table>
           </div>
+
+          <PanelUsuario
+            usuario={usuarios.find((u) => u.uid === usuarioPanel) ?? null}
+            esUnoMismo={usuarioPanel === usuarioActual?.uid}
+            origenRef={origenPanel}
+            onCerrar={() => setUsuarioPanel(null)}
+            onEditar={(u) => {
+              setUsuarioPanel(null);
+              abrirEditar(u);
+            }}
+            onEnviarCorreo={(u) => void enviarCorreo(u)}
+          />
+          </div>
         </CardContent>
       </Card>
 
@@ -268,6 +322,9 @@ export default function UsersAdminPage() {
         cargando={cambiandoActivo}
         onConfirmar={() => usuarioParaDesactivar && void alternarActivo(usuarioParaDesactivar)}
       />
+    
+      {/* Sembrado de datos de prueba (paso 51). Vive aquí porque Usuarios ya es solo de ADMIN. */}
+      <DatosPruebaPanel />
     </PageContainer>
   );
 }

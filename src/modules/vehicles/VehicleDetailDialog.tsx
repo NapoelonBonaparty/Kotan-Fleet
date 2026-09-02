@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Calendar,
   Car,
@@ -32,8 +32,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { COLLECTIONS } from "@/lib/collections";
 import { EvidenciasSection } from "@/modules/clients/EvidenciasSection";
 import { GRUPOS_EVIDENCIAS_VEHICULO } from "@/modules/vehicles/evidenciasVehiculo";
-import { subscribeMantenimientos } from "@/services/mantenimientoService";
-import { subscribePagos } from "@/services/pagoService";
+import { subscribeMantenimientosDeVehiculo } from "@/services/mantenimientoService";
+import { subscribePagosDeVehiculo } from "@/services/pagoService";
 import { etiquetaPeriodo } from "@/utils/facturacion";
 import { formatearTelefono, formatFecha, formatMoneda } from "@/utils/format";
 import {
@@ -91,11 +91,13 @@ export function VehicleDetailDialog({
       if (listas.size >= 2) setCargandoRelacionados(false);
     }
 
-    const unsubMant = subscribeMantenimientos((data) => {
+    // Paso 53: consultas POR VEHÍCULO — antes se bajaban las colecciones completas (miles de
+    // documentos) para quedarse con los de esta unidad. Ahora Firestore manda solo los suyos.
+    const unsubMant = subscribeMantenimientosDeVehiculo(vehiculo.id, (data) => {
       setMantenimientos(data);
       marcar("mantenimientos");
     }, console.error);
-    const unsubPagos = subscribePagos((data) => {
+    const unsubPagos = subscribePagosDeVehiculo(vehiculo.id, (data) => {
       setPagos(data);
       marcar("pagos");
     }, console.error);
@@ -112,15 +114,10 @@ export function VehicleDetailDialog({
     if (open) setActiveTab("mantenimientos");
   }, [open, vehiculo?.id]);
 
-  const mantenimientosVehiculo = useMemo(
-    () => (vehiculo ? mantenimientos.filter((m) => m.vehiculoId === vehiculo.id) : []),
-    [mantenimientos, vehiculo]
-  );
-
-  const pagosVehiculo = useMemo(
-    () => (vehiculo ? pagos.filter((p) => p.vehiculoIds.includes(vehiculo.id)) : []),
-    [pagos, vehiculo]
-  );
+  // Desde el paso 53 las suscripciones ya llegan filtradas por vehículo; estos alias existen para
+  // no renombrar todo el JSX de abajo.
+  const mantenimientosVehiculo = mantenimientos;
+  const pagosVehiculo = pagos;
 
   function copiarTexto(texto: string, campo: string) {
     navigator.clipboard.writeText(texto);
@@ -129,11 +126,21 @@ export function VehicleDetailDialog({
     setTimeout(() => setCopiadoCampo(null), 2000);
   }
 
+  /**
+   * Diálogo de WhatsApp con plantillas (paso 43).
+   *
+   * ⚠ VA ANTES DEL `return null` Y NO DESPUÉS (corregido en el paso 52). Este componente está
+   * SIEMPRE montado desde VehiclesPage con `vehiculo={vehiculoViendoDetalle}`, que vale null
+   * mientras el expediente está cerrado. Con el `useState` debajo del early-return, el primer
+   * render (cerrado) registraba N hooks y el segundo (abierto) N+1 → React truena con «Rendered
+   * more hooks than during the previous render» justo al abrir el expediente. Los hooks van todos
+   * arriba, sin excepción.
+   */
+  const [mensajeAbierto, setMensajeAbierto] = useState(false);
+
   if (!vehiculo) return null;
 
   const cleanTel = cliente?.telefono?.replace(/\D/g, "") ?? "";
-  /** Diálogo de WhatsApp con plantillas (paso 43). */
-  const [mensajeAbierto, setMensajeAbierto] = useState(false);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

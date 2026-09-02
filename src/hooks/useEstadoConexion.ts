@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import { collection, onSnapshot, type Unsubscribe } from "firebase/firestore";
+import { onSnapshot, type Query, type Unsubscribe } from "firebase/firestore";
 
-import { db } from "@/lib/firebase";
 import { COLLECTIONS } from "@/lib/collections";
+import { CONSULTA_DISPOSITIVOS_GPS } from "@/services/gpsService";
+import { CONSULTA_MANTENIMIENTOS_ABIERTOS, CONSULTA_MANTENIMIENTOS_RECIENTES } from "@/services/mantenimientoService";
+import { CONSULTA_VEHICULOS } from "@/services/vehiculoService";
 
 /**
  * ¿Hay señal, y queda algo por subir? (paso 49)
@@ -28,8 +30,26 @@ import { COLLECTIONS } from "@/lib/collections";
  * paralela sería una segunda fuente de verdad que se puede desincronizar de la primera.
  */
 
-/** Las colecciones que toca el instalador en campo. Son las que se vigilan. */
-const COLECCIONES_VIGILADAS = [COLLECTIONS.MANTENIMIENTOS, COLLECTIONS.VEHICULOS, COLLECTIONS.DISPOSITIVOS_GPS];
+/**
+ * Las consultas que se vigilan — IMPORTADAS de los servicios, nunca reescritas aquí.
+ *
+ * ⚠ HISTORIA (pasos 51–52): la primera versión reescribía las consultas a mano. Primero olvidó
+ * el `orderBy` (consulta distinta → segundo listener → tres colecciones descargadas DOBLE);
+ * luego el servicio ganó un `limit` que aquí no estaba y volvió a divergir en silencio. La
+ * lección quedó en regla: la consulta se define UNA vez, en su servicio, se exporta, y aquí solo
+ * se importa. Así es IMPOSIBLE que se vuelvan a separar.
+ *
+ * Mantenimientos vigila las DOS consultas operativas (abiertos + recientes) porque eso es lo que
+ * las pantallas tienen abierto: el contador de pendientes sale gratis de listeners que ya
+ * existen. Una orden recién completada sale de «abiertos», pero su fecha es reciente, así que la
+ * consulta de recientes la sigue viendo mientras sube.
+ */
+const CONSULTAS_VIGILADAS: { nombre: string; consulta: Query }[] = [
+  { nombre: `${COLLECTIONS.MANTENIMIENTOS}:abiertos`, consulta: CONSULTA_MANTENIMIENTOS_ABIERTOS },
+  { nombre: `${COLLECTIONS.MANTENIMIENTOS}:recientes`, consulta: CONSULTA_MANTENIMIENTOS_RECIENTES },
+  { nombre: COLLECTIONS.VEHICULOS, consulta: CONSULTA_VEHICULOS },
+  { nombre: COLLECTIONS.DISPOSITIVOS_GPS, consulta: CONSULTA_DISPOSITIVOS_GPS },
+];
 
 export interface EstadoConexion {
   enLinea: boolean;
@@ -41,7 +61,9 @@ export interface EstadoConexion {
 
 export function useEstadoConexion(): EstadoConexion {
   const [enLinea, setEnLinea] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
-  const [pendientesPorColeccion, setPendientes] = useState<Record<string, number>>({});
+  // Guarda IDs y no conteos: un mantenimiento abierto Y reciente aparece en dos consultas
+  // vigiladas, y sumar conteos lo contaría doble. La unión de IDs dice la verdad.
+  const [pendientesPorConsulta, setPendientes] = useState<Record<string, string[]>>({});
 
   useEffect(() => {
     const subir = () => setEnLinea(true);
@@ -55,13 +77,13 @@ export function useEstadoConexion(): EstadoConexion {
   }, []);
 
   useEffect(() => {
-    const cancelar: Unsubscribe[] = COLECCIONES_VIGILADAS.map((nombre) =>
+    const cancelar: Unsubscribe[] = CONSULTAS_VIGILADAS.map(({ nombre, consulta }) =>
       onSnapshot(
-        collection(db, nombre),
+        consulta,
         { includeMetadataChanges: true }, // sin esto no llegan los avisos de hasPendingWrites
         (snap) => {
-          const cuantos = snap.docs.filter((d) => d.metadata.hasPendingWrites).length;
-          setPendientes((prev) => (prev[nombre] === cuantos ? prev : { ...prev, [nombre]: cuantos }));
+          const ids = snap.docs.filter((d) => d.metadata.hasPendingWrites).map((d) => d.ref.path);
+          setPendientes((prev) => (JSON.stringify(prev[nombre] ?? []) === JSON.stringify(ids) ? prev : { ...prev, [nombre]: ids }));
         },
         // Un fallo aquí (reglas, red) no debe tumbar la pantalla: el contador simplemente no se
         // actualiza, que es mejor que romper el trabajo de campo.
@@ -71,6 +93,6 @@ export function useEstadoConexion(): EstadoConexion {
     return () => cancelar.forEach((c) => c());
   }, []);
 
-  const pendientes = Object.values(pendientesPorColeccion).reduce((suma, n) => suma + n, 0);
+  const pendientes = new Set(Object.values(pendientesPorConsulta).flat()).size;
   return { enLinea, pendientes, sincronizando: pendientes > 0 && enLinea };
 }

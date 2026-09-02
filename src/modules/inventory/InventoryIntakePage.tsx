@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Camera,
@@ -9,6 +9,7 @@ import {
   Edit3,
   History,
   Loader2,
+  SatelliteDish,
   PackageCheck,
   Package,
   PackagePlus,
@@ -45,12 +46,16 @@ import { ConsumiblesSection } from "./ConsumiblesSection";
 import { SimsSection } from "./SimsSection";
 import { usePaginacion } from "@/hooks/usePaginacion";
 import { useFiltroEnUrl } from "@/hooks/useUrlEstado";
+import { cn } from "@/lib/utils";
+import { mensajeErrorFirestore } from "@/utils/erroresFirestore";
+import { CabeceraTabla, type DireccionOrden } from "@/components/common/CabeceraTabla";
+import { ChipsFiltros, type ChipFiltro } from "@/components/common/ChipsFiltros";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GpsFormDialog } from "@/modules/inventory/GpsFormDialog";
 import { GpsHistoryDialog } from "@/modules/inventory/GpsHistoryDialog";
 import { GpsStatusDialog } from "@/modules/inventory/GpsStatusDialog";
 import { BatchRowEditDialog } from "@/modules/inventory/BatchRowEditDialog";
-import { eliminarDispositivoGps, imeiExists, registrarIngresoLote, subscribeDispositivosGps } from "@/services/gpsService";
+import { eliminarDispositivoGps, imeiExists, registrarIngresoLote, subscribeDispositivosGps, marcarQueReporto } from "@/services/gpsService";
 import { subscribeUsuarios } from "@/services/usuarioService";
 import { subscribeVehiculos } from "@/services/vehiculoService";
 import { playBeep } from "@/utils/beep";
@@ -101,9 +106,13 @@ export default function InventoryIntakePage() {
   const [cargando, setCargando] = useState(true);
 
   // Filtros de búsqueda
-  const [busqueda, setBusqueda] = useState("");
+  /** A la URL igual que en Clientes, Vehículos y Mantenimientos (paso 58): vivían en `useState`
+   *  y se perdían al cambiar de pestaña o recargar. */
+  const [busqueda, setBusqueda] = useFiltroEnUrl<string>("q", "");
   const [filtroEstatus, setFiltroEstatus] = useFiltroEnUrl<"Todos" | EstatusGPS>("estatus", "Todos");
-  const [filtroMarca, setFiltroMarca] = useState<string>("Todas");
+  const [filtroMarca, setFiltroMarca] = useFiltroEnUrl<string>("marca", "Todas");
+  const [ordenClave, setOrdenClave] = useFiltroEnUrl<"" | "imei" | "modelo" | "estatus" | "fecha">("orden", "");
+  const [ordenDir, setOrdenDir] = useFiltroEnUrl<DireccionOrden>("dir", "asc");
 
   // Modales
   const [formOpen, setFormOpen] = useState(false);
@@ -183,12 +192,13 @@ export default function InventoryIntakePage() {
     return { total, enStock, instalados, enReparacion, baja };
   }, [dispositivos]);
 
-  // Filtrado de la tabla principal
-  const dispositivosFiltrados = useMemo(() => {
-    const queryText = normalizarTexto(busqueda);
-    return dispositivos.filter((d) => {
-      if (filtroEstatus !== "Todos" && d.estatus !== filtroEstatus) return false;
-      if (filtroMarca !== "Todas" && !incluyeTexto(d.marcaModelo, normalizarTexto(filtroMarca))) return false;
+  /** Una sola regla de filtrado, usada por la lista Y por los contadores (patrón del paso 56). */
+  const pasaFiltros = useCallback(
+    (d: DispositivoGps, omitir?: "estatus" | "marca" | "busqueda") => {
+      if (omitir !== "estatus" && filtroEstatus !== "Todos" && d.estatus !== filtroEstatus) return false;
+      if (omitir !== "marca" && filtroMarca !== "Todas" && !incluyeTexto(d.marcaModelo, normalizarTexto(filtroMarca))) return false;
+      if (omitir === "busqueda") return true;
+      const queryText = normalizarTexto(busqueda);
       if (!queryText) return true;
 
       const vehiculo = d.vehiculoId ? vehiculosPorId.get(d.vehiculoId) : null;
@@ -203,8 +213,64 @@ export default function InventoryIntakePage() {
         incluyeTexto(vehiculo?.placas, queryText) ||
         incluyeTexto(tecnico?.nombre, queryText)
       );
+    },
+    [busqueda, filtroEstatus, filtroMarca, vehiculosPorId, usuariosPorId],
+  );
+
+  const dispositivosFiltrados = useMemo(() => {
+    const lista = dispositivos.filter((d) => pasaFiltros(d));
+    if (!ordenClave) return lista;
+    const signo = ordenDir === "asc" ? 1 : -1;
+    const desempate = (a: DispositivoGps, b: DispositivoGps) => a.imei.localeCompare(b.imei, "es");
+    return [...lista].sort((a, b) => {
+      switch (ordenClave) {
+        case "modelo":
+          return (a.marcaModelo ?? "").localeCompare(b.marcaModelo ?? "", "es") * signo || desempate(a, b);
+        case "estatus":
+          return a.estatus.localeCompare(b.estatus, "es") * signo || desempate(a, b);
+        case "fecha":
+          // Los sin fecha al final SIEMPRE: un equipo sin fecha de ingreso no es "el más viejo".
+          return ((a.fechaIngreso?.toMillis() ?? Infinity) - (b.fechaIngreso?.toMillis() ?? Infinity)) * signo || desempate(a, b);
+        default:
+          return desempate(a, b) * signo;
+      }
     });
-  }, [dispositivos, busqueda, filtroEstatus, filtroMarca, vehiculosPorId, usuariosPorId]);
+  }, [dispositivos, pasaFiltros, ordenClave, ordenDir]);
+
+  function contarInv(omitir: "estatus" | "marca", cumple: (d: DispositivoGps) => boolean) {
+    return dispositivos.filter((d) => pasaFiltros(d, omitir) && cumple(d)).length;
+  }
+
+  function aplicarOrden(clave: string, direccion: DireccionOrden) {
+    if (ordenClave === clave && ordenDir === direccion) {
+      setOrdenClave("");
+      return;
+    }
+    setOrdenClave(clave as typeof ordenClave);
+    setOrdenDir(direccion);
+  }
+
+  /** Cuál equipo se está marcando, para no dejar el botón sin señal mientras sube. */
+  const [marcandoId, setMarcandoId] = useState<string | null>(null);
+
+  async function marcarReporte(gps: DispositivoGps) {
+    setMarcandoId(gps.id);
+    try {
+      await marcarQueReporto(gps.id);
+      toast.success(`${gps.imei} marcado como reportando hoy.`);
+    } catch (error) {
+      console.error(error);
+      toast.error(mensajeErrorFirestore(error, "marcar el reporte del equipo"));
+    } finally {
+      setMarcandoId(null);
+    }
+  }
+
+  const chipsActivos: ChipFiltro[] = [
+    busqueda ? { campo: "Buscando", valor: busqueda, onQuitar: () => setBusqueda("") } : null,
+    filtroEstatus !== "Todos" ? { campo: "Estatus", valor: ESTATUS_GPS_LABELS[filtroEstatus] ?? filtroEstatus, onQuitar: () => setFiltroEstatus("Todos") } : null,
+    filtroMarca !== "Todas" ? { campo: "Marca", valor: filtroMarca, onQuitar: () => setFiltroMarca("Todas") } : null,
+  ].filter((c): c is ChipFiltro => c !== null);
 
   /** Se pintan por tandas: la lista completa son decenas de miles de nodos DOM. */
   const pagInventario = usePaginacion(dispositivosFiltrados);
@@ -595,18 +661,72 @@ export default function InventoryIntakePage() {
                 </Select>
               </div>
 
+              {/* Lo que se está filtrando, quitable de a uno — mismo componente que los demás módulos. */}
+              <ChipsFiltros
+                chips={chipsActivos}
+                mostrados={dispositivosFiltrados.length}
+                total={dispositivos.length}
+                onLimpiarTodo={() => {
+                  setBusqueda("");
+                  setFiltroEstatus("Todos");
+                  setFiltroMarca("Todas");
+                }}
+                sustantivo="equipo"
+                className="mb-3"
+              />
+
               {/* Tabla de Dispositivos */}
               <div className="rounded-md border overflow-hidden">
                 {/* móvil: IMEI|Estatus|Acciones */}
                 <Table className="col-movil-2 col-movil-4 col-tableta-5 col-tableta-6">
                   <TableHeader>
                     <TableRow className="bg-muted/40">
-                      <TableHead>IMEI / Identificador</TableHead>
-                      <TableHead>Marca / Modelo</TableHead>
-                      <TableHead>Estatus</TableHead>
+                      {/* Mismo patrón que Clientes, Vehículos y Mantenimientos (paso 58). */}
+                      <CabeceraTabla titulo="IMEI / Identificador" claveOrden="imei" ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null} onOrdenar={aplicarOrden} />
+                      <CabeceraTabla
+                        titulo="Marca / Modelo"
+                        claveOrden="modelo"
+                        ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null}
+                        onOrdenar={aplicarOrden}
+                        etiquetaFiltro="Mostrar solo"
+                        valorFiltro={filtroMarca}
+                        onFiltrar={setFiltroMarca}
+                        opcionesFiltro={[
+                          { valor: "Todas", etiqueta: "Todas las marcas", cuantos: contarInv("marca", () => true) },
+                          ...marcasDisponibles.map((m: string) => ({
+                            valor: m,
+                            etiqueta: m,
+                            cuantos: contarInv("marca", (d) => incluyeTexto(d.marcaModelo, normalizarTexto(m))),
+                          })),
+                        ]}
+                      />
+                      <CabeceraTabla
+                        titulo="Estatus"
+                        claveOrden="estatus"
+                        ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null}
+                        onOrdenar={aplicarOrden}
+                        etiquetaFiltro="Mostrar solo"
+                        valorFiltro={filtroEstatus}
+                        onFiltrar={(v) => setFiltroEstatus(v as "Todos" | EstatusGPS)}
+                        opcionesFiltro={[
+                          { valor: "Todos", etiqueta: "Todos los estatus", cuantos: contarInv("estatus", () => true) },
+                          ...(["EN_STOCK", "INSTALADO", "EN_REPARACION", "BAJA_DEFECTUOSO", "EXTRAVIADO"] as const).map((e) => ({
+                            valor: e,
+                            etiqueta: ESTATUS_GPS_LABELS[e],
+                            cuantos: contarInv("estatus", (d) => d.estatus === e),
+                          })),
+                        ]}
+                      />
                       <TableHead>Vehículo Asignado</TableHead>
                       <TableHead>SIM / Conectividad</TableHead>
-                      <TableHead>Fecha Ingreso</TableHead>
+                      <CabeceraTabla
+                        titulo="Fecha Ingreso"
+                        claveOrden="fecha"
+                        ordenActivo={ordenClave ? { clave: ordenClave, direccion: ordenDir } : null}
+                        onOrdenar={aplicarOrden}
+                        etiquetaAsc="Más antiguos primero"
+                        etiquetaDesc="Más recientes primero"
+                      />
                       <TableHead className="text-right">Acciones</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -722,7 +842,37 @@ export default function InventoryIntakePage() {
                             </TableCell>
 
                             <TableCell className="text-xs text-muted-foreground">
-                              {formatFecha(gps.fechaIngreso)}
+                              <div>{formatFecha(gps.fechaIngreso)}</div>
+                              {/*
+                                Última revisión CAPTURADA (paso 59). KOTAN Fleet no recibe
+                                posiciones: alguien mira la plataforma de rastreo y con este botón
+                                deja constancia de que la unidad sí reporta. Es lo que alimenta el
+                                reporte «Sin monitoreo», y por eso vive aquí, junto al equipo, y no
+                                escondido en el formulario.
+                              */}
+                              {gps.estatus === "INSTALADO" && (
+                                <button
+                                  type="button"
+                                  onClick={() => void marcarReporte(gps)}
+                                  disabled={marcandoId === gps.id}
+                                  aria-label={
+                                    gps.ultimaComunicacion
+                                      ? `Reportó el ${formatFecha(gps.ultimaComunicacion)}. Marcar que reportó hoy`
+                                      : "Nunca se ha revisado. Marcar que reportó hoy"
+                                  }
+                                  className={cn(
+                                    "mt-1 inline-flex min-h-8 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                                    gps.ultimaComunicacion ? "text-muted-foreground" : "border-warning/50 bg-warning/5 text-warning",
+                                  )}
+                                >
+                                  {marcandoId === gps.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <SatelliteDish className="h-3 w-3" />
+                                  )}
+                                  {gps.ultimaComunicacion ? `Reportó ${formatFecha(gps.ultimaComunicacion)}` : "Sin revisar"}
+                                </button>
+                              )}
                             </TableCell>
 
                             <TableCell className="text-right">

@@ -21,6 +21,19 @@ export interface DispositivoGps {
   tecnicoResponsableId?: string | null;
   fechaIngreso: Timestamp;
   fechaInstalacion?: Timestamp | null;
+  /**
+   * Última vez que este equipo reportó posición (paso 59).
+   *
+   * ⚠ KOTAN Fleet **NO recibe telemetría**: no hay integración con la plataforma de rastreo, así
+   * que este dato NO se llena solo. Se captura a mano —desde el formulario del equipo o con el
+   * botón «Reportó hoy» del inventario— revisando la plataforma donde de verdad se ven las
+   * posiciones. El día que esa plataforma exponga una API, este es el campo que hay que alimentar
+   * y todo lo que se apoya en él (el reporte de unidades sin monitoreo) funciona igual.
+   *
+   * `undefined` = nunca se ha capturado. El reporte lo distingue de «reportó hace mucho»: no es lo
+   * mismo un equipo que dejó de reportar que uno que nadie ha revisado nunca.
+   */
+  ultimaComunicacion?: Timestamp | null;
 }
 
 /** Colección Firestore: "historial_gps_traspasos". Bitácora inmutable de eventos por GPS. */

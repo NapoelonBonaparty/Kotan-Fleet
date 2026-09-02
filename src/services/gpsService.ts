@@ -13,7 +13,7 @@ import {
   where,
   writeBatch,
   type Unsubscribe,
-  type Timestamp,
+  Timestamp,
 } from "firebase/firestore";
 
 import { db } from "@/lib/firebase";
@@ -63,10 +63,11 @@ export async function registrarIngresoLote(items: NuevoIngresoGps[]): Promise<vo
 }
 
 /** Suscripción en tiempo real a todo el inventario de GPS. */
+export const CONSULTA_DISPOSITIVOS_GPS = query(collection(db, COLLECTIONS.DISPOSITIVOS_GPS), orderBy("fechaIngreso", "desc"));
+
 export function subscribeDispositivosGps(onData: (dispositivos: DispositivoGps[]) => void, onError?: (error: unknown) => void): Unsubscribe {
-  const q = query(collection(db, COLLECTIONS.DISPOSITIVOS_GPS), orderBy("fechaIngreso", "desc"));
   return onSnapshot(
-    q,
+    CONSULTA_DISPOSITIVOS_GPS,
     (snap) => onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DispositivoGps, "id">) }))),
     onError,
   );
@@ -327,6 +328,21 @@ export async function crearDispositivoGps(datos: DatosCrearGps): Promise<string>
   });
 
   return docRef.id;
+}
+
+/**
+ * Marca que este equipo reportó posición ahora mismo (paso 59).
+ *
+ * Es una sola escritura, sin lecturas: el operador revisa la plataforma de rastreo, ve que la
+ * unidad sí manda posición, y con un toque deja constancia aquí. Sirve tanto para sacarla del
+ * reporte de «sin monitoreo» como para que ese reporte tenga sentido la próxima vez.
+ *
+ * Funciona sin conexión: `updateDoc` se encola en IndexedDB y sube al volver la señal.
+ */
+export async function marcarQueReporto(id: string, cuando?: Date): Promise<void> {
+  await updateDoc(doc(db, COLLECTIONS.DISPOSITIVOS_GPS, id), {
+    ultimaComunicacion: cuando ? Timestamp.fromDate(cuando) : serverTimestamp(),
+  });
 }
 
 /** Actualiza los datos técnicos o identificadores de un GPS. */

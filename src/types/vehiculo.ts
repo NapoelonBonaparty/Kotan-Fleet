@@ -26,5 +26,17 @@ export interface Vehiculo {
   cuotaMensual?: number;
   /** Desde cuándo se factura. Si `cuotaMensual` está definida pero esto no, se usa `fechaCreacion`. */
   fechaInicioCobro?: Timestamp | null;
+  /**
+   * Estado de cuenta DENORMALIZADO (paso 53): los meses "YYYY-MM" que ya tienen mensualidad
+   * pagada. Lo mantiene pagoService en el mismo lote atómico que escribe el pago, y gracias a él
+   * la cartera vencida se calcula leyendo SOLO vehículos — cero lecturas de `pagos` en Dashboard
+   * y Finanzas (plan Spark).
+   *
+   * `undefined` = todavía no inicializado (vehículo anterior a este paso). En ese estado las
+   * pantallas muestran «—» y un botón de inicializar — NUNCA una cifra inventada. Ver
+   * `recalcularEstadosCuenta` en pagoService.ts, que también es el auto-reparador si algún día
+   * se desincronizara.
+   */
+  periodosPagados?: string[];
   fechaCreacion: Timestamp;
 }

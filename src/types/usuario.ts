@@ -16,4 +16,15 @@ export interface Usuario {
    */
   modulosPermitidos?: ModuloApp[];
   ultimoLogin?: Timestamp | null;
+  /**
+   * Foto de perfil, ya reducida a 96×96 (~4 KB) y guardada como data URL (paso 60).
+   *
+   * POR QUÉ VA AQUÍ Y NO EN UNA SUBCOLECCIÓN, a diferencia de la de clientes: `usuarios` son
+   * decenas, no miles, así que 4 KB por persona no mueve la aguja — y meterla en una subcolección
+   * obligaría a publicar reglas nuevas, que es justo lo que hoy está atorado. `usuarioValido()`
+   * no restringe qué campos se escriben, así que esto funciona con las reglas YA publicadas.
+   *
+   * Tampoco se guarda el recorte grande: para un avatar de menú y una tabla, 96 px basta.
+   */
+  fotoPerfilThumbUrl?: string;
 }
