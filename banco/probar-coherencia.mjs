@@ -7,7 +7,10 @@ pag.on("pageerror", (e) => errs.push("EXCEPCIÓN: " + String(e.message).slice(0,
 pag.on("console", (m) => { if (m.type() === "error" && !/ERR_TUNNEL|Maps/.test(m.text())) errs.push(m.text().slice(0, 180)); });
 
 await pag.goto(BASE, { waitUntil: "load" });
-await pag.evaluate(() => sessionStorage.setItem("banco-uid", "u-carmen"));
+// Con un ADMIN, que es quien ve los cuatro módulos. Antes entraba como «u-carmen»; desde que la
+// siembra le recorta permisos a propósito (para que su ficha tenga taches), su menú solo trae
+// cuatro enlaces y la prueba se quedaba esperando el de Mantenimientos, que ella no ve.
+await pag.evaluate(() => sessionStorage.setItem("banco-uid", "u-rodrigo"));
 await pag.goto(BASE, { waitUntil: "load" });
 await pag.waitForTimeout(2800);
 

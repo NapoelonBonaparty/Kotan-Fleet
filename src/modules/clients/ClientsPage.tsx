@@ -72,8 +72,29 @@ const TIPO_BADGE: Record<TipoCliente, string> = {
   Empresarial: "Empresarial",
 };
 
+/**
+ * Valor de filtro que NO es un tipo del catálogo: significa «Flotillero O Empresarial» (paso 65).
+ *
+ * EL ERROR QUE ARREGLA: el recuadro «Flotillas / Emp.» SIEMPRE contó los dos tipos juntos, pero al
+ * pulsarlo aplicaba `tipo = "Flotillero"`, un solo tipo. En un padrón real —19 clientes, 4
+ * particulares y 15 empresas— el recuadro decía 15 y la tabla salía vacía: «Mostrando 0 de 19».
+ * No era el filtro el que fallaba, era que contaba una cosa y filtraba otra. Ahora el recuadro
+ * filtra exactamente lo que cuenta, y los tipos sueltos siguen disponibles por separado.
+ *
+ * Va como constante y no como literal suelto porque lo usan cinco lugares (el recuadro, su
+ * resaltado, `pasaFiltros`, el desplegable y la cabecera de la columna); si divergieran volvería
+ * a pasar justo lo que este cambio corrige.
+ */
+const FLOTILLA_EMP = "FlotillaEmp";
+const ETIQUETA_FLOTILLA_EMP = "Flotillas y empresas";
+
+/** ¿Este cliente entra en el cubo «Flotillas / Emp.»? Una sola definición para contar y filtrar. */
+function esFlotillaOEmpresa(c: Cliente) {
+  return c.tipoCliente === "Flotillero" || c.tipoCliente === "Empresarial";
+}
+
 type FiltroEstatus = "Todos" | EstatusCliente;
-type FiltroTipo = "Todos" | TipoCliente;
+type FiltroTipo = "Todos" | TipoCliente | typeof FLOTILLA_EMP;
 type FiltroDocumentacion = "Todos" | "ConINE" | "SinINE" | "Geolocalizado" | "SinGeolocalizar" | "ConVehiculos" | "SinVehiculos";
 /** Por qué columna se ordena. "" = el orden natural del servidor (por nombre, como llega). */
 type ClaveOrden = "" | "nombre" | "tipo" | "flota" | "estatus";
@@ -170,7 +191,7 @@ export default function ClientsPage() {
     const activos = clientes.filter((c) => c.estatus === "Activo").length;
     const inactivos = clientes.filter((c) => c.estatus === "Inactivo").length;
     const particulares = clientes.filter((c) => c.tipoCliente === "Particular").length;
-    const flotillas = clientes.filter((c) => c.tipoCliente === "Flotillero" || c.tipoCliente === "Empresarial").length;
+    const flotillas = clientes.filter(esFlotillaOEmpresa).length;
     const conVehiculos = clientes.filter((c) => (vehiculosPorCliente.get(c.id)?.length ?? 0) > 0).length;
 
     return { total, activos, inactivos, particulares, flotillas, conVehiculos };
@@ -197,7 +218,11 @@ export default function ClientsPage() {
   const pasaFiltros = useCallback(
     (c: Cliente, omitir?: "estatus" | "tipo" | "doc" | "busqueda") => {
       if (omitir !== "estatus" && filtroEstatus !== "Todos" && c.estatus !== filtroEstatus) return false;
-      if (omitir !== "tipo" && filtroTipo !== "Todos" && c.tipoCliente !== filtroTipo) return false;
+      if (omitir !== "tipo" && filtroTipo !== "Todos") {
+        // «FlotillaEmp» abarca dos tipos; los demás valores son un tipo exacto del catálogo.
+        const coincide = filtroTipo === FLOTILLA_EMP ? esFlotillaOEmpresa(c) : c.tipoCliente === filtroTipo;
+        if (!coincide) return false;
+      }
 
       if (omitir !== "doc" && filtroDoc !== "Todos") {
         const tieneIne = clienteTieneFoto(c);
@@ -268,7 +293,9 @@ export default function ClientsPage() {
   const chipsActivos: ChipFiltro[] = [
     busqueda ? { campo: "Buscando", valor: busqueda, onQuitar: () => setBusqueda("") } : null,
     filtroEstatus !== "Todos" ? { campo: "Estatus", valor: filtroEstatus, onQuitar: () => setFiltroEstatus("Todos") } : null,
-    filtroTipo !== "Todos" ? { campo: "Tipo", valor: filtroTipo, onQuitar: () => setFiltroTipo("Todos") } : null,
+    filtroTipo !== "Todos"
+      ? { campo: "Tipo", valor: filtroTipo === FLOTILLA_EMP ? ETIQUETA_FLOTILLA_EMP : filtroTipo, onQuitar: () => setFiltroTipo("Todos") }
+      : null,
     filtroDoc !== "Todos" ? { campo: "Filtro", valor: ETIQUETA_DOC[filtroDoc], onQuitar: () => setFiltroDoc("Todos") } : null,
   ].filter((c): c is ChipFiltro => c !== null);
 
@@ -452,9 +479,9 @@ export default function ClientsPage() {
 
         <button
           type="button"
-          onClick={() => setFiltroTipo(filtroTipo === "Flotillero" ? "Todos" : "Flotillero")}
+          onClick={() => setFiltroTipo(filtroTipo === FLOTILLA_EMP ? "Todos" : FLOTILLA_EMP)}
           className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
-            filtroTipo === "Flotillero"
+            filtroTipo === FLOTILLA_EMP
               ? "bg-purple-500/10 border-purple-500 shadow-sm"
               : "bg-card hover:bg-muted/50"
           }`}
@@ -558,6 +585,10 @@ export default function ClientsPage() {
                   <SelectContent>
                     <SelectItem value="Todos">Todos los tipos</SelectItem>
                     <SelectItem value="Particular">Particular</SelectItem>
+                    {/* El cubo del recuadro «Flotillas / Emp.» también se puede elegir a mano: si no
+                        estuviera aquí, pulsar el recuadro dejaría al desplegable mostrando su
+                        marcador de posición, sin poder decir qué está filtrando (paso 65). */}
+                    <SelectItem value={FLOTILLA_EMP}>{ETIQUETA_FLOTILLA_EMP}</SelectItem>
                     <SelectItem value="Flotillero">Flotillero</SelectItem>
                     <SelectItem value="Empresarial">Empresarial</SelectItem>
                   </SelectContent>
@@ -639,6 +670,7 @@ export default function ClientsPage() {
                     onFiltrar={(v) => setFiltroTipo(v as FiltroTipo)}
                     opcionesFiltro={[
                       { valor: "Todos", etiqueta: "Todos los tipos", cuantos: contar("tipo", () => true) },
+                      { valor: FLOTILLA_EMP, etiqueta: ETIQUETA_FLOTILLA_EMP, cuantos: contar("tipo", esFlotillaOEmpresa) },
                       ...(Object.keys(TIPO_BADGE) as TipoCliente[]).map((t) => ({ valor: t, etiqueta: t, cuantos: contar("tipo", (c) => c.tipoCliente === t) })),
                     ]}
                   />

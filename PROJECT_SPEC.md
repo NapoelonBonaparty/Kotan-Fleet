@@ -4960,3 +4960,80 @@ toast en credenciales / con toast sin red, ojo, entrada con contraseña buena ha
 el logo nuevo en el menú, y móvil 390×844 (tarjeta 356×493 dentro de pantalla, sin teclado
 automático, ojo de 40 px, sacudida). `recorrer.mjs` y `probar-boton-menu.mjs` siguen limpios;
 `tsc`, `vite build` (con y sin `GITHUB_PAGES`) y `oxlint` sin novedades en los archivos tocados.
+
+## 9.61 · El recuadro que contaba una cosa y filtraba otra (Paso 65)
+
+**El síntoma, en la pantalla de Rodrigo.** En Clientes, el recuadro «Flotillas / Emp.» decía **15**
+sobre un padrón de 19. Al pulsarlo: *«Mostrando 0 de 19 clientes»*, tabla vacía, chip
+«Tipo: Flotillero». El filtro parecía roto.
+
+**La causa.** No estaba roto el filtro: el recuadro **contaba dos tipos y filtraba uno**.
+
+```ts
+// El conteo (línea 173): DOS tipos
+const flotillas = clientes.filter((c) => c.tipoCliente === "Flotillero" || c.tipoCliente === "Empresarial").length;
+// El clic (línea 455): UN tipo
+onClick={() => setFiltroTipo(filtroTipo === "Flotillero" ? "Todos" : "Flotillero")}
+```
+
+`pasaFiltros` compara por igualdad exacta (`c.tipoCliente !== filtroTipo`), así que «Flotillero»
+nunca alcanza a los «Empresarial». La aritmética del propio padrón cierra el diagnóstico sin
+necesidad de mirar la base: 19 total − 4 particulares = 15 en el cubo, y filtrar «Flotillero» da 0
+⇒ los 15 están guardados como **Empresarial**. El recuadro y el filtro no podían coincidir jamás,
+salvo por casualidad en un padrón sin empresas — que es justo el caso en que se probó al hacerlo.
+
+**El arreglo.** Un valor de filtro compuesto, `FLOTILLA_EMP`, que significa «Flotillero o
+Empresarial», con **una sola definición** (`esFlotillaOEmpresa`) que usan tanto el conteo como el
+filtrado. Lo demás se deriva de ahí:
+
+| Pieza | Antes | Ahora |
+|---|---|---|
+| Conteo del recuadro | `Flotillero \|\| Empresarial` | `esFlotillaOEmpresa` |
+| Clic en el recuadro | `tipo = "Flotillero"` | `tipo = FLOTILLA_EMP` (alterna) |
+| `pasaFiltros` | igualdad exacta siempre | compuesto o exacto, según el valor |
+| Desplegable «Tipo» | 3 tipos sueltos | + «Flotillas y empresas» |
+| Menú de la columna | 3 tipos con su conteo | + el cubo con su conteo por facetas |
+| Chip | mostraba el valor interno | «Tipo: Flotillas y empresas» |
+
+Los tres tipos sueltos siguen ofreciéndose por separado: quien quiera solo los flotilleros los
+tiene. La opción compuesta se agregó también al desplegable y al menú de la columna porque, si no,
+pulsar el recuadro dejaba al `Select` sin nada que mostrar (Radix cae a su *placeholder* cuando el
+valor no corresponde a ningún `SelectItem`) — la app estaría filtrando sin poder decir por qué.
+URLs viejas con `?tipo=Flotillero` siguen funcionando igual.
+
+**Por qué no se arregló «al revés».** La alternativa mínima era que el recuadro filtrara
+`"Empresarial"`, y con los datos de HOY habría dado 15. Pero volvería a mentir el día que
+capturaran un flotillero. El error de fondo era tener dos definiciones del mismo cubo; se corrigió
+dejando una.
+
+**Auditoría de los módulos hermanos.** Se revisó el mismo patrón —recuadro que agrega varios
+valores -vs- filtro que aplica uno— en el resto:
+
+- **Vehículos:** los cinco recuadros son 1:1 con su filtro (`Activo`, `ConGps`, `SinGps`,
+  `En Taller`, `Inactivo`). Sin el defecto. *(Detalle menor anotado, no corregido: allí los
+  recuadros no alternan —volver a pulsarlos no quita el filtro— mientras que en Clientes sí.)*
+- **Inventario:** el recuadro «Bajas / Defectuosos» sí agrega dos estatus
+  (`BAJA_DEFECTUOSO || EXTRAVIADO`), pero esos recuadros son `<div>`, no botones: no filtran nada,
+  así que no hay nada que pueda discrepar.
+- **Mantenimientos:** sin recuadros clicables.
+
+**Pruebas.** `banco/probar-filtro-tipo.mjs` (nueva, 12 comprobaciones): exige que el número del
+recuadro y el de «Mostrando N de M» coincidan, que la tabla pinte esas filas, que el filtro viaje
+en la URL, que el desplegable sepa decir qué está filtrando, que los tres tipos sueltos sigan
+cuadrando uno por uno y que volver a pulsar el recuadro lo apague. Con el código anterior falla en
+el punto ②, que es exactamente lo que Rodrigo vio.
+
+**Tres pruebas que llevaban tiempo caídas, reparadas de paso.** Al correr la batería completa
+salieron tres guiones que fallaban desde antes de este cambio:
+
+- `probar-filtros.mjs` y `probar-filtros-movil.mjs` seguían pulsando los botones «Por tipo» y
+  «Compacto», **retirados en el paso 57** a pedido de Rodrigo. Agrupación y densidad siguen
+  existiendo, solo que ahora por URL; las pruebas se actualizaron a ese camino (`?grupo=tipo`,
+  `?densidad=compacto`).
+- `probar-coherencia.mjs` entraba como `u-carmen`, a quien la siembra le recorta módulos a
+  propósito desde el paso 60; su menú no trae Mantenimientos y la prueba se quedaba esperando ese
+  enlace. Ahora entra como ADMIN, que es quien ve los cuatro módulos que compara.
+
+`tsc` limpio, `build` ✓, `oxlint` sin novedades en el archivo tocado, y la batería completa en
+verde: filtro-tipo 12/12, filtros, filtros-móvil, coherencia, vehículos, panel, usuarios, login y
+`recorrer` (cero errores de consola, cero pantallas en blanco).

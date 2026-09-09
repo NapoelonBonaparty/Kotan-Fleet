@@ -1,4 +1,14 @@
 import { chromium } from "playwright";
+
+/** Agrupar y densidad viven en la URL desde el paso 57 (los botones se quitaron de la barra). */
+async function ponerEnUrl(pag, clave, valor) {
+  await pag.evaluate(([c, v]) => {
+    const u = new URL(location.href);
+    if (v) u.searchParams.set(c, v); else u.searchParams.delete(c);
+    window.history.pushState({}, "", u);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, [clave, valor]);
+}
 const BASE = "http://127.0.0.1:5678/banco.html";
 const nav = await chromium.launch({ executablePath: "/opt/pw-browsers/chromium-1194/chrome-linux/chrome" });
 const errs = [];
@@ -53,7 +63,7 @@ console.log("   " + await conteo());
 console.log("   sigue ordenado por flota: " + await pag.evaluate(() => [...document.querySelectorAll("th")].find((t) => /Flota/.test(t.innerText))?.getAttribute("aria-sort")));
 
 console.log("\n⑥ Agrupar por tipo");
-await pag.getByRole("button", { name: /^Por tipo$/ }).click();
+await ponerEnUrl(pag, "grupo", "tipo");
 await pag.waitForTimeout(1500);
 const grupos = await pag.evaluate(() => [...document.querySelectorAll("[data-grupo]")].map((g) => g.innerText.replace(/\n/g, " ").trim()));
 console.log("   grupos: " + grupos.join(" | "));
@@ -69,7 +79,7 @@ console.log(`   filas ${antesPlegar} → ${despues} (${antesPlegar > despues ? "
 console.log("\n⑧ Densidad compacta");
 await pag.locator("[data-grupo] button").first().click(); await pag.waitForTimeout(700);
 const altoAntes = await pag.evaluate(() => document.querySelector("tbody tr:not([data-grupo])")?.getBoundingClientRect().height);
-await pag.getByRole("button", { name: /Compacto/ }).click();
+await ponerEnUrl(pag, "densidad", "compacto");
 await pag.waitForTimeout(1200);
 const altoDespues = await pag.evaluate(() => document.querySelector("tbody tr:not([data-grupo])")?.getBoundingClientRect().height);
 console.log(`   alto de fila ${Math.round(altoAntes)} → ${Math.round(altoDespues)} px`);

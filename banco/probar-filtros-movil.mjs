@@ -1,4 +1,14 @@
 import { chromium } from "playwright";
+
+/** Agrupar y densidad viven en la URL desde el paso 57 (los botones se quitaron de la barra). */
+async function ponerEnUrl(pag, clave, valor) {
+  await pag.evaluate(([c, v]) => {
+    const u = new URL(location.href);
+    if (v) u.searchParams.set(c, v); else u.searchParams.delete(c);
+    window.history.pushState({}, "", u);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, [clave, valor]);
+}
 const nav = await chromium.launch({ executablePath: "/opt/pw-browsers/chromium-1194/chrome-linux/chrome" });
 const ctx = await nav.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 const pag = await ctx.newPage();
@@ -31,9 +41,9 @@ await pag.screenshot({ path: "/tmp/capturas/filtros-movil.png", fullPage: false 
 await pag.keyboard.press("Escape"); await pag.waitForTimeout(600);
 
 console.log("\n④ Agrupar y compactar en móvil");
-await pag.getByRole("button", { name: /^Por tipo$/ }).click();
+await ponerEnUrl(pag, "grupo", "tipo");
 await pag.waitForTimeout(1200);
-await pag.getByRole("button", { name: /Compacto/ }).click();
+await ponerEnUrl(pag, "densidad", "compacto");
 await pag.waitForTimeout(1200);
 const g = await pag.evaluate(() => ({ grupos: document.querySelectorAll("[data-grupo]").length, filas: document.querySelectorAll("tbody tr:not([data-grupo])").length, desborda: document.documentElement.scrollWidth > document.documentElement.clientWidth + 2 }));
 console.log(`   grupos=${g.grupos} filas=${g.filas} desborda=${g.desborda}`);
