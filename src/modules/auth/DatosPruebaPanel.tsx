@@ -5,7 +5,12 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { borrarDatosPrueba, contarDatosPrueba, sembrarDatosPrueba } from "@/services/datosPruebaService";
+import {
+  borrarDatosPrueba,
+  contarDatosPrueba,
+  DatosPruebaYaExistenError,
+  sembrarDatosPrueba,
+} from "@/services/datosPruebaService";
 import { mensajeErrorFirestore } from "@/utils/erroresFirestore";
 
 /**
@@ -44,6 +49,11 @@ export function DatosPruebaPanel() {
       toast.success(`Sembrados: ${r.clientes} clientes, ${r.vehiculos} vehículos y ${r.gps} GPS.`);
       await refrescarConteo();
     } catch (error) {
+      if (error instanceof DatosPruebaYaExistenError) {
+        toast.error(error.message);
+        await refrescarConteo();
+        return;
+      }
       console.error(error);
       toast.error(mensajeErrorFirestore(error, "sembrar los datos de prueba"));
     } finally {
@@ -80,14 +90,23 @@ export function DatosPruebaPanel() {
             </p>
             {cuantos !== null && (
               <p className="mt-1.5 text-xs font-medium" data-conteo-pruebas="">
-                {cuantos === 0 ? "Ahora mismo no hay datos de prueba." : `Hay ${cuantos} registros de prueba en la base.`}
+                {cuantos === 0
+                  ? "Ahora mismo no hay datos de prueba."
+                  : `Hay ${cuantos} registros de prueba en la base. Para volver a sembrar, bórralos primero.`}
               </p>
             )}
           </div>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => void sembrar()} disabled={trabajando !== null} className="h-10 gap-2 rounded-xl text-xs font-semibold">
+          {/* Solo se puede sembrar con la base sin datos de prueba (cuantos === 0). Si el conteo no
+              cargó (null) también se bloquea: sin saber cuántos hay, sembrar podría duplicarlos. */}
+          <Button
+            onClick={() => void sembrar()}
+            disabled={trabajando !== null || cuantos !== 0}
+            title={cuantos !== 0 ? "Borra primero los datos de prueba para volver a sembrar" : undefined}
+            className="h-10 gap-2 rounded-xl text-xs font-semibold"
+          >
             {trabajando === "sembrando" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FlaskConical className="h-4 w-4" />}
             Sembrar datos de prueba
           </Button>

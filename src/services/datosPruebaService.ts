@@ -61,11 +61,34 @@ export interface ResumenSiembra {
 }
 
 /**
+ * Se lanza cuando se intenta sembrar y ya hay datos de prueba en la base.
+ *
+ * POR QUÉ: el sembrado genera placas (TST1000…) e IMEIs fijos. Sembrar dos veces duplicaba
+ * clientes, vehículos con la misma placa y GPS con el mismo IMEI — en el sitio publicado quedaron
+ * triplicados e inflaron los totales de Dashboard, Finanzas y Reportes. Para volver a sembrar hay
+ * que borrar primero los de prueba.
+ */
+export class DatosPruebaYaExistenError extends Error {
+  readonly cuantos: number;
+  constructor(cuantos: number) {
+    super(`Ya hay ${cuantos} registros de prueba. Bórralos primero si quieres volver a sembrar.`);
+    this.name = "DatosPruebaYaExistenError";
+    this.cuantos = cuantos;
+  }
+}
+
+/**
  * Siembra un juego coherente: clientes con dirección real de Comitán, sus vehículos, y GPS —
  * unos instalados y otros en stock. Todo enlazado entre sí, para que las pantallas se vean como
  * se verían con datos reales.
+ *
+ * Solo siembra si NO hay datos de prueba (ver `DatosPruebaYaExistenError`). La revisión vive aquí,
+ * no solo en el botón, para que ninguna otra pantalla o script pueda duplicarlos.
  */
 export async function sembrarDatosPrueba(cuantosClientes = 6): Promise<ResumenSiembra> {
+  const existentes = await contarDatosPrueba();
+  if (existentes > 0) throw new DatosPruebaYaExistenError(existentes);
+
   const lote = writeBatch(db);
   const resumen: ResumenSiembra = { clientes: 0, vehiculos: 0, gps: 0 };
 
