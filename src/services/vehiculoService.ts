@@ -2,6 +2,7 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDocs,
   onSnapshot,
@@ -77,13 +78,23 @@ export async function crearVehiculo(data: VehiculoFormData): Promise<string> {
   return ref.id;
 }
 
-/** Actualiza los datos del vehículo. No toca "gpsId" — eso se maneja en gpsService.ts. */
+/**
+ * Actualiza los datos del vehículo. No toca "gpsId" — eso se maneja en gpsService.ts.
+ *
+ * Los opcionales vacíos llevan `deleteField()` explícito: con `ignoreUndefinedProperties` activo
+ * (ver lib/firebase.ts) un `undefined` solo se omite del update y el valor viejo se queda. Así,
+ * quitar la cuota decía «Vehículo actualizado.» y la unidad seguía facturando.
+ */
 export async function actualizarVehiculo(id: string, data: VehiculoFormData): Promise<void> {
   const { fechaInicioCobroStr, ...resto } = data;
   await updateDoc(doc(db, COLLECTIONS.VEHICULOS, id), {
     ...resto,
     placas: normalizePlaca(data.placas),
-    cuotaMensual: data.cuotaMensual || undefined,
+    numeroEconomico: data.numeroEconomico || deleteField(),
+    color: data.color || deleteField(),
+    numeroSerieVin: data.numeroSerieVin || deleteField(),
+    kilometrajeActual: data.kilometrajeActual ?? deleteField(),
+    cuotaMensual: data.cuotaMensual || deleteField(),
     fechaInicioCobro: fechaInicioCobroATimestamp(fechaInicioCobroStr),
   });
 }

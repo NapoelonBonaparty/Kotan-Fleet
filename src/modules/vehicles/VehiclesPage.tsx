@@ -928,6 +928,9 @@ export default function VehiclesPage() {
                       Esta acción eliminará de forma irreversible este vehículo y su historial de la plataforma.
                     </span>
                   )}
+                  <span className="block text-xs text-muted-foreground">
+                    Si tiene pagos registrados, se conservan en Finanzas y siguen contando como dinero cobrado.
+                  </span>
                 </DialogDescription>
               </DialogHeader>
 

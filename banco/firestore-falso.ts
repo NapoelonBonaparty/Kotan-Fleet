@@ -81,6 +81,13 @@ function resolverCentinelas(ruta: string, datos: Doc): Doc {
   return salida;
 }
 
+/** Un update de verdad: lo que no viene se conserva, y `deleteField()` quita el campo guardado. */
+function actualizar(ruta: string, datos: Doc) {
+  const nuevo: Doc = { ...almacen.get(ruta)!, ...resolverCentinelas(ruta, datos) };
+  for (const [k, v] of Object.entries(datos)) if (v === CENTINELA_BORRAR) delete nuevo[k];
+  almacen.set(ruta, nuevo);
+}
+
 // ─────────────────────────────────────────────────────────── referencias
 export interface RefDoc { __tipo: "doc"; path: string; id: string; parent: RefCol }
 export interface RefCol { __tipo: "col"; path: string; id: string }
@@ -263,7 +270,7 @@ export async function setDoc(ref: RefDoc, datos: Doc, opciones?: { merge?: boole
 }
 export async function updateDoc(ref: RefDoc, datos: Doc) {
   if (!almacen.has(ref.path)) throw Object.assign(new Error("No document to update: " + ref.path), { code: "not-found" });
-  almacen.set(ref.path, { ...almacen.get(ref.path)!, ...resolverCentinelas(ref.path, datos) });
+  actualizar(ref.path, datos);
   notificar([ref.path]);
 }
 export async function deleteDoc(ref: RefDoc) { almacen.delete(ref.path); notificar([ref.path]); }
@@ -279,7 +286,7 @@ export function writeBatch(_db: unknown) {
     update(ref: RefDoc, datos: Doc) {
       ops.push(() => {
         if (!almacen.has(ref.path)) throw Object.assign(new Error("No document to update: " + ref.path), { code: "not-found" });
-        almacen.set(ref.path, { ...almacen.get(ref.path)!, ...resolverCentinelas(ref.path, datos) });
+        actualizar(ref.path, datos);
       });
       tocadas.push(ref.path); return api;
     },
@@ -300,7 +307,7 @@ export async function runTransaction(_db: unknown, fn: (tx: unknown) => Promise<
     set(ref: RefDoc, datos: Doc, o?: { merge?: boolean }) { almacen.set(ref.path, { ...(o?.merge ? almacen.get(ref.path) ?? {} : {}), ...resolverCentinelas(ref.path, datos) }); tocadas.push(ref.path); return tx; },
     update(ref: RefDoc, datos: Doc) {
       if (!almacen.has(ref.path)) throw Object.assign(new Error("No document to update: " + ref.path), { code: "not-found" });
-      almacen.set(ref.path, { ...almacen.get(ref.path)!, ...resolverCentinelas(ref.path, datos) }); tocadas.push(ref.path); return tx;
+      actualizar(ref.path, datos); tocadas.push(ref.path); return tx;
     },
     delete(ref: RefDoc) { almacen.delete(ref.path); tocadas.push(ref.path); return tx; },
   };

@@ -2,6 +2,7 @@ import {
   arrayUnion,
   collection,
   doc,
+  getDocFromServer,
   getDocsFromServer,
   onSnapshot,
   orderBy,
@@ -202,6 +203,38 @@ export async function leerSetsDePagosDesdeServidor(vehiculoIds: string[]): Promi
   return setsDesdeServidor(vehiculoIds);
 }
 
+/**
+ * El estado de cuenta de cada vehículo COMO SI `pago` no existiera — la base para corregirlo o
+ * borrarlo. Lee del servidor, así que falla sin conexión (ver la regla de oro del archivo).
+ *
+ * Solo devuelve los vehículos que TODAVÍA EXISTEN. Un pago sobrevive a su vehículo a propósito (es
+ * dinero que sí entró), pero escribirle el estado de cuenta a un vehículo eliminado hace que
+ * Firestore rechace el lote COMPLETO: el pago quedaba imposible de borrar o corregir.
+ */
+async function estadosSinElPago(vehiculoIds: string[], pago: Pago): Promise<Map<string, string[]>> {
+  const unicos = [...new Set(vehiculoIds)];
+  const [sets, vehiculos] = await Promise.all([
+    setsDesdeServidor(unicos, pago.id),
+    Promise.all(unicos.map((id) => getDocFromServer(doc(db, COLLECTIONS.VEHICULOS, id)))),
+  ]);
+
+  const estados = new Map<string, string[]>();
+  vehiculos.forEach((snap, i) => {
+    if (!snap.exists()) return;
+    const id = unicos[i];
+    const meses = new Set(sets.get(id) ?? []);
+    const v = snap.data() as Omit<Vehiculo, "id"> & { esPrueba?: boolean };
+    // Los SEMBRADOS traen meses pagados sin un pago que los respalde (datosPruebaService):
+    // reconstruirlos desde `pagos` les inventaría deuda. A esos solo se les quitan los de este pago.
+    if (v.esPrueba === true) {
+      const delPago = new Set(pago.concepto === "Mensualidad" ? pago.periodos : []);
+      (v.periodosPagados ?? []).filter((m) => !delPago.has(m)).forEach((m) => meses.add(m));
+    }
+    estados.set(id, [...meses].sort());
+  });
+  return estados;
+}
+
 function errorDeConexion(accion: string): Error {
   return new Error(
     `Para ${accion} se necesita conexión: hay que releer los pagos del servidor para dejar el estado de cuenta exacto. Revisa tu señal e inténtalo de nuevo — no se cambió nada.`,
@@ -212,13 +245,13 @@ function errorDeConexion(accion: string): Error {
  * Corrige un pago ya registrado (typo en el monto, período equivocado, etc.) — no cambia quién
  * ni cuándo se registró originalmente. Recalcula el estado de cuenta de TODOS los vehículos
  * afectados (los que tenía el pago y los que tendrá) desde el servidor, y escribe pago + listas
- * en un solo lote atómico. Pide conexión.
+ * en un solo lote atómico. Los vehículos ya eliminados se saltan. Pide conexión.
  */
 export async function actualizarPago(pagoAnterior: Pago, data: PagoFormData): Promise<void> {
   const afectados = [...new Set([...pagoAnterior.vehiculoIds, ...data.vehiculoIds])];
   let sets: Map<string, string[]>;
   try {
-    sets = await setsDesdeServidor(afectados, pagoAnterior.id);
+    sets = await estadosSinElPago(afectados, pagoAnterior);
   } catch (error) {
     console.error("No se pudieron releer los pagos para corregir:", error);
     throw errorDeConexion("corregir un pago");
@@ -226,8 +259,7 @@ export async function actualizarPago(pagoAnterior: Pago, data: PagoFormData): Pr
 
   const lote = writeBatch(db);
   lote.update(doc(db, COLLECTIONS.PAGOS, pagoAnterior.id), documentoDePago(data));
-  for (const vehiculoId of afectados) {
-    const base = sets.get(vehiculoId) ?? [];
+  for (const [vehiculoId, base] of sets) {
     const conNuevo =
       data.concepto === "Mensualidad" && data.vehiculoIds.includes(vehiculoId)
         ? [...new Set([...base, ...data.periodos])].sort()
@@ -239,12 +271,13 @@ export async function actualizarPago(pagoAnterior: Pago, data: PagoFormData): Pr
 
 /**
  * Elimina un pago y le quita sus meses al estado de cuenta de sus vehículos — recalculando desde
- * el servidor, en un lote atómico con el borrado. Pide conexión.
+ * el servidor, en un lote atómico con el borrado. Los vehículos ya eliminados se saltan. Pide
+ * conexión.
  */
 export async function eliminarPago(pago: Pago): Promise<void> {
   let sets: Map<string, string[]>;
   try {
-    sets = await setsDesdeServidor(pago.vehiculoIds, pago.id);
+    sets = await estadosSinElPago(pago.vehiculoIds, pago);
   } catch (error) {
     console.error("No se pudieron releer los pagos para eliminar:", error);
     throw errorDeConexion("eliminar un pago");

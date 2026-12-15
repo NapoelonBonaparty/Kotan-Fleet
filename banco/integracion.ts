@@ -5,11 +5,11 @@
  * Verifica DOS cosas a la vez: que los números de dinero salgan exactos, y cuántas lecturas de
  * Firestore cuesta cada pantalla (que es la promesa del paso 53).
  */
-import { contador, _limpiar, _contar, Timestamp } from "./firestore-falso";
+import { contador, _limpiar, _contar, _sembrar, _volcado, Timestamp } from "./firestore-falso";
 import { sembrarTodo, PERIODO_HOY, USUARIOS, mesHace } from "./siembra";
 
 import { subscribeClientes } from "@/services/clienteService";
-import { subscribeVehiculos } from "@/services/vehiculoService";
+import { actualizarVehiculo, crearVehiculo, eliminarVehiculo, subscribeVehiculos, type VehiculoFormData } from "@/services/vehiculoService";
 import { subscribeDispositivosGps } from "@/services/gpsService";
 import { subscribeHistorialTraspasos } from "@/services/historialGpsService";
 import { subscribeMantenimientos, subscribeMantenimientosOperativos, subscribeMantenimientosDeVehiculo } from "@/services/mantenimientoService";
@@ -164,6 +164,56 @@ async function principal() {
   ok("y el campo denormalizado quedó exacto tras el borrado",
     (trasBorrar.get(moroso.id) ?? []).join(",") === [...(porPlaca("CHP-5501-E").periodosPagados ?? [])].sort().join(","));
   cerrarPagosCli();
+
+  seccion("⑥b PAGOS DE VEHÍCULOS ELIMINADOS, DATOS SEMBRADOS Y CUOTA QUE SE QUITA");
+  const pagosAntes = _contar("pagos"), vehiculosAntes = _contar("vehiculos");
+  const leer = (ruta: string) => _volcado().get(ruta) as Record<string, unknown> | undefined;
+  const ficha = (placas: string): VehiculoFormData => ({
+    placas, marca: "Nissan", modelo: "Versa", anio: 2020, tipoVehiculo: "Taxi", clienteId: moroso.clienteId, estatus: "Activo",
+    color: "Rojo", numeroEconomico: "12", numeroSerieVin: "3N1CN7AD0KL123456", kilometrajeActual: 5000, cuotaMensual: 350,
+  });
+  const cobrar = (vehiculoIds: string[]) => ({
+    clienteId: moroso.clienteId, vehiculoIds, concepto: "Mensualidad" as const, periodos: [PERIODO_HOY],
+    monto: 350, metodoPago: "Efectivo" as const, fechaPagoStr: new Date().toISOString().slice(0, 10),
+  });
+  const pagoGuardado = (id: string) => ({ id, ...leer("pagos/" + id) }) as unknown as Pago;
+
+  // Un pago que cubre dos unidades; una de ellas se elimina después.
+  const idSeVa = await crearVehiculo(ficha("SEVA001")), idSeQueda = await crearVehiculo(ficha("SEQUEDA1"));
+  const idPago = await registrarPago(cobrar([idSeVa, idSeQueda]), "u-alma");
+  await eliminarVehiculo({ id: idSeVa, ...leer("vehiculos/" + idSeVa) } as unknown as Vehiculo);
+  ok("el pago sobrevive al vehículo eliminado", !!leer("pagos/" + idPago));
+  await actualizarPago(pagoGuardado(idPago), { ...cobrar([idSeQueda]), monto: 300 });
+  ok("se puede CORREGIR un pago con un vehículo eliminado", leer("pagos/" + idPago)?.monto === 300);
+  ok("y no resucita al vehículo eliminado", leer("vehiculos/" + idSeVa) === undefined);
+  await eliminarVehiculo({ id: idSeQueda, ...leer("vehiculos/" + idSeQueda) } as unknown as Vehiculo);
+  await eliminarPago(pagoGuardado(idPago));
+  ok("se puede BORRAR un pago sin ningún vehículo vivo", leer("pagos/" + idPago) === undefined);
+
+  // Un sembrado trae meses pagados sin pagos que los respalden: borrarle un cobro no debe inflar la deuda.
+  const sembradoId = "sembrado-prueba";
+  _sembrar("vehiculos/" + sembradoId, { ...ficha("TST9999"), esPrueba: true, gpsId: null, periodosPagados: [mesHace(3), mesHace(2)] });
+  const idPagoSembrado = await registrarPago(cobrar([sembradoId]), "u-alma");
+  await eliminarPago(pagoGuardado(idPagoSembrado));
+  ok("borrar un cobro de un vehículo sembrado conserva sus meses previos",
+    (leer("vehiculos/" + sembradoId)?.periodosPagados as string[]).join() === [mesHace(3), mesHace(2)].join());
+  await eliminarVehiculo({ id: sembradoId, ...leer("vehiculos/" + sembradoId) } as unknown as Vehiculo);
+
+  // Vaciar los opcionales los quita de verdad, y lo demás se conserva.
+  const idCuota = await crearVehiculo(ficha("CUOTA001"));
+  await actualizarVehiculo(idCuota, { ...ficha("CUOTA001"), cuotaMensual: 400 });
+  ok("cambiar la cuota la guarda", leer("vehiculos/" + idCuota)?.cuotaMensual === 400);
+  await actualizarVehiculo(idCuota, {
+    ...ficha("CUOTA001"), cuotaMensual: undefined, color: undefined, numeroEconomico: undefined, numeroSerieVin: undefined, kilometrajeActual: undefined,
+  });
+  const vaciado = leer("vehiculos/" + idCuota)!;
+  ok("quitar la cuota y vaciar campos sí los borra",
+    ["cuotaMensual", "color", "numeroEconomico", "numeroSerieVin", "kilometrajeActual"].every((c) => !(c in vaciado)), Object.keys(vaciado).join());
+  ok("sin cuota ya no factura", !estadoCuentaVehiculo({ id: idCuota, ...vaciado } as unknown as Vehiculo, PERIODO_HOY).facturable);
+  ok("y conserva marca, placas y GPS", vaciado.marca === "Nissan" && vaciado.placas === "CUOTA001" && vaciado.gpsId === null);
+  await eliminarVehiculo({ id: idCuota, ...vaciado } as unknown as Vehiculo);
+  await respirar();
+  ok("la base queda como estaba", _contar("pagos") === pagosAntes && _contar("vehiculos") === vehiculosAntes);
 
   seccion("⑦ EL RECALCULO (migración / auto-reparación)");
   const r = await recalcularEstadosCuenta(vehiculos);

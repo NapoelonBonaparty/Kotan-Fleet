@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 
+import { LimiteDeError } from "@/components/common/LimiteDeError";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Navbar } from "@/components/layout/Navbar";
 import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
@@ -45,7 +46,9 @@ export function AppLayout() {
           tabIndex={-1}
           className="flex-1 overflow-y-auto pb-barra-movil md:pb-0 focus:outline-none"
         >
-          <Outlet />
+          <LimiteDeError clave={pathname}>
+            <Outlet />
+          </LimiteDeError>
         </main>
         <MobileBottomNav />
       </div>
