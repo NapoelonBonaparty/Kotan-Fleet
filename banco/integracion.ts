@@ -8,6 +8,7 @@
 import { contador, _limpiar, _contar, _sembrar, _volcado, Timestamp } from "./firestore-falso";
 import { comprobarAltaGps } from "./comprobar-alta-gps";
 import { comprobarHistorial } from "./comprobar-historial";
+import { comprobarFiltrosGps } from "./comprobar-filtros-gps";
 import { sembrarTodo, PERIODO_HOY, USUARIOS, mesHace } from "./siembra";
 
 import { subscribeClientes } from "@/services/clienteService";
@@ -297,7 +298,7 @@ async function principal() {
   contador.reiniciar();
   medidas["Inventario"] = (await pantalla("Inventario", () => [
     subscribeDispositivosGps(() => {}), subscribeVehiculos(() => {}), subscribeUsuarios(() => {}),
-    subscribeLineasSim(() => {}), subscribeArticulos(() => {}),
+    subscribeClientes(() => {}), subscribeLineasSim(() => {}), subscribeArticulos(() => {}),
   ])).lecturas;
 
   ok("Finanzas por defecto cuesta MENOS que con todo el historial",
@@ -334,6 +335,9 @@ async function principal() {
   console.log(`   ${"TOTAL DEL DÍA (todos en frío)".padEnd(20)} ${String(totalDia).padStart(6)} lecturas de 50,000`);
   console.log(`   ${"".padEnd(20)} ${String(Math.round((totalDia / 50000) * 100)).padStart(6)}% del límite Spark`);
   ok("un día de 10 personas cabe MUY holgado en el plan gratis", totalDia < 50000 * 0.25, `usó ${totalDia}`);
+
+  seccion("BUSCAR Y FILTRAR EL INVENTARIO");
+  comprobarFiltrosGps(ok);
 
   seccion("⑪ EL HISTORIAL DEL GPS, DESDE EL EQUIPO Y DESDE LA UNIDAD");
   await comprobarHistorial(ok);
