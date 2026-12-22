@@ -72,7 +72,7 @@ export function HistorialUnidad({ id, unidad: { vehiculo, gps }, vehiculosPorId,
           vacio={
             gps ? (
               <>
-                Este equipo no tiene movimientos anotados: entró por alta masiva o antes de que existiera la bitácora.
+                Este equipo no tiene movimientos anotados: se dio de alta cuando el sistema todavía no los guardaba.
                 {gps.fechaInstalacion && ` Está instalado aquí desde el ${formatFecha(gps.fechaInstalacion)}.`}
               </>
             ) : (
