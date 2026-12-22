@@ -23,7 +23,7 @@ await pag.waitForTimeout(1500);
 const r = await pag.evaluate(() => {
   const pies = [...document.querySelectorAll('[role="dialog"] > div')].map((d) => ({ txt: d.innerText.slice(0, 40).replace(/\n/g, " "), vis: getComputedStyle(d).display !== "none" }));
   const panel = document.querySelector("[data-panel-detalle]");
-  return { pies: pies.filter((p) => /Cerrar Expediente|Editar cliente/.test(p.txt)), altoPanel: panel ? Math.round(panel.getBoundingClientRect().height) : 0, ventana: window.innerHeight };
+  return { pies: pies.filter((p) => /Cerrar.*Editar cliente/.test(p.txt)), altoPanel: panel ? Math.round(panel.getBoundingClientRect().height) : 0, ventana: window.innerHeight };
 });
 console.log(`   pie del cliente visible: ${r.pies.map((p) => p.vis).join(", ") || "(no está)"} · alto del panel ${r.altoPanel} de ${r.ventana}px`);
 await pag.screenshot({ path: "/tmp/capturas/panel-movil-2.png" });
