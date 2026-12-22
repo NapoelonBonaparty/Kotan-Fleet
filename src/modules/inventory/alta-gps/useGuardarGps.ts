@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import type { EquipoDeTanda } from "@/modules/inventory/alta-gps/TandaRegistrada";
@@ -8,6 +8,7 @@ import { asignarSimAGps, liberarSimDeGps } from "@/services/simService";
 import type { DispositivoGps, EstatusGPS } from "@/types";
 import { conLimite, SinRespuesta } from "@/utils/conLimite";
 import { mensajeErrorFirestore } from "@/utils/erroresFirestore";
+import { crearFiltroDeLecturas } from "@/utils/lecturaPistola";
 import { isValidImei } from "@/utils/validators";
 
 const ESPERA_MS = 8_000;
@@ -33,12 +34,25 @@ export function useGuardarGps(gps: DispositivoGps | null) {
   const [tanda, setTanda] = useState<EquipoDeTanda[]>([]);
   /** Ref y no solo estado: dos Enter seguidos de la pistola llegan antes de que React repinte. */
   const enVuelo = useRef(false);
+  const [lecturas] = useState(crearFiltroDeLecturas);
+
+  // En la ventana y no en el campo: al guardar desde «Modelo» o con el ratón, el foco está en otro lado.
+  useEffect(() => {
+    function alTeclear(e: KeyboardEvent) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!lecturas.ignorar(e.key, e.timeStamp, enVuelo.current)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    window.addEventListener("keydown", alTeclear, true);
+    return () => window.removeEventListener("keydown", alTeclear, true);
+  }, [lecturas]);
 
   /** «si» también cuando quedó guardado en el aparato y todavía le falta subir. */
   async function guardar(datos: DatosFormularioGps): Promise<"si" | "no" | "ocupado"> {
     if (enVuelo.current) return "ocupado";
     const imei = datos.imei.trim();
-    const anteriores = tanda.length > 0 ? ` Los ${tanda.length} de esta tanda sí quedaron.` : "";
+    const anteriores = tanda.length > 0 ? ` ${tanda.length === 1 ? "El anterior sí quedó" : `Los ${tanda.length} de esta tanda sí quedaron`}.` : "";
 
     const motivo = !imei
       ? "Escanea o escribe el IMEI."
@@ -116,7 +130,7 @@ export function useGuardarGps(gps: DispositivoGps | null) {
     }
   }
 
-  return { guardando, error, tanda, limpiarError: () => setError(null), guardar };
+  return { guardando, error, tanda, limpiarError: () => setError(null), guardar, huboLecturaPerdida: lecturas.huboPerdida };
 }
 
 async function editar(gps: DispositivoGps, { imei, marcaModelo, numeroSerie, simId, estatus, tecnicoId }: DatosFormularioGps) {

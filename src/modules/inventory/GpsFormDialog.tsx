@@ -20,6 +20,7 @@ import { listarStaffActivo } from "@/services/usuarioService";
 import { MARCAS_GPS, type DispositivoGps, type EstatusGPS, type Usuario } from "@/types";
 import { playBeep } from "@/utils/beep";
 import { hayCamaraDisponible } from "@/utils/camara";
+import { quitarImeiColado } from "@/utils/lecturaPistola";
 
 interface GpsFormDialogProps {
   open: boolean;
@@ -56,8 +57,8 @@ function Formulario({ gps, onOpenChange }: { gps: DispositivoGps | null; onOpenC
   const [staff, setStaff] = useState<Usuario[]>([]);
   const [camaraAbierta, setCamaraAbierta] = useState(false);
   const [lineaYaUsada, setLineaYaUsada] = useState(false);
-  /** Falta el modelo y la pistola ya mandó su Enter: se avisa en vez de guardar «Coban» a secas. */
-  const [faltaModelo, setFaltaModelo] = useState(false);
+  /** Lo que hay que decir junto al modelo cuando la pistola se adelanta. */
+  const [avisoModelo, setAvisoModelo] = useState<string | null>(null);
   /** Cambia con cada equipo guardado, para que el aviso de la foto anterior no se quede. */
   const [vuelta, setVuelta] = useState(0);
   /** true en cuanto se escribe algo. `onInput` en el <form> cubre los campos de texto; los
@@ -65,20 +66,33 @@ function Formulario({ gps, onOpenChange }: { gps: DispositivoGps | null; onOpenC
   const [tocado, setTocado] = useState(false);
   const campoImei = useRef<HTMLInputElement>(null);
   const campoModelo = useRef<HTMLInputElement>(null);
-  /** La pistola disparó mientras se guardaba el anterior: ese código no entró a ningún lado. */
-  const lecturaPerdida = useRef(false);
 
-  const { guardando, error, tanda, limpiarError, guardar } = useGuardarGps(gps);
+  const { guardando, error, tanda, limpiarError, guardar, huboLecturaPerdida } = useGuardarGps(gps);
   const guarda = useCierreSeguro(tocado && !guardando, onOpenChange);
 
   useEffect(() => {
     listarStaffActivo().then(setStaff).catch(console.error);
   }, []);
 
+  /** Manda al modelo sin guardar, con el sonido grave: quien dispara la pistola no ve la pantalla. */
+  function pedirModelo(aviso: string) {
+    playBeep(false);
+    setAvisoModelo(aviso);
+    campoModelo.current?.focus();
+  }
+
   async function alGuardar(yOtro: boolean) {
+    const sinImei = quitarImeiColado(modelo);
+    if (sinImei !== null) {
+      setModelo(sinImei);
+      pedirModelo("Aquí se leyó un IMEI y se quitó: ese equipo NO se guardó. Revisa el modelo y sigue con el IMEI de arriba.");
+      return;
+    }
     const marcaModelo = marca === "Otro" ? modelo.trim() || "Otro" : `${marca} ${modelo.trim()}`.trim();
     const resultado = await guardar({ imei, marcaModelo, numeroSerie, simId, estatus, tecnicoId });
     if (resultado === "ocupado") return; // El segundo Enter de la pistola: el primero sigue guardando.
+    const perdida = huboLecturaPerdida();
+    if (perdida) toast.warning("Se leyó otro código mientras se guardaba el anterior, y no entró. Escanéalo otra vez.");
     if (resultado === "no") {
       playBeep(false);
       // Seleccionado, para que el siguiente disparo reemplace el código malo en vez de pegarse a él.
@@ -97,9 +111,7 @@ function Formulario({ gps, onOpenChange }: { gps: DispositivoGps | null; onOpenC
     setVuelta((v) => v + 1);
     setTocado(false);
     campoImei.current?.focus();
-    playBeep(!lecturaPerdida.current);
-    if (lecturaPerdida.current) toast.warning("Se leyó otro código mientras se guardaba el anterior, y no entró. Escanéalo otra vez.");
-    lecturaPerdida.current = false;
+    playBeep(!perdida);
   }
 
   const boton = "h-11 rounded-xl px-4 text-xs font-semibold sm:h-10";
@@ -143,15 +155,9 @@ function Formulario({ gps, onOpenChange }: { gps: DispositivoGps | null; onOpenC
                     limpiarError();
                   }}
                   onKeyDown={(e) => {
-                    if (guardando) {
-                      if (/^[\w-]$/.test(e.key)) lecturaPerdida.current = true;
-                      e.preventDefault();
-                      return;
-                    }
                     if (e.key === "Enter" && !gps && !modelo.trim() && tanda.length === 0) {
                       e.preventDefault();
-                      setFaltaModelo(true);
-                      campoModelo.current?.focus();
+                      pedirModelo("IMEI leído. Escribe el modelo y oprime Enter: ya se queda para los que siguen.");
                     }
                   }}
                   placeholder="15 dígitos"
@@ -210,12 +216,15 @@ function Formulario({ gps, onOpenChange }: { gps: DispositivoGps | null; onOpenC
                 </SelectContent>
               </Select>
             </CampoFormulario>
-            <CampoFormulario etiqueta="Modelo" htmlFor="gps-modelo" icono={Cpu} ayuda={faltaModelo && !modelo.trim() ? "IMEI leído. Escribe el modelo y oprime Enter: ya se queda para los que siguen." : undefined}>
+            <CampoFormulario etiqueta="Modelo" htmlFor="gps-modelo" icono={Cpu} ayuda={avisoModelo && <span className="font-medium text-foreground">{avisoModelo}</span>}>
               <Input
                 ref={campoModelo}
                 id="gps-modelo"
                 value={modelo}
-                onChange={(e) => setModelo(e.target.value)}
+                onChange={(e) => {
+                  setModelo(e.target.value);
+                  if (e.target.value.trim() && avisoModelo && quitarImeiColado(e.target.value) === null) setAvisoModelo(null);
+                }}
                 placeholder="Ej. TK303G"
                 className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS)}
                 autoComplete="off"
@@ -333,7 +342,7 @@ function Formulario({ gps, onOpenChange }: { gps: DispositivoGps | null; onOpenC
         }}
       />
 
-      <ConfirmarDescarte open={guarda.confirmandoDescarte} onOpenChange={guarda.setConfirmandoDescarte} onDescartar={guarda.descartar} que={tanda.length > 0 ? `solo el equipo que dejaste a medias; los ${tanda.length} ya registrados se quedan` : "los datos del equipo"} />
+      <ConfirmarDescarte open={guarda.confirmandoDescarte} onOpenChange={guarda.setConfirmandoDescarte} onDescartar={guarda.descartar} que={tanda.length === 0 ? "lo que escribiste de este equipo" : `solo el equipo que dejaste a medias; ${tanda.length === 1 ? "el ya registrado se queda" : `los ${tanda.length} ya registrados se quedan`}`} />
     </Dialog>
   );
 }
