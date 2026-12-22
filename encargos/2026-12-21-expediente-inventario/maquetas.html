@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maquetas · Expediente del cliente e Inventario · KOTAN Fleet</title>
+<style>
+  :root{
+    --primary:#008537; --brand:#00C04B; --accent:#EEF8F1; --accent-fg:#0F5A2B;
+    --fg:#0B1220; --muted:#F1F5F9; --muted-fg:#64748B; --border:#BFE3CC; --input:#579C70;
+    --card:#fff; --bg:#FAFBFA; --danger:#C42121; --warn:#A16207; --ok:#008537; --radius:10px;
+  }
+  *{box-sizing:border-box} body{margin:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);background:#E9EEEA}
+  button{font:inherit;cursor:pointer} input,select{font:inherit}
+  .mono{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace}
+  svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0;vertical-align:middle}
+  svg.i.sm{width:13px;height:13px} svg.i.lg{width:20px;height:20px}
+
+  /* ----- barra de la maqueta (no es parte del sistema) ----- */
+  .ctl{position:sticky;top:0;z-index:50;background:#0B1220;color:#E2E8F0;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+  .ctl h1{font-size:14px;margin:0 8px 0 0;font-weight:700}
+  .seg{display:inline-flex;background:#1E293B;border-radius:8px;padding:3px;gap:2px}
+  .seg button{background:none;border:0;color:#CBD5E1;padding:6px 11px;border-radius:6px;font-size:13px;white-space:nowrap}
+  .seg button.on{background:#fff;color:#0B1220;font-weight:600}
+  .ctl .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#94A3B8;margin-right:4px}
+  .wrap{display:grid;grid-template-columns:300px 1fr;gap:16px;padding:16px;align-items:start}
+  @media (max-width:900px){.wrap{grid-template-columns:1fr}}
+  .nota{background:#fff;border-radius:12px;padding:16px;font-size:13.5px;line-height:1.5;position:sticky;top:70px}
+  .nota h2{font-size:16px;margin:0 0 2px} .nota .rec{display:inline-block;background:var(--accent);color:var(--accent-fg);font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;margin-bottom:8px}
+  .nota h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;margin:12px 0 4px;color:var(--muted-fg)}
+  .nota ul{margin:0;padding-left:18px} .nota li{margin:2px 0}
+  .nota .gana h3{color:var(--ok)} .nota .pierde h3{color:var(--danger)}
+  .nota .pie{margin-top:14px;padding-top:10px;border-top:1px solid #E2E8F0;font-size:12px;color:var(--muted-fg)}
+  .escenario{overflow:auto}
+  .marco-pc{width:1200px;background:var(--bg);border-radius:12px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.12);transform-origin:top left}
+  .marco-cel{position:relative;width:390px;height:800px;margin:0 auto;border:10px solid #111;border-radius:42px;overflow:hidden;background:var(--bg);display:flex;flex-direction:column;box-shadow:0 10px 30px rgba(0,0,0,.2)}
+
+  /* ----- sistema ----- */
+  .app{display:flex;min-height:760px}
+  .sb{width:220px;background:#FAFAFA;border-right:1px solid #DCEFE2;padding:14px 10px;flex-shrink:0}
+  .logo{display:flex;align-items:center;gap:8px;font-weight:800;font-size:15px;padding:4px 8px 16px}
+  .logo b{background:var(--brand);color:#fff;border-radius:8px;width:28px;height:28px;display:grid;place-items:center;font-size:13px}
+  .sb a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;color:#3F3F46;font-size:13.5px;text-decoration:none;margin-bottom:2px}
+  .sb a.on{background:var(--accent);color:var(--accent-fg);font-weight:600}
+  .sb .sec{font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted-fg);padding:12px 10px 4px}
+  .main{flex:1;min-width:0;display:flex;flex-direction:column}
+  .topbar{height:54px;border-bottom:1px solid #DCEFE2;background:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 20px;font-size:13px;color:var(--muted-fg)}
+  .topbar .av{width:30px;height:30px;border-radius:99px;background:var(--accent);color:var(--accent-fg);display:grid;place-items:center;font-weight:700;font-size:12px}
+  .content{padding:20px 24px;flex:1;min-width:0}
+  .cel-top{height:52px;background:#fff;border-bottom:1px solid #DCEFE2;display:flex;align-items:center;gap:10px;padding:0 12px;font-weight:700;font-size:15px;flex-shrink:0}
+  .cel-body{flex:1;overflow-y:auto;padding:12px}
+  .cel-nav{height:58px;border-top:1px solid #DCEFE2;background:#fff;display:flex;justify-content:space-around;align-items:center;flex-shrink:0}
+  .cel-nav span{display:flex;flex-direction:column;align-items:center;font-size:10.5px;color:var(--muted-fg);gap:2px}
+  .cel-nav span.on{color:var(--primary);font-weight:600}
+
+  .card{background:var(--card);border:1px solid #DCEFE2;border-radius:var(--radius)}
+  .btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--input);background:#fff;color:var(--fg);border-radius:8px;padding:7px 12px;font-size:13px;font-weight:500;white-space:nowrap}
+  .btn.p{background:var(--primary);border-color:var(--primary);color:#fff}
+  .btn.wa{border-color:#16A34A;color:#15803D}
+  .btn.sm{padding:5px 9px;font-size:12px}
+  .btn.ghost{border-color:transparent;background:transparent}
+  .btn.ic{padding:6px}
+  .badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--muted);color:#334155;white-space:nowrap}
+  .badge.ok{background:#DCFCE7;color:#166534} .badge.warn{background:#FEF3C7;color:#92400E} .badge.bad{background:#FEE2E2;color:#991B1B} .badge.blue{background:#E0F2FE;color:#075985}
+  .dot{width:8px;height:8px;border-radius:99px;display:inline-block;flex-shrink:0}
+  .placa{font-family:ui-monospace,Consolas,monospace;font-weight:700;font-size:12px;background:var(--muted);border:1px solid #CBD5E1;border-radius:5px;padding:2px 6px;white-space:nowrap}
+  .tabs{display:flex;gap:4px;background:var(--muted);padding:4px;border-radius:10px;width:fit-content;max-width:100%;overflow-x:auto}
+  .tabs button{border:0;background:none;padding:7px 14px;border-radius:7px;font-size:13px;color:#475569;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
+  .is-m .tabs{width:100%} .is-m .tabs button{flex:1;justify-content:center;padding:7px 6px;font-size:12.5px;gap:4px}
+  .tabs button.on{background:#fff;color:var(--fg);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted-fg);font-weight:600;padding:9px 12px;background:var(--muted);border-bottom:1px solid #DCEFE2;white-space:nowrap}
+  td{padding:9px 12px;border-bottom:1px solid #EDF2EE;vertical-align:middle}
+  tr.click{cursor:pointer} tr.click:hover td{background:#F7FBF8}
+  tr.sel td{background:#F0FAF3}
+  .k{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted-fg);font-weight:700}
+  .stat{padding:12px 14px} .stat .n{font-size:22px;font-weight:800;margin-top:2px} .stat .s{font-size:11.5px;color:var(--muted-fg)}
+  .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .is-m .grid4{grid-template-columns:repeat(2,1fr)}
+  .row{display:flex;align-items:center;gap:8px} .between{justify-content:space-between} .wrapf{flex-wrap:wrap}
+  .muted{color:var(--muted-fg)} .small{font-size:12px} .xs{font-size:11px} .b{font-weight:700} .mt{margin-top:14px} .mt-s{margin-top:8px}
+  .search{display:flex;align-items:center;gap:8px;border:1px solid var(--input);border-radius:8px;padding:0 10px;background:#fff;height:38px;flex:1;min-width:0}
+  .search input{border:0;outline:0;flex:1;min-width:0;font-size:13.5px;background:transparent}
+  .chip{border:1px solid #CBD5E1;background:#fff;border-radius:99px;padding:5px 11px;font-size:12.5px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+  .chip.on{background:var(--primary);color:#fff;border-color:var(--primary)}
+  .chip .c{font-weight:700}
+
+  /* expediente */
+  .exp-head{padding:16px 18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  .avatar{width:52px;height:52px;border-radius:99px;background:var(--accent);color:var(--accent-fg);display:grid;place-items:center;font-weight:800;font-size:18px;flex-shrink:0}
+  .exp-head h2{margin:0;font-size:20px;letter-spacing:-.01em}
+  .is-m .exp-head{padding:12px} .is-m .exp-head h2{font-size:17px}
+  .deuda{border:1px solid #FCA5A5;background:#FEF2F2;border-radius:10px;padding:8px 12px}
+  .deuda .n{color:var(--danger);font-weight:800;font-size:17px}
+  .tl{position:relative;margin:4px 0 0 10px;padding-left:18px;border-left:2px solid #DCEFE2}
+  .tl .ev{position:relative;margin:0 0 12px}
+  .tl .ev:before{content:"";position:absolute;left:-25px;top:3px;width:10px;height:10px;border-radius:99px;background:#fff;border:2px solid var(--primary)}
+  .tl .ev.trasp:before{border-color:#0369A1} .tl .ev.desm:before{border-color:var(--warn)} .tl .ev.baja:before{border-color:var(--danger)}
+  .tl .ev .t{font-size:12.5px;font-weight:600} .tl .ev .d{font-size:12px;color:var(--muted-fg)}
+  .expand td{background:#FBFDFB!important;padding:14px 18px}
+  .ucard{padding:12px;border-bottom:1px solid #EDF2EE}
+  .ucard:last-child{border-bottom:0}
+  .lista-u button{display:block;width:100%;text-align:left;border:0;background:#fff;border-bottom:1px solid #EDF2EE;padding:11px 12px}
+  .lista-u button.on{background:#F0FAF3;box-shadow:inset 3px 0 0 var(--primary)}
+  .box{border:1px solid #DCEFE2;border-radius:10px;padding:12px}
+  .alerta{border-left:4px solid var(--danger);padding:12px 14px} .alerta.w{border-left-color:var(--warn)} .alerta.g{border-left-color:#64748B}
+  .campo .v{font-size:14px;font-weight:600;margin-top:2px}
+  .ine{height:110px;border:1px dashed #94A3B8;border-radius:10px;display:grid;place-items:center;color:var(--muted-fg);font-size:12px;background:repeating-linear-gradient(45deg,#F8FAFC,#F8FAFC 10px,#F1F5F9 10px,#F1F5F9 20px)}
+
+  /* hoja lateral y diálogos */
+  .velo{position:absolute;inset:0;background:rgba(15,23,42,.35);z-index:20;display:flex;justify-content:flex-end}
+  .velo.centro{justify-content:center;align-items:flex-start;padding-top:60px}
+  .hoja{background:#fff;width:440px;max-width:100%;height:100%;overflow-y:auto;padding:18px;box-shadow:-8px 0 24px rgba(0,0,0,.12)}
+  .velo.centro .dlg{position:sticky;top:80px}
+  .dlg{background:#fff;width:520px;max-width:calc(100% - 20px);border-radius:14px;padding:18px;box-shadow:0 20px 40px rgba(0,0,0,.2);max-height:calc(100% - 80px);overflow-y:auto}
+  .rel{position:relative}
+  .menu{position:absolute;right:8px;top:36px;background:#fff;border:1px solid #DCEFE2;border-radius:10px;box-shadow:0 8px 20px rgba(0,0,0,.12);z-index:5;min-width:190px;padding:4px;text-align:left}
+  .menu button{display:flex;gap:8px;align-items:center;width:100%;border:0;background:none;padding:8px 10px;border-radius:6px;font-size:13px;text-align:left}
+  .menu button:hover{background:var(--muted)} .menu .del{color:var(--danger)}
+  .fld{margin-top:12px} .fld label{display:block;font-size:12px;font-weight:600;margin-bottom:5px}
+  .fld input,.fld select{width:100%;height:40px;border:1px solid var(--input);border-radius:8px;padding:0 10px;background:#fff}
+  .err{color:var(--danger);font-size:12px;margin-top:5px}
+  .scan{border:2px solid var(--primary);border-radius:12px;padding:14px;background:#fff}
+  .scan .search{height:52px;border-width:2px;border-color:var(--primary)}
+  .scan input{font-size:17px}
+  .modelo{padding:14px;cursor:pointer;text-align:left;border:1px solid #DCEFE2;background:#fff;border-radius:10px}
+  .modelo.on{outline:2px solid var(--primary)}
+  .barra{height:6px;border-radius:99px;background:var(--muted);overflow:hidden;display:flex;margin-top:8px}
+  .barra i{display:block;height:100%}
+  .aviso{background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;border-radius:10px;padding:10px 12px;font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="ctl" id="ctl"></div>
+<div class="wrap">
+  <div class="nota" id="nota"></div>
+  <div class="escenario" id="escenario"></div>
+</div>
+
+<script>
+/* ===================== Íconos (trazos al estilo Lucide, como el sistema) ===================== */
+const P = {
+  car:'<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
+  radio:'<path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/>',
+  history:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+  user:'<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
+  users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  wallet:'<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  phone:'<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  msg:'<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  scan:'<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/>',
+  plus:'<path d="M5 12h14"/><path d="M12 5v14"/>',
+  pkg:'<path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+  sim:'<rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/>',
+  idc:'<path d="M16 10h2"/><path d="M16 14h2"/><path d="M6.17 15a3 3 0 0 1 5.66 0"/><circle cx="9" cy="11" r="2"/><rect x="2" y="5" width="20" height="14" rx="2"/>',
+  right:'<path d="m9 18 6-6-6-6"/>', left:'<path d="m15 18-6-6 6-6"/>', down:'<path d="m6 9 6 6 6-6"/>',
+  alert:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  check:'<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  pin:'<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+  dash:'<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
+  map:'<path d="M14.1 6.3 9.9 4.2a2 2 0 0 0-1.8 0L3.6 6.4A1 1 0 0 0 3 7.3v12.8a1 1 0 0 0 1.4.9l3.7-1.8a2 2 0 0 1 1.8 0l4.2 2.1a2 2 0 0 0 1.8 0l4.5-2.2a1 1 0 0 0 .6-.9V3.9a1 1 0 0 0-1.4-.9l-3.7 1.8a2 2 0 0 1-1.8 0Z"/><path d="M15 5.8v15"/><path d="M9 3.2v15"/>',
+  wrench:'<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  chart:'<path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+  more:'<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  pencil:'<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/>',
+  x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  cam:'<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+  swap:'<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
+  trash:'<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+  folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  menu:'<path d="M4 12h16"/><path d="M4 6h16"/><path d="M4 18h16"/>',
+};
+const ic = (n, c='') => `<svg class="i ${c}" viewBox="0 0 24 24">${P[n]||''}</svg>`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $ = n => '$' + n.toLocaleString('es-MX');
+
+/* ===================== Datos inventados ===================== */
+const CLIENTE = { empresa:'Transportes Ruiz del Sureste', contacto:'Jorge Alberto Ruiz Pérez', ini:'TR', tipo:'Flotillero', estatus:'Activo',
+  tel:'963 112 4587', correo:'j.ruiz@ejemplo.com', rfc:'TRS150312H47', curp:'RUPJ780412HCSZRR05', nac:'12/04/1978 (48 años)',
+  dir:'Av. Central Poniente 214, Barrio San Sebastián, Comitán de Domínguez, Chis.', desde:'marzo de 2023' };
+
+const ev = (t, fecha, txt, quien, motivo) => ({t, fecha, txt, quien, motivo});
+const ALTA = (f) => ev('alta', f, 'Alta de inventario', 'Mariana López (almacén)');
+const INST = (f, pl, tec='Luis Gómez') => ev('inst', f, `Instalado en ${pl}`, tec);
+
+const VEH = [
+  {id:'v1', pl:'DMX-421-B', veh:'Nissan NP300', an:2021, gps:{imei:'862907041185523', mod:'Coban TK303G', sim:'Telcel 963 140 2211'}, rep:'Hoy', repD:0, cuota:300, est:'Activo',
+    hist:[INST('20/02/2024','DMX-421-B'), ALTA('14/02/2024')]},
+  {id:'v2', pl:'DMX-422-B', veh:'Nissan NP300', an:2021, gps:{imei:'862907041185531', mod:'Coban TK303G', sim:'Telcel 963 140 2212'}, rep:'Hace 2 días', repD:2, cuota:300, est:'Activo',
+    hist:[INST('20/02/2024','DMX-422-B'), ALTA('14/02/2024')]},
+  {id:'v3', pl:'DPR-118-C', veh:'Isuzu ELF 400', an:2019, gps:{imei:'358899056213470', mod:'Concox GT06N', sim:'AT&T 963 155 0934'}, rep:'Hace 9 días', repD:9, cuota:350, est:'Activo', debe:['nov 2026','dic 2026'],
+    hist:[INST('08/08/2025','DPR-118-C','Pedro Aguilar'),
+          ev('desm','08/08/2025','Desmonte del Coban TK103B ·· 864035050377704','Pedro Aguilar','La antena dejó de dar señal; se mandó a reparación'),
+          INST('11/06/2023','DPR-118-C (equipo anterior: Coban TK103B)'), ALTA('02/06/2023')]},
+  {id:'v4', pl:'DPR-119-C', veh:'Isuzu ELF 400', an:2019, gps:{imei:'352093089114562', mod:'Teltonika FMB920', sim:'Telcel 963 140 2290'}, rep:'Hoy', repD:0, cuota:350, est:'Activo',
+    hist:[ev('trasp','03/11/2026','Traspaso de CS-73-211 a DPR-119-C','Rosa Méndez','El Kenworth entró a taller; se pasó el equipo para no dejar sin monitoreo al Isuzu'),
+          INST('10/05/2024','CS-73-211','Rosa Méndez'), ALTA('05/05/2024')]},
+  {id:'v5', pl:'CS-73-210', veh:'Kenworth T370', an:2018, gps:{imei:'352093089114570', mod:'Teltonika FMB920', sim:'Telcel 963 140 2291'}, rep:'Ayer', repD:1, cuota:450, est:'Activo',
+    hist:[INST('10/05/2024','CS-73-210','Rosa Méndez'), ALTA('05/05/2024')]},
+  {id:'v6', pl:'CS-73-211', veh:'Kenworth T370', an:2018, gps:null, rep:'—', repD:null, cuota:0, est:'En Taller',
+    hist:[ev('trasp','03/11/2026','Su GPS (Teltonika FMB920 ·· 4562) se pasó a DPR-119-C','Rosa Méndez','Entró a taller por motor'),
+          INST('10/05/2024','CS-73-211','Rosa Méndez')]},
+  {id:'v7', pl:'DTA-905-A', veh:'Toyota Hilux', an:2022, gps:{imei:'864035050377712', mod:'Coban TK103B', sim:'Telcel 963 140 2302'}, rep:'Sin revisar', repD:null, cuota:300, est:'Activo',
+    hist:[INST('15/09/2026','DTA-905-A','Pedro Aguilar'), ALTA('01/09/2026')]},
+  {id:'v8', pl:'DTA-906-A', veh:'Toyota Hilux', an:2022, gps:{imei:'862907041185549', mod:'Coban TK303G', sim:'Telcel 963 140 2303'}, rep:'Hace 12 días', repD:12, cuota:300, est:'Activo',
+    hist:[INST('15/09/2026','DTA-906-A','Pedro Aguilar'), ALTA('14/02/2024')]},
+  {id:'v9', pl:'DMR-330-D', veh:'Chevrolet Tornado', an:2020, gps:{imei:'862907041185557', mod:'Coban TK303G', sim:'Movistar 963 177 8120'}, rep:'Hoy', repD:0, cuota:250, est:'Activo',
+    hist:[INST('22/01/2025','DMR-330-D','Luis Gómez'), ALTA('14/02/2024')]},
+];
+const PAGOS = [
+  ['15/12/2026','DMX-421-B','dic 2026',300,'Transferencia'],['15/12/2026','DMX-422-B','dic 2026',300,'Transferencia'],
+  ['15/12/2026','DPR-119-C','dic 2026',350,'Transferencia'],['14/12/2026','CS-73-210','dic 2026',450,'Efectivo'],
+  ['10/12/2026','DTA-905-A','dic 2026',300,'Efectivo'],['10/12/2026','DTA-906-A','dic 2026',300,'Efectivo'],
+  ['09/12/2026','DMR-330-D','dic 2026',250,'Depósito'],['16/11/2026','DMX-421-B','nov 2026',300,'Transferencia'],
+];
+const cuotaTotal = VEH.reduce((a,v)=>a+v.cuota,0);
+const deuda = VEH.filter(v=>v.debe).reduce((a,v)=>a+v.cuota*v.debe.length,0);
+const conGps = VEH.filter(v=>v.gps).length;
+const sinReportar = VEH.filter(v=>v.repD!=null && v.repD>7).length;
+
+/* Inventario: 128 equipos, generados siempre igual (semilla fija). Los 8 de Transportes Ruiz van primero. */
+let semilla = 7; const rnd = () => (semilla = semilla*16807 % 2147483647, (semilla-1)/2147483646);
+const pick = a => a[Math.floor(rnd()*a.length)];
+const MODELOS = [{n:'Coban TK303G',p:'8629070',w:44},{n:'Coban TK103B',p:'8640350',w:18},{n:'Concox GT06N',p:'3588990',w:24},{n:'Teltonika FMB920',p:'3520930',w:28},{n:'Teltonika FMB140',p:'3520931',w:14}];
+const CLIENTES_X = ['Gasera Valle Verde','Ferretería Hnos. Albores','Constructora Altos','María José Hernández','Purificadora Agua Clara','Mudanzas Rápidas del Sur','Carlos Ventura Solís','Lácteos La Ribera'];
+const TECS = ['Luis Gómez','Pedro Aguilar','Rosa Méndez'];
+const REP = [['Hoy',0],['Ayer',1],['Hace 2 días',2],['Hace 4 días',4],['Hace 9 días',9],['Sin revisar',null],['Hoy',0],['Hace 3 días',3]];
+const letra = () => 'ABCDEFGHJKLMNPRSTUVWXYZ'[Math.floor(rnd()*23)];
+const fecha = (a0=2023) => `${String(1+Math.floor(rnd()*28)).padStart(2,'0')}/${String(1+Math.floor(rnd()*12)).padStart(2,'0')}/${a0+Math.floor(rnd()*4)}`;
+const GPS = [];
+VEH.filter(v=>v.gps).forEach(v => GPS.push({imei:v.gps.imei, mod:v.gps.mod, est:'INSTALADO', pl:v.pl, cli:CLIENTE.empresa, rep:v.rep, repD:v.repD, sim:v.gps.sim, hist:v.hist}));
+GPS.push({imei:'864035050377704', mod:'Coban TK103B', est:'EN_REPARACION', pl:null, cli:null, rep:'—', repD:null, sim:'',
+  hist:[ev('desm','08/08/2025','Desmontado de DPR-118-C (Transportes Ruiz)','Pedro Aguilar','La antena dejó de dar señal'), INST('11/06/2023','DPR-118-C'), ALTA('02/06/2023')]});
+const pesoTotal = MODELOS.reduce((a,m)=>a+m.w,0);
+while (GPS.length < 128) {
+  let r = rnd()*pesoTotal, m = MODELOS[0]; for (const x of MODELOS){ if((r-=x.w)<0){m=x;break;} }
+  const imei = m.p + String(Math.floor(10000000+rnd()*89999999)).slice(0,8);
+  const q = rnd(); const est = q<0.36?'EN_STOCK': q<0.93?'INSTALADO': q<0.97?'EN_REPARACION':'BAJA_DEFECTUOSO';
+  const fa = fecha();
+  const g = {imei, mod:m.n, est, pl:null, cli:null, rep:'—', repD:null, sim:'', hist:[ALTA(fa)]};
+  if (est==='INSTALADO'){ g.pl = `${letra()}${letra()}${letra()}-${Math.floor(100+rnd()*899)}-${letra()}`; g.cli = pick(CLIENTES_X); const rp = pick(REP); g.rep=rp[0]; g.repD=rp[1];
+    g.sim = `Telcel 963 1${Math.floor(10+rnd()*89)} ${Math.floor(1000+rnd()*8999)}`; g.hist.unshift(INST(fecha(2024), `${g.pl} (${g.cli})`, pick(TECS)));
+    if (rnd()<0.18){ const ant = `${letra()}${letra()}${letra()}-${Math.floor(100+rnd()*899)}-${letra()}`; g.hist.splice(1,0, INST(fecha(2023), `${ant} (${g.cli})`, pick(TECS))); g.hist[0] = ev('trasp', fecha(2025), `Traspaso de ${ant} a ${g.pl}`, pick(TECS), 'Cambio de unidad del mismo cliente'); }
+  }
+  if (est==='EN_REPARACION') g.hist.unshift(ev('desm', fecha(2025), 'Enviado a reparación', pick(TECS), 'No enciende'));
+  if (est==='BAJA_DEFECTUOSO') g.hist.unshift(ev('baja', fecha(2025), 'Baja definitiva', 'Mariana López (almacén)', 'Placa quemada; sin garantía'));
+  GPS.push(g);
+}
+const EST = { EN_STOCK:['En almacén','ok'], INSTALADO:['Instalado','blue'], EN_REPARACION:['En reparación','warn'], BAJA_DEFECTUOSO:['Baja','bad'] };
+const SIMS = [['8952020123456789012','Telcel','963 140 2211','DMX-421-B','Activa'],['8952020123456789020','Telcel','963 140 2212','DMX-422-B','Activa'],['8952140198765432101','AT&T','963 155 0934','DPR-118-C','Activa'],['8952020123456789111','Telcel','963 140 2400','—','Libre'],['8952020123456789129','Telcel','963 140 2401','—','Libre']];
+const CONS = [['Relevador 12 V para corte de motor','pza',46,20],['Arnés de corriente con fusible','pza',31,20],['Cinta de aislar 3M','rollo',12,15],['Botón de pánico','pza',9,10],['Cincho 30 cm (bolsa de 100)','bolsa',6,3]];
+
+/* ===================== Estado de la maqueta ===================== */
+const S = { pant:'exp', op:{exp:'A', inv:'A'}, disp:'pc',
+  expTab:'unidades', abierta:null, selB:'v3', movilDet:false, hoja:null, verBien:false,
+  invTab:'gps', filtro:'todos', busca:'', ver:15, modelo:null, menu:null, hist:null, nuevo:false, tanda:[], err:'', imeiNuevo:'', fichaB:null };
+const set = (p) => { Object.assign(S, p); pintar(); };
+
+/* ===================== Explicación de cada opción ===================== */
+const NOTAS = {
+  exp:{
+    A:{t:'A · Pestañas, con el negocio primero', rec:true,
+       gana:['Es lo que pidió Kotan, casi literal: al abrir el cliente se ven sus carros y su GPS; los datos personales, en su pestaña.','Se parece a lo que ya conocen: cambia el orden, no la forma de usarlo.','El historial de cada GPS se abre ahí mismo, sin salir del cliente.'],
+       pierde:['Los pagos quedan en otra pestaña (el adeudo sí se ve arriba).','Con 25 unidades hay que bajar un poco para verlas todas.']},
+    B:{t:'B · Lista de unidades y su ficha al lado', rec:false,
+       gana:['Se ve una unidad completa a la vez: su GPS, su línea, su cobro y su historial, sin abrir nada.','Se siente como una app de flotas.'],
+       pierde:['Es lo que más cambia respecto a hoy: hay que reaprender dónde está cada cosa.','En el celular son dos pantallas (lista y ficha).','Datos personales y pagos se abren en un panel aparte, no en pestaña.']},
+    C:{t:'C · Primero lo que hay que atender', rec:false,
+       gana:['La mesa de control ve de inmediato qué carro llamar hoy: sin reportar, sin GPS o con adeudo.','Lo que está bien queda doblado y no estorba.'],
+       pierde:['Depende de que alguien marque «Reportó hoy» a mano: si no se captura, todo sale «sin revisar» y asusta.','Si todo está bien, la pantalla se ve casi vacía y no se ven las unidades de un golpe.']},
+  },
+  inv:{
+    A:{t:'A · Tres pestañas limpias', rec:true,
+       gana:['Quedan solo GPS, Líneas SIM y Consumibles; «Alta masiva» desaparece.','Tres números en lugar de cinco tarjetas, un buscador y una sola fila de filtros.','«Historial» como botón visible en cada GPS (hoy está escondido en un menú).','«Nuevo GPS» trae el escáner y «Guardar y registrar otro» para una caja de 50 equipos.'],
+       pierde:['Para saber cuántos quedan de un modelo hay que buscarlo.']},
+    B:{t:'B · Escanear o buscar primero', rec:false,
+       gana:['En el almacén, con la pistola: se escanea y en un segundo aparece todo del equipo, con su historial.','Ideal para la pregunta «¿y este GPS de dónde salió?».'],
+       pierde:['La lista completa queda más abajo: menos cómodo para revisar muchos equipos.','Es un cambio de costumbre respecto a la tabla de hoy.']},
+    C:{t:'C · Por modelo (existencias)', rec:false,
+       gana:['De un vistazo: cuántos quedan de cada modelo y cuál hay que comprar.','Avisa cuando quedan pocos.'],
+       pierde:['Un clic más para llegar a un IMEI en concreto.','Si casi todos son del mismo modelo, las tarjetas sirven poco.']},
+  },
+};
+
+/* ===================== Barra de control ===================== */
+function seg(lbl, key, opts, val){
+  return `<span><span class="lbl">${lbl}</span><span class="seg">${opts.map(([v,t])=>`<button class="${val===v?'on':''}" data-a="${key}" data-v="${v}">${t}</button>`).join('')}</span></span>`;
+}
+function pintarCtl(){
+  document.getElementById('ctl').innerHTML = `<h1>Maquetas · KOTAN Fleet</h1>
+    ${seg('Pantalla','pant',[['exp','Expediente del cliente'],['inv','Inventario']],S.pant)}
+    ${seg('Opción','op',[['A','A (recomendada)'],['B','B'],['C','C']],S.op[S.pant])}
+    ${seg('Ver en','disp',[['pc','Computadora'],['cel','Celular']],S.disp)}`;
+  const n = NOTAS[S.pant][S.op[S.pant]];
+  document.getElementById('nota').innerHTML = `${n.rec?'<span class="rec">RECOMENDADA</span>':''}<h2>${n.t}</h2>
+    <div class="gana"><h3>Gana</h3><ul>${n.gana.map(x=>`<li>${x}</li>`).join('')}</ul></div>
+    <div class="pierde"><h3>Pierde</h3><ul>${n.pierde.map(x=>`<li>${x}</li>`).join('')}</ul></div>
+    <div class="pie">Todo lo que se ve son datos inventados. Toque lo que quiera: pestañas, unidades, «Historial», «Nuevo GPS».<br><br>
+    <b>Ojo:</b> «Último reporte» lo captura alguien a mano con el botón «Reportó hoy»; el sistema no recibe la ubicación de los GPS.
+    ${S.pant==='inv'?'<br><br>Oficina y técnicos ven el inventario igual que hoy.':''}</div>`;
+}
+
+/* ===================== Piezas comunes ===================== */
+function timeline(h){
+  return `<div class="tl">${h.map(e=>`<div class="ev ${e.t}"><div class="t">${esc(e.txt)}</div>
+    <div class="d">${e.fecha} · ${esc(e.quien)}</div>${e.motivo?`<div class="d" style="font-style:italic">«${esc(e.motivo)}»</div>`:''}</div>`).join('')}</div>`;
+}
+function repBadge(v){
+  if (!v.gps) return '<span class="badge">Sin GPS</span>';
+  if (v.repD==null) return '<span class="badge warn" title="Nadie ha marcado que reportó">Sin revisar</span>';
+  if (v.repD>7) return `<span class="badge bad">${v.rep}</span>`;
+  return `<span class="badge ok">${v.rep}</span>`;
+}
+function estBadge(e){ return `<span class="badge ${e==='Activo'?'ok':e==='En Taller'?'warn':''}">${e}</span>`; }
+function cabecera(m, extra=''){
+  return `<div class="card exp-head">
+    <div class="avatar">${CLIENTE.ini}</div>
+    <div style="flex:1;min-width:180px">
+      <h2>${CLIENTE.empresa}</h2>
+      <div class="row wrapf small muted mt-s" style="margin-top:3px">${CLIENTE.contacto} · <span class="badge">${CLIENTE.tipo}</span> <span class="badge ok"><span class="dot" style="background:var(--ok)"></span>${CLIENTE.estatus}</span></div>
+      <div class="row wrapf mt-s"><button class="btn sm wa">${ic('msg','sm')} WhatsApp</button><button class="btn sm">${ic('phone','sm')} ${m?'Llamar':CLIENTE.tel}</button>${extra}</div>
+    </div>
+    ${deuda?`<div class="deuda"><div class="k" style="color:var(--danger)">Adeudo</div><div class="n">${$(deuda)}</div><div class="xs muted">DPR-118-C debe nov y dic</div></div>`:''}
+  </div>`;
+}
+function datosPersonales(m){
+  const c = (k,v,mono)=>`<div class="campo"><div class="k">${k}</div><div class="v ${mono?'mono':''}">${v}</div></div>`;
+  return `<div class="card" style="padding:16px">
+    <div class="row" style="gap:14px;align-items:flex-start;flex-wrap:wrap">
+      <div class="avatar" style="width:84px;height:84px;font-size:26px">${CLIENTE.ini}</div>
+      <div style="flex:1;display:grid;grid-template-columns:${m?'1fr':'repeat(3,1fr)'};gap:14px">
+        ${c('Nombre completo',CLIENTE.contacto)}${c('Teléfono / WhatsApp',CLIENTE.tel,1)}${c('Correo',CLIENTE.correo)}
+        ${c('RFC',CLIENTE.rfc,1)}${c('CURP',CLIENTE.curp,1)}${c('Fecha de nacimiento',CLIENTE.nac)}
+        ${c('Cliente desde',CLIENTE.desde)}
+      </div>
+    </div>
+    <div class="box mt"><div class="k row">${ic('pin','sm')} Dirección</div><div class="mt-s small b">${CLIENTE.dir}</div><button class="btn sm mt-s">${ic('map','sm')} Ver en mapa</button></div>
+    <div class="k mt">INE y evidencias</div>
+    <div style="display:grid;grid-template-columns:${m?'1fr 1fr':'repeat(4,1fr)'};gap:10px;margin-top:8px">
+      <div class="ine">INE · frente</div><div class="ine">INE · reverso</div><div class="ine">Comprobante de domicilio</div><div class="ine">Contrato firmado</div>
+    </div>
+    <div class="row mt"><button class="btn sm">${ic('pencil','sm')} Editar datos personales</button></div>
+  </div>`;
+}
+function pagos(m){
+  if (m) return `<div class="card">${PAGOS.map(p=>`<div class="ucard row between"><div><span class="placa">${p[1]}</span> <span class="small muted">${p[2]}</span><div class="xs muted mt-s">${p[0]} · ${p[4]}</div></div><b>${$(p[3])}</b></div>`).join('')}</div>`;
+  return `<div class="card" style="overflow:hidden"><table><thead><tr><th>Fecha</th><th>Unidad</th><th>Mes que paga</th><th>Forma</th><th style="text-align:right">Monto</th></tr></thead>
+    <tbody>${PAGOS.map(p=>`<tr><td>${p[0]}</td><td><span class="placa">${p[1]}</span></td><td>${p[2]}</td><td>${p[4]}</td><td style="text-align:right" class="b">${$(p[3])}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function stats(){
+  return `<div class="grid4 mt">
+    <div class="card stat"><div class="k">Unidades</div><div class="n">${VEH.length}</div><div class="s">${VEH.filter(v=>v.est==='Activo').length} activas · 1 en taller</div></div>
+    <div class="card stat"><div class="k">Con GPS</div><div class="n">${conGps} <span class="small muted">de ${VEH.length}</span></div><div class="s">1 sin equipo (en taller)</div></div>
+    <div class="card stat"><div class="k" style="color:var(--danger)">Sin reportar +7 días</div><div class="n" style="color:var(--danger)">${sinReportar}</div><div class="s">1 sin revisar</div></div>
+    <div class="card stat"><div class="k">Cuota mensual</div><div class="n">${$(cuotaTotal)}</div><div class="s">8 unidades con cuota</div></div>
+  </div>`;
+}
+
+/* ===================== Expediente · A ===================== */
+function expA(m){
+  const tab = S.expTab;
+  let cuerpo='';
+  if (tab==='unidades'){
+    if (m){
+      cuerpo = `<div class="card">${VEH.map(v=>`<div class="ucard">
+        <div class="row between"><span class="placa">${v.pl}</span>${estBadge(v.est)}</div>
+        <div class="small mt-s b">${v.veh} ${v.an}</div>
+        <div class="row between mt-s"><span class="small">${v.gps?`${ic('radio','sm')} <span class="mono">··${v.gps.imei.slice(-4)}</span> ${v.gps.mod}`:'<span class="muted">Sin GPS</span>'}</span>${repBadge(v)}</div>
+        <div class="row between mt-s"><span class="small muted">${v.cuota?$(v.cuota)+'/mes':'Sin cuota'}${v.debe?' · <b style="color:var(--danger)">debe 2 meses</b>':''}</span>
+          <button class="btn sm" data-a="abrir" data-v="${v.id}">${ic('history','sm')} Historial</button></div>
+        ${S.abierta===v.id?`<div class="box mt-s"><div class="k">Historial del GPS en esta unidad</div><div class="mt-s">${timeline(v.hist)}</div></div>`:''}
+      </div>`).join('')}</div>`;
+    } else {
+      cuerpo = `<div class="card" style="overflow:hidden"><table><thead><tr><th>Placas</th><th>Vehículo</th><th>GPS instalado</th><th>Último reporte</th><th>Cuota</th><th>Estatus</th><th></th></tr></thead><tbody>
+        ${VEH.map(v=>`<tr class="click ${S.abierta===v.id?'sel':''}" data-a="abrir" data-v="${v.id}">
+          <td><span class="placa">${v.pl}</span></td><td>${v.veh} <span class="muted">${v.an}</span></td>
+          <td>${v.gps?`<span class="row" style="gap:6px;color:#047857">${ic('radio','sm')}<span class="mono b">${v.gps.imei}</span></span><div class="xs muted">${v.gps.mod} · ${v.gps.sim}</div>`:'<span class="muted" style="font-style:italic">Sin GPS</span>'}</td>
+          <td>${repBadge(v)}</td><td class="mono">${v.cuota?$(v.cuota):'—'}${v.debe?'<div class="xs" style="color:var(--danger);font-family:Inter">debe nov y dic</div>':''}</td><td>${estBadge(v.est)}</td>
+          <td style="text-align:right"><button class="btn sm ${S.abierta===v.id?'p':''}">${ic('history','sm')} Historial</button></td></tr>
+          ${S.abierta===v.id?`<tr class="expand"><td colspan="7"><div style="display:grid;grid-template-columns:1fr 1fr;gap:18px">
+            <div><div class="k">Historial del GPS en esta unidad</div><div class="mt-s">${timeline(v.hist)}</div></div>
+            <div class="box"><div class="k">Acciones de la unidad</div><div class="row wrapf mt-s"><button class="btn sm">${ic('swap','sm')} Cambiar GPS</button><button class="btn sm">${ic('check','sm')} Reportó hoy</button><button class="btn sm">${ic('pencil','sm')} Editar unidad</button></div>
+            <div class="xs muted mt">Muestra en qué carros ha estado el equipo, cuándo y quién lo hizo. No es el recorrido en el mapa: eso vive en la plataforma de rastreo.</div></div>
+          </div></td></tr>`:''}`).join('')}
+      </tbody></table></div>`;
+    }
+  } else if (tab==='pagos') cuerpo = pagos(m);
+  else cuerpo = datosPersonales(m);
+  return `${cabecera(m)}${stats()}
+    <div class="tabs mt">
+      <button class="${tab==='unidades'?'on':''}" data-a="expTab" data-v="unidades">${ic('car','sm')} ${m?'Unidades':'Unidades y GPS'} (${VEH.length})</button>
+      <button class="${tab==='pagos'?'on':''}" data-a="expTab" data-v="pagos">${ic('wallet','sm')} Pagos${m?'':` (${PAGOS.length})`}</button>
+      <button class="${tab==='personales'?'on':''}" data-a="expTab" data-v="personales">${ic('idc','sm')} Datos personales</button>
+    </div><div class="mt">${cuerpo}</div>`;
+}
+
+/* ===================== Expediente · B ===================== */
+function fichaUnidad(v, m){
+  return `<div class="card" style="padding:16px">
+    ${m?`<button class="btn sm ghost" data-a="movilDet" data-v="0" style="padding-left:0">${ic('left','sm')} Unidades</button>`:''}
+    <div class="row between wrapf"><div><span class="placa" style="font-size:15px">${v.pl}</span> <span class="b" style="margin-left:6px">${v.veh} ${v.an}</span></div>${estBadge(v.est)}</div>
+    <div style="display:grid;grid-template-columns:${m?'1fr':'1fr 1fr 1fr'};gap:10px" class="mt">
+      <div class="box"><div class="k">GPS instalado</div>${v.gps?`<div class="mono b mt-s">${v.gps.imei}</div><div class="xs muted">${v.gps.mod}</div><div class="xs muted">${ic('sim','sm')} ${v.gps.sim}</div>`:'<div class="mt-s muted">Sin GPS</div>'}</div>
+      <div class="box"><div class="k">Último reporte</div><div class="mt-s">${repBadge(v)}</div><button class="btn sm mt-s">${ic('check','sm')} Reportó hoy</button></div>
+      <div class="box"><div class="k">Cobro</div><div class="b mt-s">${v.cuota?$(v.cuota)+' al mes':'Sin cuota'}</div>${v.debe?`<div class="xs" style="color:var(--danger)">Debe ${v.debe.join(' y ')}</div><button class="btn sm p mt-s">${ic('wallet','sm')} Registrar pago</button>`:'<div class="xs" style="color:var(--ok)">Al corriente</div>'}</div>
+    </div>
+    <div class="k mt">Historial del GPS en esta unidad</div><div class="mt-s">${timeline(v.hist)}</div>
+    <div class="row wrapf mt"><button class="btn sm">${ic('swap','sm')} Cambiar GPS</button><button class="btn sm">${ic('pencil','sm')} Editar unidad</button></div>
+  </div>`;
+}
+function expB(m){
+  const v = VEH.find(x=>x.id===S.selB);
+  const lista = `<div class="card lista-u" style="overflow:hidden"><div style="padding:10px"><div class="search" style="height:34px">${ic('search','sm')}<input placeholder="Buscar placas"></div></div>
+    ${VEH.map(x=>`<button class="${!m&&x.id===S.selB?'on':''}" data-a="selB" data-v="${x.id}"><div class="row between"><span class="placa">${x.pl}</span>${repBadge(x)}</div>
+      <div class="xs muted mt-s">${x.veh} · ${x.gps?x.gps.mod:'sin GPS'}</div></button>`).join('')}</div>`;
+  const extra = `<button class="btn sm" data-a="hoja" data-v="pagos">${ic('wallet','sm')} Pagos</button><button class="btn sm" data-a="hoja" data-v="personales">${ic('idc','sm')} Datos personales</button>`;
+  let cuerpo;
+  if (m) cuerpo = S.movilDet ? fichaUnidad(v,m) : `${stats()}<div class="mt">${lista}</div>`;
+  else cuerpo = `${stats()}<div style="display:grid;grid-template-columns:300px 1fr;gap:14px" class="mt">${lista}${fichaUnidad(v,m)}</div>`;
+  const hoja = S.hoja ? `<div class="velo" data-a="hoja" data-v=""><div class="hoja" data-stop="1">
+      <div class="row between"><h3 style="margin:0">${S.hoja==='pagos'?'Pagos':'Datos personales'}</h3><button class="btn ic ghost" data-a="hoja" data-v="">${ic('x')}</button></div>
+      <div class="mt">${S.hoja==='pagos'?pagos(true):datosPersonales(true)}</div></div></div>` : '';
+  return `${m&&S.movilDet?'':cabecera(m, extra)}${cuerpo}${hoja}`;
+}
+
+/* ===================== Expediente · C ===================== */
+function expC(m){
+  const tab = S.expTab==='unidades'?'resumen':S.expTab;
+  const atender = [
+    {v:VEH[7], tipo:'bad', motivo:'Sin reportar hace 12 días', acc:['Reportó hoy','Abrir mantenimiento']},
+    {v:VEH[2], tipo:'bad', motivo:'Sin reportar hace 9 días y debe nov y dic ($700)', acc:['Registrar pago','Reportó hoy']},
+    {v:VEH[5], tipo:'w', motivo:'Sin GPS: su equipo se pasó a DPR-119-C y está en taller', acc:['Asignar GPS']},
+    {v:VEH[6], tipo:'g', motivo:'Nadie ha revisado si reporta', acc:['Reportó hoy']},
+  ];
+  const bien = VEH.filter(v=>!atender.some(a=>a.v.id===v.id));
+  let cuerpo;
+  if (tab==='resumen'){
+    cuerpo = `<div class="row between mt"><h3 style="margin:0;font-size:15px">${ic('alert','sm')} Atender hoy (${atender.length})</h3></div>
+      <div style="display:grid;grid-template-columns:${m?'1fr':'1fr 1fr'};gap:10px" class="mt-s">
+      ${atender.map(a=>`<div class="card alerta ${a.tipo==='bad'?'':a.tipo}"><div class="row between"><span class="placa">${a.v.pl}</span><span class="small muted">${a.v.veh}</span></div>
+        <div class="small b mt-s">${a.motivo}</div>
+        <div class="xs muted">${a.v.gps?`GPS ${a.v.gps.mod} ··${a.v.gps.imei.slice(-4)}`:'Sin equipo'}</div>
+        <div class="row wrapf mt-s">${a.acc.map((t,i)=>`<button class="btn sm ${i===0?'p':''}">${t}</button>`).join('')}<button class="btn sm ghost" data-a="abrir" data-v="${a.v.id}">${ic('history','sm')} Historial</button></div>
+        ${S.abierta===a.v.id?`<div class="mt-s">${timeline(a.v.hist)}</div>`:''}</div>`).join('')}
+      </div>
+      <button class="btn mt" style="width:100%;justify-content:space-between" data-a="verBien">${ic('check','sm')} Funcionando bien (${bien.length}) ${ic(S.verBien?'down':'right','sm')}</button>
+      ${S.verBien?`<div class="card mt-s">${bien.map(v=>`<div class="ucard row between wrapf"><span><span class="placa">${v.pl}</span> <span class="small">${v.veh}</span></span><span class="row">${repBadge(v)}<button class="btn sm ghost" data-a="abrir" data-v="${v.id}">${ic('history','sm')}</button></span>
+        ${S.abierta===v.id?`<div style="width:100%" class="mt-s">${timeline(v.hist)}</div>`:''}</div>`).join('')}</div>`:''}`;
+  } else if (tab==='pagos') cuerpo = `<div class="mt">${pagos(m)}</div>`;
+  else cuerpo = `<div class="mt">${datosPersonales(m)}</div>`;
+  return `${cabecera(m)}
+    <div class="tabs mt">
+      <button class="${tab==='resumen'?'on':''}" data-a="expTab" data-v="unidades">${ic('alert','sm')} Resumen</button>
+      <button class="${tab==='pagos'?'on':''}" data-a="expTab" data-v="pagos">${ic('wallet','sm')} Pagos</button>
+      <button class="${tab==='personales'?'on':''}" data-a="expTab" data-v="personales">${ic('idc','sm')} Datos personales</button>
+    </div>${tab==='resumen'?stats():''}${cuerpo}`;
+}
+
+/* ===================== Inventario · piezas ===================== */
+const cuenta = e => GPS.filter(g=>g.est===e).length;
+function dondeEsta(g){
+  if (g.est==='INSTALADO') return `<span class="placa">${g.pl}</span> <span class="xs muted">${esc(g.cli)}</span>`;
+  if (g.est==='EN_STOCK') return `<span class="row small">${ic('pkg','sm')} Almacén</span>`;
+  if (g.est==='EN_REPARACION') return `<span class="row small">${ic('wrench','sm')} Reparación</span>`;
+  return '<span class="small muted">Dado de baja</span>';
+}
+function repG(g){ return g.est!=='INSTALADO' ? '<span class="muted">—</span>' : g.repD==null ? '<span class="badge warn">Sin revisar</span>' : g.repD>7 ? `<span class="badge bad">${g.rep}</span>` : `<span class="badge ok">${g.rep}</span>`; }
+function filtrar(){
+  const q = S.busca.trim().toLowerCase();
+  return GPS.filter(g => (S.filtro==='todos' || g.est===S.filtro || (S.filtro==='REP_BAJA' && (g.est==='EN_REPARACION'||g.est==='BAJA_DEFECTUOSO')))
+    && (!S.modelo || g.mod===S.modelo)
+    && (!q || g.imei.includes(q) || (g.pl||'').toLowerCase().includes(q) || (g.cli||'').toLowerCase().includes(q) || g.mod.toLowerCase().includes(q)));
+}
+function acciones(g, i){
+  return `<span class="rel" style="display:inline-flex;gap:4px">
+    <button class="btn sm" data-a="hist" data-v="${i}">${ic('history','sm')} Historial</button>
+    <button class="btn sm ic ghost" data-a="menu" data-v="${i}" aria-label="Más opciones">${ic('more')}</button>
+    ${S.menu===i?`<div class="menu" data-stop="1"><button>${ic('pencil','sm')} Editar</button><button>${ic('wrench','sm')} Cambiar estatus</button>${g.est==='INSTALADO'?`<button>${ic('check','sm')} Reportó hoy</button>`:''}<button class="del">${ic('trash','sm')} Eliminar</button></div>`:''}
+  </span>`;
+}
+function tablaGps(m, lista){
+  const vis = lista.slice(0, S.ver);
+  const mas = lista.length > S.ver ? `<div style="padding:10px;text-align:center"><button class="btn sm" data-a="mas">Mostrar ${Math.min(15, lista.length-S.ver)} más (${lista.length-S.ver} restantes)</button></div>` : '';
+  if (!lista.length) return `<div class="card muted" style="padding:30px;text-align:center">No hay equipos con ese filtro.</div>`;
+  if (m) return `<div class="card">${vis.map(g=>{const i=GPS.indexOf(g); return `<div class="ucard">
+      <div class="row between"><span class="mono b small">${g.imei}</span><span class="badge ${EST[g.est][1]}">${EST[g.est][0]}</span></div>
+      <div class="xs muted mt-s">${g.mod}</div><div class="row between mt-s"><span>${dondeEsta(g)}</span>${repG(g)}</div>
+      <div class="row mt-s" style="justify-content:flex-end">${acciones(g,i)}</div></div>`}).join('')}${mas}</div>`;
+  return `<div class="card" style="overflow:visible"><table><thead><tr><th>IMEI</th><th>Modelo</th><th>Estatus</th><th>Dónde está</th><th>Último reporte</th><th style="text-align:right">Acciones</th></tr></thead><tbody>
+    ${vis.map(g=>{const i=GPS.indexOf(g); return `<tr><td class="mono b">${g.imei}</td><td>${g.mod}</td><td><span class="badge ${EST[g.est][1]}">${EST[g.est][0]}</span></td><td>${dondeEsta(g)}</td><td>${repG(g)}</td><td style="text-align:right">${acciones(g,i)}</td></tr>`}).join('')}
+  </tbody></table>${mas}</div>`;
+}
+function chips(){
+  const c = [['todos','Todos',GPS.length],['EN_STOCK','En almacén',cuenta('EN_STOCK')],['INSTALADO','Instalados',cuenta('INSTALADO')],['REP_BAJA','Reparación / baja',cuenta('EN_REPARACION')+cuenta('BAJA_DEFECTUOSO')]];
+  return `<div class="row wrapf">${c.map(([v,t,n])=>`<button class="chip ${S.filtro===v?'on':''}" data-a="filtro" data-v="${v}">${t} <span class="c">${n}</span></button>`).join('')}</div>`;
+}
+function invTabs(){
+  const t = S.invTab;
+  return `<div class="tabs"><button class="${t==='gps'?'on':''}" data-a="invTab" data-v="gps">${ic('radio','sm')} GPS (${GPS.length})</button>
+    <button class="${t==='sims'?'on':''}" data-a="invTab" data-v="sims">${ic('sim','sm')} Líneas SIM</button>
+    <button class="${t==='cons'?'on':''}" data-a="invTab" data-v="cons">${ic('pkg','sm')} Consumibles</button></div>`;
+}
+function simsYCons(m){
+  if (S.invTab==='sims') return `<div class="aviso mt">Esta pestaña se queda como está hoy.</div><div class="card mt" style="overflow:auto"><table><thead><tr><th>ICCID</th><th>Compañía</th><th>Número</th><th>En la unidad</th><th>Estatus</th></tr></thead><tbody>${SIMS.map(s=>`<tr><td class="mono xs">${s[0]}</td><td>${s[1]}</td><td class="mono">${s[2]}</td><td>${s[3]==='—'?'<span class="muted">—</span>':`<span class="placa">${s[3]}</span>`}</td><td><span class="badge ${s[4]==='Activa'?'ok':''}">${s[4]}</span></td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="aviso mt">Esta pestaña se queda como está hoy.</div><div class="card mt" style="overflow:auto"><table><thead><tr><th>Artículo</th><th>Existencia</th><th>Mínimo</th><th></th></tr></thead><tbody>${CONS.map(c=>`<tr><td>${c[0]}</td><td class="b">${c[2]} ${c[1]}</td><td class="muted">${c[3]}</td><td>${c[2]<c[3]?'<span class="badge bad">Comprar</span>':'<span class="badge ok">Bien</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function botonNuevo(){ return `<button class="btn p" data-a="nuevo" data-v="1">${ic('plus','sm')} Nuevo GPS</button>`; }
+
+/* ===================== Inventario · A ===================== */
+function invA(m){
+  const enc = `<div class="row between wrapf"><div><h2 style="margin:0;font-size:${m?18:22}px">Inventario</h2><div class="small muted">Equipos GPS, líneas SIM y consumibles.</div></div>${S.invTab==='gps'?botonNuevo():''}</div>`;
+  if (S.invTab!=='gps') return `${enc}<div class="mt">${invTabs()}</div>${simsYCons(m)}`;
+  return `${enc}<div class="mt">${invTabs()}</div>
+    <div class="row wrapf mt" style="gap:10px"><div class="search" style="min-width:${m?'100%':'320px'}">${ic('search','sm')}<input id="busca" data-in="busca" value="${esc(S.busca)}" placeholder="IMEI, placas o cliente"></div></div>
+    <div class="mt-s">${chips()}</div><div class="mt">${tablaGps(m, filtrar())}</div>`;
+}
+
+/* ===================== Inventario · B ===================== */
+function invB(m){
+  const enc = `<div class="row between wrapf"><div><h2 style="margin:0;font-size:${m?18:22}px">Inventario</h2></div>${S.invTab==='gps'?botonNuevo():''}</div>`;
+  if (S.invTab!=='gps') return `${enc}<div class="mt">${invTabs()}</div>${simsYCons(m)}`;
+  const q = S.busca.trim();
+  const res = q.length>=3 ? filtrar() : [];
+  const ficha = S.fichaB!=null ? GPS[S.fichaB] : (res.length===1 ? res[0] : null);
+  return `${enc}<div class="mt">${invTabs()}</div>
+    <div class="scan mt"><div class="k" style="color:var(--primary)">${ic('scan','sm')} Escanee con la pistola o escriba</div>
+      <div class="search mt-s">${ic('search')}<input id="busca" data-in="buscaB" value="${esc(q)}" placeholder="IMEI, placas o cliente"><button class="btn sm ghost">${ic('cam','sm')}${m?'':' Cámara'}</button></div>
+      <div class="xs muted mt-s">Pruebe escribiendo <b class="mono">185523</b>, <b class="mono">DPR-118</b> o <b>Gasera</b>.</div></div>
+    ${ficha?`<div class="card mt" style="padding:16px"><div class="row between wrapf"><div><div class="mono b" style="font-size:16px">${ficha.imei}</div><div class="small muted">${ficha.mod}${ficha.sim?' · '+ficha.sim:''}</div></div><span class="badge ${EST[ficha.est][1]}">${EST[ficha.est][0]}</span></div>
+      <div style="display:grid;grid-template-columns:${m?'1fr':'1fr 1fr'};gap:14px" class="mt">
+        <div class="box"><div class="k">Dónde está</div><div class="mt-s">${dondeEsta(ficha)}</div><div class="mt-s">${repG(ficha)}</div>
+          <div class="row wrapf mt"><button class="btn sm">${ic('pencil','sm')} Editar</button><button class="btn sm">${ic('wrench','sm')} Cambiar estatus</button></div></div>
+        <div><div class="k">Historial</div><div class="mt-s">${timeline(ficha.hist)}</div></div>
+      </div></div>`
+    : res.length>1 ? `<div class="mt small muted">${res.length} coincidencias; toque una:</div><div class="card mt-s">${res.slice(0,8).map(g=>`<button class="ucard row between" style="width:100%;border:0;background:#fff;text-align:left" data-a="fichaB" data-v="${GPS.indexOf(g)}"><span class="mono b small">${g.imei}</span><span>${dondeEsta(g)}</span></button>`).join('')}</div>`
+    : `<div class="grid4 mt" style="grid-template-columns:repeat(${m?2:4},1fr)">
+        ${[['En almacén','EN_STOCK','ok'],['Instalados','INSTALADO','blue'],['En reparación','EN_REPARACION','warn'],['Baja','BAJA_DEFECTUOSO','bad']].map(([t,e])=>`<div class="card stat"><div class="k">${t}</div><div class="n">${cuenta(e)}</div></div>`).join('')}</div>
+       <div class="row between mt"><div class="k">Últimos movimientos</div></div><div class="mt-s">${tablaGps(m, GPS.slice(0,6))}</div>`}`;
+}
+
+/* ===================== Inventario · C ===================== */
+function invC(m){
+  const enc = `<div class="row between wrapf"><div><h2 style="margin:0;font-size:${m?18:22}px">Inventario</h2><div class="small muted">Existencias por modelo</div></div>${S.invTab==='gps'?botonNuevo():''}</div>`;
+  if (S.invTab!=='gps') return `${enc}<div class="mt">${invTabs()}</div>${simsYCons(m)}`;
+  const tarjetas = MODELOS.map(md=>{
+    const de = GPS.filter(g=>g.mod===md.n); const st = de.filter(g=>g.est==='EN_STOCK').length, ins = de.filter(g=>g.est==='INSTALADO').length, rp = de.length-st-ins;
+    const pct = x => (x/de.length*100).toFixed(1)+'%';
+    return `<button class="modelo ${S.modelo===md.n?'on':''}" data-a="modelo" data-v="${md.n}">
+      <div class="b small">${md.n}</div><div class="row" style="align-items:baseline;gap:6px;margin-top:4px"><span style="font-size:24px;font-weight:800">${st}</span><span class="small muted">en almacén</span></div>
+      <div class="xs muted">${ins} instalados · ${rp} reparación/baja</div>
+      <div class="barra"><i style="width:${pct(st)};background:var(--ok)"></i><i style="width:${pct(ins)};background:#0284C7"></i><i style="width:${pct(rp)};background:#D97706"></i></div>
+      ${st<6?'<div class="badge bad mt-s">Quedan pocos</div>':''}</button>`;
+  }).join('');
+  return `${enc}<div class="mt">${invTabs()}</div>
+    <div style="display:grid;grid-template-columns:repeat(${m?2:5},1fr);gap:10px" class="mt">${tarjetas}</div>
+    <div class="row between wrapf mt"><div class="b">${S.modelo?`${S.modelo} <button class="btn sm ghost" data-a="modelo" data-v="">${ic('x','sm')} Ver todos</button>`:'Todos los modelos'}</div>
+      <div class="search" style="max-width:${m?'100%':'320px'}">${ic('search','sm')}<input id="busca" data-in="busca" value="${esc(S.busca)}" placeholder="IMEI, placas o cliente"></div></div>
+    <div class="mt-s">${chips()}</div><div class="mt">${tablaGps(m, filtrar())}</div>`;
+}
+
+/* ===================== Diálogos de inventario ===================== */
+function dlgHist(){
+  if (S.hist==null) return '';
+  const g = GPS[S.hist];
+  return `<div class="velo centro" data-a="hist" data-v=""><div class="dlg" data-stop="1">
+    <div class="row between"><div class="row">${ic('history','lg')}<div><div class="b">Historial del GPS</div><div class="xs muted"><span class="mono">${g.imei}</span> · ${g.mod}</div></div></div><button class="btn ic ghost" data-a="hist" data-v="">${ic('x')}</button></div>
+    <div class="box mt"><div class="k">Dónde está hoy</div><div class="mt-s">${dondeEsta(g)}</div></div>
+    <div class="k mt">En qué carros ha estado</div><div class="mt-s">${timeline(g.hist)}</div>
+    <div class="xs muted">No es el recorrido en el mapa: eso vive en la plataforma de rastreo.</div></div></div>`;
+}
+function dlgNuevo(){
+  if (!S.nuevo) return '';
+  return `<div class="velo centro" data-a="nuevo" data-v=""><div class="dlg" data-stop="1">
+    <div class="row between"><div class="b" style="font-size:16px">Nuevo GPS</div><button class="btn ic ghost" data-a="nuevo" data-v="">${ic('x')}</button></div>
+    <div class="fld"><label>IMEI · escanee con la pistola o escriba</label><div class="row"><input id="imeiNuevo" data-in="imeiNuevo" value="${esc(S.imeiNuevo)}" class="mono" inputmode="numeric" maxlength="15" placeholder="15 dígitos" style="flex:1"><button class="btn" style="height:40px">${ic('cam','sm')}</button></div>${S.err?`<div class="err">${S.err}</div>`:''}</div>
+    <div class="fld"><label>Modelo</label><select>${MODELOS.map(m=>`<option>${m.n}</option>`).join('')}</select></div>
+    <div class="fld"><label>Línea SIM (opcional)</label><select><option>Sin línea por ahora</option>${SIMS.filter(s=>s[4]==='Libre').map(s=>`<option>${s[1]} ${s[2]}</option>`).join('')}</select></div>
+    ${S.tanda.length?`<div class="box mt"><div class="k" style="color:var(--ok)">${ic('check','sm')} Registrados en esta tanda: ${S.tanda.length}</div><div class="mono xs mt-s">${S.tanda.join(' · ')}</div><div class="xs muted mt-s">El modelo y la línea se quedan iguales para el siguiente; solo escanee.</div></div>`:''}
+    <div class="row wrapf mt" style="justify-content:flex-end"><button class="btn" data-a="nuevo" data-v="">Terminar</button><button class="btn" data-a="guardar" data-v="1">Guardar</button><button class="btn p" data-a="guardar" data-v="otro">${ic('plus','sm')} Guardar y registrar otro</button></div>
+  </div></div>`;
+}
+
+/* ===================== Armado de la pantalla ===================== */
+function contenido(m){
+  const o = S.op[S.pant];
+  if (S.pant==='exp') return ({A:expA,B:expB,C:expC})[o](m);
+  return ({A:invA,B:invB,C:invC})[o](m) + dlgHist() + dlgNuevo();
+}
+function pintar(){
+  pintarCtl();
+  const m = S.disp==='cel';
+  const activo = S.pant==='exp' ? 'Clientes' : 'Inventario';
+  const nav = [['dash','Dashboard'],['users','Clientes'],['car','Vehículos'],['map','Mapa de flota'],['radio','Inventario']];
+  const nav2 = [['wrench','Mantenimientos'],['chart','Reportes'],['wallet','Finanzas']];
+  const ruta = S.pant==='exp' ? `Clientes <span style="margin:0 6px">/</span> <b style="color:var(--fg)">${CLIENTE.empresa}</b>` : '<b style="color:var(--fg)">Inventario</b>';
+  const foco = document.activeElement && document.activeElement.id;
+  let html;
+  if (m) {
+    html = `<div class="marco-cel is-m"><div class="cel-top">${ic('menu')}<span style="flex:1">${S.pant==='exp'?'Cliente':'Inventario'}</span><span class="logo" style="padding:0"><b>K</b></span></div>
+      <div class="cel-body">${contenido(true)}</div>
+      <div class="cel-nav">${[['dash','Inicio'],['users','Clientes'],['car','Vehículos'],['radio','Inventario'],['menu','Más']].map(([i,t])=>`<span class="${t===activo?'on':''}">${ic(i)}${t}</span>`).join('')}</div></div>`;
+  } else {
+    html = `<div class="marco-pc" id="pc"><div class="app"><aside class="sb"><div class="logo"><b>K</b> KOTAN Fleet</div>
+      <div class="sec">Operación</div>${nav.map(([i,t])=>`<a class="${t===activo?'on':''}">${ic(i)} ${t}</a>`).join('')}
+      <div class="sec">Gestión</div>${nav2.map(([i,t])=>`<a>${ic(i)} ${t}</a>`).join('')}</aside>
+      <div class="main"><div class="topbar"><span>${ruta}</span><span class="row"><span class="small">Atención · Ana Torres</span><span class="av">AT</span></span></div>
+      <div class="content rel">${contenido(false)}</div></div></div></div>`;
+  }
+  const esc_ = document.getElementById('escenario'); esc_.innerHTML = html;
+  ajustar();
+  if (foco) { const el = document.getElementById(foco); if (el) { el.focus(); const n = el.value.length; try{ el.setSelectionRange(n,n);}catch(e){} } }
+}
+function ajustar(){
+  const pc = document.getElementById('pc'); if (!pc) return;
+  const ancho = document.getElementById('escenario').clientWidth;
+  pc.style.zoom = Math.min(1, ancho/1200);
+}
+window.addEventListener('resize', ajustar);
+
+/* ===================== Clics y teclado ===================== */
+document.addEventListener('click', e => {
+  const stop = e.target.closest('[data-stop]');
+  const t = e.target.closest('[data-a]');
+  if (!t) { if (S.menu!=null) set({menu:null}); return; }
+  if (stop && !stop.contains(t)) return;
+  if (stop && t.classList.contains('velo')) return;
+  const a = t.dataset.a, v = t.dataset.v;
+  switch (a) {
+    case 'pant': return set({pant:v, menu:null, hist:null, nuevo:false, hoja:null});
+    case 'op': S.op[S.pant]=v; return set({abierta:null, hoja:null, movilDet:false, busca:'', filtro:'todos', modelo:null, fichaB:null, ver:15, menu:null});
+    case 'disp': return set({disp:v, menu:null});
+    case 'expTab': return set({expTab:v, abierta:null});
+    case 'abrir': return set({abierta: S.abierta===v?null:v});
+    case 'selB': return set({selB:v, movilDet:true});
+    case 'movilDet': return set({movilDet: v==='1'});
+    case 'hoja': return set({hoja: v||null});
+    case 'verBien': return set({verBien: !S.verBien});
+    case 'invTab': return set({invTab:v, menu:null});
+    case 'filtro': return set({filtro:v, ver:15});
+    case 'mas': return set({ver:S.ver+15});
+    case 'modelo': return set({modelo: v||null, ver:15});
+    case 'menu': return set({menu: S.menu===+v?null:+v});
+    case 'hist': return set({hist: v===''?null:+v, menu:null});
+    case 'fichaB': return set({fichaB:+v});
+    case 'nuevo': return set({nuevo: !!v, tanda: v?S.tanda:[], err:'', imeiNuevo:''});
+    case 'guardar': {
+      const im = S.imeiNuevo.trim();
+      if (!/^\d{15}$/.test(im)) return set({err:'El IMEI lleva 15 dígitos.'});
+      const ya = GPS.find(g=>g.imei===im) || (S.tanda.includes(im) && {});
+      if (ya) return set({err: ya.imei ? `Ese IMEI ya está registrado (${EST[ya.est][0]}${ya.pl?' en '+ya.pl:''}).` : 'Ya lo registró en esta tanda.'});
+      const tanda = [...S.tanda, im];
+      if (v==='otro') { set({tanda, imeiNuevo:'', err:''}); document.getElementById('imeiNuevo')?.focus(); return; }
+      return set({nuevo:false, tanda:[], imeiNuevo:'', err:''});
+    }
+  }
+});
+document.addEventListener('input', e => {
+  const k = e.target.dataset.in; if (!k) return;
+  if (k==='busca') set({busca:e.target.value, ver:15});
+  if (k==='buscaB') set({busca:e.target.value, fichaB:null});
+  if (k==='imeiNuevo') { S.imeiNuevo = e.target.value.replace(/\D/g,''); S.err=''; }
+});
+pintar();
+</script>
+</body>
+</html>
