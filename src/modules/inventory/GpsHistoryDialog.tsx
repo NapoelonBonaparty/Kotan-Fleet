@@ -20,10 +20,12 @@ export function GpsHistoryDialog({ open, onOpenChange, gps }: GpsHistoryDialogPr
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [cargando, setCargando] = useState(true);
+  const [fallo, setFallo] = useState(false);
 
   useEffect(() => {
     if (!open || !gps) return;
     setCargando(true);
+    setFallo(false);
 
     const unsubHistorial = subscribeHistorialGps(
       gps.id,
@@ -33,6 +35,7 @@ export function GpsHistoryDialog({ open, onOpenChange, gps }: GpsHistoryDialogPr
       },
       (error) => {
         console.error(error);
+        setFallo(true);
         setCargando(false);
       }
     );
@@ -70,7 +73,14 @@ export function GpsHistoryDialog({ open, onOpenChange, gps }: GpsHistoryDialogPr
         </DialogHeader>
 
         <div className="max-h-[380px] overflow-y-auto pr-1">
-          <LineaTiempoGps eventos={historial} cargando={cargando} vehiculosPorId={vehiculosPorId} usuariosPorId={usuariosPorId} />
+          <LineaTiempoGps
+            eventos={historial}
+            cargando={cargando}
+            fallo={fallo}
+            vehiculosPorId={vehiculosPorId}
+            usuariosPorId={usuariosPorId}
+            vacio="Este equipo no tiene movimientos anotados: se dio de alta antes de que existiera la bitácora."
+          />
         </div>
 
         <DialogFooter>

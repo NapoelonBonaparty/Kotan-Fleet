@@ -1,23 +1,31 @@
-import { ArrowRightLeft, CheckCircle2, Radio, Trash2, Wrench } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { CargandoKotan } from "@/components/common/CargandoKotan";
-import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+import type { DispositivoGps, HistorialGpsTraspaso, TipoEventoGPS, Usuario, Vehiculo } from "@/types";
 import { formatFechaHora } from "@/utils/format";
-import { TIPO_EVENTO_GPS_LABELS, type HistorialGpsTraspaso, type TipoEventoGPS, type Usuario, type Vehiculo } from "@/types";
+import { describirEvento, motivoLegible } from "@/utils/historialGps";
 
-const EVENTO_CONFIG: Record<TipoEventoGPS, { icon: React.ComponentType<{ className?: string }>; variant: "success" | "secondary" | "warning" | "destructive" | "default" }> = {
-  ALTA_INVENTARIO: { icon: CheckCircle2, variant: "success" },
-  INSTALACION: { icon: Radio, variant: "default" },
-  CAMBIO_GPS_DESMONTE: { icon: Wrench, variant: "warning" },
-  TRASPASO_VEHICULO: { icon: ArrowRightLeft, variant: "secondary" },
-  BAJA: { icon: Trash2, variant: "destructive" },
+/** El color del punto distingue el tipo de movimiento; el texto lo dice con palabras. */
+const PUNTO: Partial<Record<TipoEventoGPS, string>> = {
+  CAMBIO_GPS_DESMONTE: "border-amber-600",
+  TRASPASO_VEHICULO: "border-sky-600",
+  BAJA: "border-destructive",
 };
 
 interface LineaTiempoGpsProps {
   eventos: HistorialGpsTraspaso[];
   cargando: boolean;
+  /** La consulta falló: se dice. «No hay movimientos» sería afirmar algo que no se sabe. */
+  fallo?: boolean;
   vehiculosPorId: Map<string, Vehiculo>;
   usuariosPorId: Map<string, Usuario>;
+  dispositivosPorId?: Map<string, DispositivoGps>;
+  /** Contar la historia desde esta unidad («su GPS se pasó a…») y no desde el equipo. */
+  unidadId?: string;
+  /** Qué decir cuando no hay ni un movimiento. */
+  vacio: ReactNode;
 }
 
 /**
@@ -27,76 +35,62 @@ interface LineaTiempoGpsProps {
  * Solo pinta: quien la usa decide de dónde salen los eventos. Así sirve igual para el historial de
  * un equipo (Inventario) que para el de una unidad (expediente del cliente).
  */
-export function LineaTiempoGps({ eventos, cargando, vehiculosPorId, usuariosPorId }: LineaTiempoGpsProps) {
+export function LineaTiempoGps({
+  eventos,
+  cargando,
+  fallo,
+  vehiculosPorId,
+  usuariosPorId,
+  dispositivosPorId,
+  unidadId,
+  vacio,
+}: LineaTiempoGpsProps) {
+  if (fallo) {
+    return (
+      <p role="alert" className="flex items-start gap-2 py-3 text-xs text-destructive">
+        <AlertTriangle className="h-4 w-4 shrink-0" />
+        No se pudo cargar el historial. Revisa tu internet y vuelve a abrirlo.
+      </p>
+    );
+  }
+  if (cargando) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-2 py-8 text-muted-foreground">
+        <CargandoKotan />
+        <p className="text-sm">Cargando historial…</p>
+      </div>
+    );
+  }
+  if (eventos.length === 0) return <div className="py-3 text-xs leading-relaxed text-muted-foreground">{vacio}</div>;
+
   return (
-    <>
-      {cargando ? (
-        <div className="flex flex-col items-center justify-center py-12 text-muted-foreground gap-2">
-          <CargandoKotan />
-          <p className="text-sm">Cargando bitácora del equipo...</p>
-        </div>
-      ) : eventos.length === 0 ? (
-        <div className="py-12 text-center text-sm text-muted-foreground">
-          No hay movimientos registrados para este dispositivo GPS.
-        </div>
-      ) : (
-        <div className="relative border-l-2 border-muted ml-4 pl-4 space-y-6 my-2">
-          {eventos.map((ev) => {
-            const config = EVENTO_CONFIG[ev.tipoEvento] ?? { icon: Radio, variant: "secondary" };
-            const IconComponent = config.icon;
-            const vehiculoNuevo = ev.vehiculoNuevoId ? vehiculosPorId.get(ev.vehiculoNuevoId) : null;
-            const vehiculoAnterior = ev.vehiculoAnteriorId ? vehiculosPorId.get(ev.vehiculoAnteriorId) : null;
-            const tecnico = ev.tecnicoId ? usuariosPorId.get(ev.tecnicoId) : null;
-
-            return (
-              <div key={ev.id} className="relative group">
-                <div className="absolute -left-[25px] top-0 flex h-5 w-5 items-center justify-center rounded-full bg-background border ring-2 ring-primary/20">
-                  <IconComponent className="h-3 w-3 text-primary" />
-                </div>
-                <div className="rounded-lg border bg-card/60 p-3 space-y-1.5 shadow-sm">
-                  <div className="flex items-center justify-between gap-2">
-                    <Badge variant={config.variant} className="text-xs">
-                      {TIPO_EVENTO_GPS_LABELS[ev.tipoEvento] ?? ev.tipoEvento}
-                    </Badge>
-                    <span className="text-xs text-muted-foreground">{formatFechaHora(ev.fechaEvento)}</span>
-                  </div>
-
-                  {vehiculoNuevo && (
-                    <p className="text-xs text-foreground">
-                      <span className="font-semibold">Vehículo asignado:</span>{" "}
-                      <span className="font-mono bg-muted px-1 py-0.5 rounded text-[11px] font-bold">
-                        {vehiculoNuevo.placas}
-                      </span>{" "}
-                      ({vehiculoNuevo.marca} {vehiculoNuevo.modelo})
-                    </p>
-                  )}
-
-                  {vehiculoAnterior && !vehiculoNuevo && (
-                    <p className="text-xs text-foreground">
-                      <span className="font-semibold">Desmontado de:</span>{" "}
-                      <span className="font-mono bg-muted px-1 py-0.5 rounded text-[11px]">
-                        {vehiculoAnterior.placas}
-                      </span>
-                    </p>
-                  )}
-
-                  {ev.motivo && (
-                    <p className="text-xs text-muted-foreground italic">
-                      "{ev.motivo}"
-                    </p>
-                  )}
-
-                  {tecnico && (
-                    <p className="text-[11px] text-muted-foreground pt-1 border-t border-border/40">
-                      Registrado por: <span className="font-medium text-foreground">{tecnico.nombre}</span>
-                    </p>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </>
+    <ol className="ml-1.5 space-y-3.5 border-l-2 border-border pl-4" data-linea-tiempo="">
+      {eventos.map((ev) => {
+        const unidad = ev.vehiculoNuevoId && ev.vehiculoNuevoId !== unidadId ? vehiculosPorId.get(ev.vehiculoNuevoId) : null;
+        const quien = ev.tecnicoId ? usuariosPorId.get(ev.tecnicoId)?.nombre : null;
+        return (
+          <li key={ev.id} className="relative">
+            <span
+              aria-hidden
+              className={cn("absolute -left-[23px] top-1 h-3 w-3 rounded-full border-2 bg-background", PUNTO[ev.tipoEvento] ?? "border-primary")}
+            />
+            <p className="text-[13px] font-semibold leading-snug text-foreground">
+              {describirEvento(ev, { vehiculosPorId, dispositivosPorId, unidadId })}
+              {unidad && (
+                <span className="font-normal text-muted-foreground">
+                  {" "}
+                  · {unidad.marca} {unidad.modelo}
+                </span>
+              )}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {formatFechaHora(ev.fechaEvento)}
+              {quien && ` · ${quien}`}
+            </p>
+            {ev.motivo && <p className="text-xs italic text-muted-foreground">«{motivoLegible(ev.motivo)}»</p>}
+          </li>
+        );
+      })}
+    </ol>
   );
 }

@@ -163,3 +163,27 @@ export function calcularSinMonitoreo(
     conFechaCapturada,
   };
 }
+
+/** A partir de más de estos días sin reporte, la pantalla lo marca en rojo. */
+export const DIAS_SIN_REPORTAR = 7;
+
+export interface UltimoReporte {
+  /** `null` = nadie lo ha revisado nunca, que NO es lo mismo que «dejó de reportar». */
+  dias: number | null;
+  texto: string;
+  tono: "bien" | "mal" | "pendiente";
+}
+
+/**
+ * «Hoy», «Ayer», «Hace 9 días» o «Sin revisar», a partir de lo que alguien CAPTURÓ con «Reportó hoy».
+ * Cuenta días de calendario y no bloques de 24 horas: lo marcado ayer a las 8 de la noche es «ayer»
+ * aunque hoy a las 9 de la mañana solo hayan pasado 13 horas.
+ */
+export function ultimoReporte(gps: Pick<DispositivoGps, "ultimaComunicacion">, ahora: number): UltimoReporte {
+  if (!gps.ultimaComunicacion) return { dias: null, texto: "Sin revisar", tono: "pendiente" };
+  const medianoche = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
+  // `round` y no `floor`: los días del cambio de horario duran 23 o 25 horas.
+  const dias = Math.max(0, Math.round((medianoche(ahora) - medianoche(gps.ultimaComunicacion.toMillis())) / DIA_MS));
+  const texto = dias === 0 ? "Hoy" : dias === 1 ? "Ayer" : `Hace ${dias} días`;
+  return { dias, texto, tono: dias > DIAS_SIN_REPORTAR ? "mal" : "bien" };
+}

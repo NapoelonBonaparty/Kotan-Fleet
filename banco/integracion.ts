@@ -6,6 +6,7 @@
  * Firestore cuesta cada pantalla (que es la promesa del paso 53).
  */
 import { contador, _limpiar, _contar, _sembrar, _volcado, Timestamp } from "./firestore-falso";
+import { comprobarHistorial } from "./comprobar-historial";
 import { sembrarTodo, PERIODO_HOY, USUARIOS, mesHace } from "./siembra";
 
 import { subscribeClientes } from "@/services/clienteService";
@@ -332,6 +333,9 @@ async function principal() {
   console.log(`   ${"TOTAL DEL DÍA (todos en frío)".padEnd(20)} ${String(totalDia).padStart(6)} lecturas de 50,000`);
   console.log(`   ${"".padEnd(20)} ${String(Math.round((totalDia / 50000) * 100)).padStart(6)}% del límite Spark`);
   ok("un día de 10 personas cabe MUY holgado en el plan gratis", totalDia < 50000 * 0.25, `usó ${totalDia}`);
+
+  seccion("⑪ EL HISTORIAL DEL GPS, DESDE EL EQUIPO Y DESDE LA UNIDAD");
+  await comprobarHistorial(ok);
 
   // ── veredicto ────────────────────────────────────────────────────────────────────────────────
   console.log(`\n${"═".repeat(60)}`);
