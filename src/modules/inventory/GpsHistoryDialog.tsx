@@ -76,7 +76,7 @@ function Historial({ gps, datos, onCerrar }: { gps: DispositivoGps; datos: Inven
             usuariosPorId={datos.usuariosPorId}
             vacio={
               <>
-                Este equipo no tiene movimientos anotados: entró por alta masiva o antes de que existiera la bitácora.
+                Este equipo no tiene movimientos anotados: se dio de alta cuando el sistema todavía no los guardaba.
                 {gps.vehiculoId && gps.fechaInstalacion && ` Está instalado donde se ve arriba desde el ${formatFecha(gps.fechaInstalacion)}.`}
               </>
             }
