@@ -56,3 +56,19 @@ construyen.
 **Cómo se comprueba al final:** `npm run build` + `npm run lint` (el proyecto no tiene
 `verificar`), el banco (`banco/`) y el emulador, con clics en computadora y en celular.
 **Cómo se regresa:** `git revert` del commit de la entrega; no se tocan datos ni reglas.
+
+## Lo que cambió al construir (2026-12-22)
+- **La línea SIM no se queda puesta** en «Guardar y registrar otro». La hoja decía que sí, pero un chip
+  va en un solo GPS: regresa a «Sin chip» y lo avisa. La marca y el modelo sí se quedan.
+- El primer disparo de la pistola sin modelo escrito no guarda: pasa el cursor a «Modelo».
+- Número de serie y técnico quedaron en «Más datos (opcional)».
+- Línea, serie y fecha de ingreso salieron de la lista; se ven al abrir «Historial» y al editar. La
+  línea y la serie se pueden seguir buscando.
+- Hay dos commits de pura preparación (mover código, sin cambiar nada): `eb84bee` y `33826d7`.
+- **Regresar:** las entregas 2, 3 y 4 se probaron regresándolas solas. La 1 (`2e69c09`) es la base de
+  la 2 y la 4: se regresa al último.
+
+## Ideas que salieron y NO se construyeron
+- «Reportó hoy» para varios equipos a la vez.
+- Que el Dashboard y los reportes también digan «En almacén» en vez de «En stock».
+- En celular, el botón «Nuevo GPS» al lado del título y no debajo (es la cabecera de todas las pantallas).

@@ -114,9 +114,9 @@ erDiagram
 Las pistolas de códigos de barras (USB o Bluetooth) funcionan bajo el protocolo HID (Human
 Interface Device): emulan la pulsación de un teclado a velocidad ultra rápida terminando con Enter.
 
-- **Input con autofoco** (`QuickScanBar`): campo de texto siempre enfocado; la pistola "escribe" el
-  código y presiona Enter. También sirve como respaldo de captura manual. Implementado en
-  `src/components/scanner/QuickScanBar.tsx`, usado en el módulo de Inventario.
+- **Input con autofoco**: el campo IMEI de «Nuevo GPS» (`GpsFormDialog`) recibe el foco al abrir y
+  después de cada equipo guardado; la pistola "escribe" el código y su Enter guarda y deja listo el
+  siguiente. También sirve para capturar a mano.
 - **Listener global** (`useBarcodeScanner`): detecta ráfagas de caracteres (menos de ~40ms entre
   teclas) en cualquier parte de la página, sin necesidad de que un campo tenga foco. Pensado para
   flujos como "escanear un GPS para vincularlo" sin tener que dar clic primero. Implementado en
@@ -141,8 +141,8 @@ Interface Device): emulan la pulsación de un teclado a velocidad ultra rápida 
 - **Backend as a Service:** Firebase SDK v12 (modular) — Authentication (Email/Password + rol en
   Firestore), Cloud Firestore (también guarda las evidencias fotográficas, como data URL
   comprimida — no se usa Storage, ver 9.3), Hosting.
-- **Escaneo y exportación:** `html5-qrcode` (cámara), hook propio `useBarcodeScanner` + componente
-  `QuickScanBar` (pistola HID), `jspdf` + `jspdf-autotable` y `xlsx` para reportes, `date-fns` para
+- **Escaneo y exportación:** `html5-qrcode` (cámara), hook propio `useBarcodeScanner`
+  (pistola HID), `jspdf` + `jspdf-autotable` y `xlsx` para reportes, `date-fns` para
   fechas en español.
 - **Google Maps Platform / Cloud Vision:** API key de GCP en `VITE_GOOGLE_MAPS_API_KEY` (Cloud
   Vision, Geocoding, Maps JavaScript, Places, Places (New)). En uso: Maps JS + Geocoding para el
@@ -167,7 +167,7 @@ src/
 ├── assets/            # Logos de KOTAN, etc.
 ├── components/
 │   ├── ui/             # Primitivos estilo shadcn (Button, Input, Card, Table, Sheet…)
-│   ├── scanner/         # QuickScanBar
+│   ├── scanner/         # CamaraEscaner
 │   └── layout/          # Sidebar, Navbar, AppLayout, PageContainer, ComingSoon, ProtectedRoute
 ├── context/            # AuthContext (Auth + perfil de Firestore en tiempo real)
 ├── hooks/              # useBarcodeScanner (útiles pendientes: useFirestoreQuery, usePagination)
@@ -2851,6 +2851,8 @@ partir de lo ya capturado.
 
 ### Añadido: la pistola en consumibles, y qué es «Alta masiva»
 
+> «Alta masiva» se retiró en el paso 66 (sección 9.62); aquí queda por qué existió.
+
 **Láser ≠ QR.** Una pistola láser barre una línea y solo lee códigos de **una dimensión**. Un QR es
 una matriz de dos: hay que fotografiarlo entero, y eso lo hace un **imager 2D**. Importa aquí porque
 en la etiqueta Teltonika del paso 31 **el IMEI está en QR y no hay ningún código 1D**: con una láser
@@ -5037,3 +5039,28 @@ salieron tres guiones que fallaban desde antes de este cambio:
 `tsc` limpio, `build` ✓, `oxlint` sin novedades en el archivo tocado, y la batería completa en
 verde: filtro-tipo 12/12, filtros, filtros-móvil, coherencia, vehículos, panel, usuarios, login y
 `recorrer` (cero errores de consola, cero pantallas en blanco).
+
+## 9.62 · Expediente con el negocio primero e inventario simple (Paso 66)
+
+**Qué pidió Kotan tras la demostración (2026-12-21).** Que el expediente abra en los vehículos y su
+GPS, con los datos personales aparte; que desaparezca «Alta masiva»; y poder ver en qué carros ha
+estado cada GPS. La hoja y las maquetas están en `encargos/2026-12-21-expediente-inventario/`.
+
+**Expediente** (`modules/clients/expediente/`). Tres pestañas: Unidades y GPS, Pagos, Datos personales.
+El historial de una unidad es el del GPS que trae; sin GPS, los eventos donde aparece esa unidad.
+
+**Alta de GPS** (`modules/inventory/alta-gps/`). «Guardar y registrar otro» deja marca y modelo. **La
+línea SIM no se queda**: un chip va en un solo equipo. El alta y su evento de bitácora van en un mismo
+`writeBatch`; la alta masiva no escribía evento, y por eso hay equipos sin historia. Sin señal,
+Firestore ni termina ni falla una escritura: `utils/conLimite.ts` corta la espera y el formulario
+distingue «NO se guardó» de «guardado aquí, falta que suba».
+
+**Inventario** (`modules/inventory/lista-gps/`). Un buscador y tres filtros cuya cuenta sigue a la
+búsqueda. Cada estatus cae en un solo filtro (`grupoDe`), y los enlaces viejos con el estatus exacto se
+traducen en `filtroDeUrl`.
+
+**Piezas compartidas:** `LineaTiempoGps`, `EtiquetaUltimoReporte`, `utils/historialGps.ts`. «Último
+reporte» lo captura una persona con «Reportó hoy»; el sistema no recibe posiciones.
+
+**Hueco que sigue abierto:** todo el personal puede LEER el documento del cliente, CURP incluida.
+Separar la pestaña ordena la pantalla, no cierra el permiso (ver `firestore.rules`).
