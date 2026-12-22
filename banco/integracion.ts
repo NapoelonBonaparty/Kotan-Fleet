@@ -6,6 +6,7 @@
  * Firestore cuesta cada pantalla (que es la promesa del paso 53).
  */
 import { contador, _limpiar, _contar, _sembrar, _volcado, Timestamp } from "./firestore-falso";
+import { comprobarAltaGps } from "./comprobar-alta-gps";
 import { comprobarHistorial } from "./comprobar-historial";
 import { sembrarTodo, PERIODO_HOY, USUARIOS, mesHace } from "./siembra";
 
@@ -336,6 +337,9 @@ async function principal() {
 
   seccion("⑪ EL HISTORIAL DEL GPS, DESDE EL EQUIPO Y DESDE LA UNIDAD");
   await comprobarHistorial(ok);
+
+  seccion("⑫ DAR DE ALTA UN GPS");
+  await comprobarAltaGps(ok);
 
   // ── veredicto ────────────────────────────────────────────────────────────────────────────────
   console.log(`\n${"═".repeat(60)}`);

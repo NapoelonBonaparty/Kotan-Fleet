@@ -1,384 +1,201 @@
 import { useEffect, useRef, useState } from "react";
-import { Barcode, Camera, CheckCircle2, Cpu, Hash, Loader2, Radio, ScanLine, Save, Smartphone } from "lucide-react";
+import { Barcode, Camera, ChevronDown, Cpu, Hash, Loader2, Plus, Radio, Save } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmarDescarte } from "@/components/common/ConfirmarDescarte";
-import {
-  CabeceraDialogo,
-  CampoFormulario,
-  CAMPO_CLS,
-  CAMPO_CON_ICONO_CLS,
-  PieFormulario,
-  SeccionFormulario,
-  SELECT_CLS,
-} from "@/components/common/Formulario";
+import { CabeceraDialogo, CampoFormulario, CAMPO_CLS, CAMPO_CON_ICONO_CLS, SELECT_CLS } from "@/components/common/Formulario";
 import { CamaraEscaner } from "@/components/scanner/CamaraEscaner";
-import { hayCamaraDisponible } from "@/utils/camara";
-import { leerEtiquetaGps } from "@/services/gpsLabelOcrService";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { actualizarDispositivoGps, crearDispositivoGps, imeiExists } from "@/services/gpsService";
-import { listarStaffActivo } from "@/services/usuarioService";
-import { asignarSimAGps, crearLineaSim, liberarSimDeGps, subscribeLineasSim } from "@/services/simService";
-import { SimFormDialog } from "./SimFormDialog";
-import { SelectorBuscable } from "@/components/common/SelectorBuscable";
-import { formatearTelefono, formatMoneda } from "@/utils/format";
-import { mensajeErrorFirestore } from "@/utils/erroresFirestore";
 import { useCierreSeguro } from "@/hooks/useCierreSeguro";
-import { isValidImei } from "@/utils/validators";
-import { ESTATUS_GPS_LABELS, MARCAS_GPS, type DispositivoGps, type EstatusGPS, type LineaSim, type SimCarrier, type Usuario } from "@/types";
+import { cn } from "@/lib/utils";
+import { CampoLinea } from "@/modules/inventory/alta-gps/CampoLinea";
+import { CapturaEtiqueta } from "@/modules/inventory/alta-gps/CapturaEtiqueta";
+import { TandaRegistrada } from "@/modules/inventory/alta-gps/TandaRegistrada";
+import { useGuardarGps } from "@/modules/inventory/alta-gps/useGuardarGps";
+import { ESTATUS_EN_INVENTARIO } from "@/modules/inventory/estatusGps";
+import { listarStaffActivo } from "@/services/usuarioService";
+import { MARCAS_GPS, type DispositivoGps, type EstatusGPS, type Usuario } from "@/types";
+import { playBeep } from "@/utils/beep";
+import { hayCamaraDisponible } from "@/utils/camara";
 
 interface GpsFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   gps?: DispositivoGps | null;
-  onSuccess?: () => void;
 }
 
 const ESTATUS_OPTIONS: EstatusGPS[] = ["EN_STOCK", "EN_REPARACION", "BAJA_DEFECTUOSO", "EXTRAVIADO"];
 
-export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDialogProps) {
-  const isEditing = !!gps;
+/** «Coban TK303G» se guarda en un solo campo; aquí se separa en marca de la lista y modelo libre. */
+function separarMarca(marcaModelo: string): { marca: string; modelo: string } {
+  const marca = MARCAS_GPS.find((m) => marcaModelo.toLowerCase().startsWith(m.toLowerCase()));
+  return marca ? { marca, modelo: marcaModelo.slice(marca.length).trim().replace(/^[-/:]\s*/, "") } : { marca: "Otro", modelo: marcaModelo };
+}
 
-  const [imei, setImei] = useState("");
-  const [camaraAbierta, setCamaraAbierta] = useState(false);
-  const etiquetaInputRef = useRef<HTMLInputElement>(null);
-  const [leyendoEtiqueta, setLeyendoEtiqueta] = useState(false);
-  /** Qué campos acaba de llenar la foto. Se muestra un momento para que se revisen. */
-  const [camposDeEtiqueta, setCamposDeEtiqueta] = useState<string[] | null>(null);
-  const [marcaSelect, setMarcaSelect] = useState<string>("Coban");
-  const [modeloDetalle, setModeloDetalle] = useState("");
-  const [numeroSerie, setNumeroSerie] = useState("");
-  /** Línea elegida para este equipo. "" = sin chip. */
-  const [simIdElegida, setSimIdElegida] = useState("");
-  const [lineas, setLineas] = useState<LineaSim[]>([]);
-  const [simFormOpen, setSimFormOpen] = useState(false);
-  /** Número tecleado en el buscador de líneas cuando no hubo coincidencias: viaja al alta de la
-   *  línea nueva para no escribirlo dos veces. */
-  const [numeroPrefill, setNumeroPrefill] = useState("");
-  const [convirtiendo, setConvirtiendo] = useState(false);
-  /** Chip escrito a mano en el propio GPS, de antes de que existiera la colección de líneas. */
-  const [simHeredado, setSimHeredado] = useState<{ numero: string; carrier?: SimCarrier; iccid?: string } | null>(null);
-  const [estatus, setEstatus] = useState<EstatusGPS>("EN_STOCK");
-  const [tecnicoId, setTecnicoId] = useState<string>("");
+/**
+ * Alta y edición de un GPS. El alta sirve también para recibir una caja completa: «Guardar y
+ * registrar otro» deja la marca y el modelo, limpia el IMEI y espera el siguiente disparo.
+ */
+export function GpsFormDialog({ open, onOpenChange, gps = null }: GpsFormDialogProps) {
+  // Se monta al abrir: cada alta empieza limpia sin tener que vaciar campo por campo.
+  return open ? <Formulario key={gps?.id ?? "nuevo"} gps={gps} onOpenChange={onOpenChange} /> : null;
+}
 
+function Formulario({ gps, onOpenChange }: { gps: DispositivoGps | null; onOpenChange: (open: boolean) => void }) {
+  const inicial = separarMarca(gps?.marcaModelo ?? "Coban");
+  const [imei, setImei] = useState(gps?.imei ?? "");
+  const [marca, setMarca] = useState(inicial.marca);
+  const [modelo, setModelo] = useState(inicial.modelo);
+  const [numeroSerie, setNumeroSerie] = useState(gps?.numeroSerie ?? "");
+  const [simId, setSimId] = useState(gps?.simId ?? "");
+  const [estatus, setEstatus] = useState<EstatusGPS>(gps?.estatus ?? "EN_STOCK");
+  const [tecnicoId, setTecnicoId] = useState(gps?.tecnicoResponsableId ?? "");
   const [staff, setStaff] = useState<Usuario[]>([]);
-  const [guardando, setGuardando] = useState(false);
-  /** true en cuanto se escribe o se cambia un desplegable. `onInput` en el <form> cubre todos los
-   *  campos de texto de un golpe; los Select de Radix no emiten eventos nativos, así que esos se
-   *  marcan a mano en su onValueChange. */
+  const [camaraAbierta, setCamaraAbierta] = useState(false);
+  const [lineaYaUsada, setLineaYaUsada] = useState(false);
+  /** Falta el modelo y la pistola ya mandó su Enter: se avisa en vez de guardar «Coban» a secas. */
+  const [faltaModelo, setFaltaModelo] = useState(false);
+  /** Cambia con cada equipo guardado, para que el aviso de la foto anterior no se quede. */
+  const [vuelta, setVuelta] = useState(0);
+  /** true en cuanto se escribe algo. `onInput` en el <form> cubre los campos de texto; los
+   *  desplegables de Radix no emiten eventos nativos y se marcan a mano. */
   const [tocado, setTocado] = useState(false);
+  const campoImei = useRef<HTMLInputElement>(null);
+  const campoModelo = useRef<HTMLInputElement>(null);
+  /** La pistola disparó mientras se guardaba el anterior: ese código no entró a ningún lado. */
+  const lecturaPerdida = useRef(false);
 
-  useEffect(() => {
-    if (!open) return;
-    setTocado(false);
-    setCamposDeEtiqueta(null);
-
-    listarStaffActivo().then(setStaff).catch(console.error);
-
-    if (gps) {
-      setImei(gps.imei);
-      // Analizar si la marca almacenada coincide con alguna predefinida
-      const matchMarca = MARCAS_GPS.find((m) => gps.marcaModelo.toLowerCase().startsWith(m.toLowerCase()));
-      if (matchMarca) {
-        setMarcaSelect(matchMarca);
-        const sub = gps.marcaModelo.slice(matchMarca.length).trim().replace(/^[-/:]\s*/, "");
-        setModeloDetalle(sub);
-      } else {
-        setMarcaSelect("Otro");
-        setModeloDetalle(gps.marcaModelo);
-      }
-      setNumeroSerie(gps.numeroSerie ?? "");
-      setSimIdElegida(gps.simId ?? "");
-      setSimHeredado(
-        !gps.simId && gps.simCardNumero
-          ? { numero: gps.simCardNumero, carrier: gps.simCarrier, iccid: gps.simIccid }
-          : null,
-      );
-      setEstatus(gps.estatus);
-      setTecnicoId(gps.tecnicoResponsableId ?? "");
-    } else {
-      setImei("");
-      setMarcaSelect("Coban");
-      setModeloDetalle("");
-      setNumeroSerie("");
-      setSimIdElegida("");
-      setSimHeredado(null);
-      setEstatus("EN_STOCK");
-      setTecnicoId("");
-    }
-  }, [open, gps]);
-
-  /**
-   * Una foto de la etiqueta llena lo que pueda. REGLA: solo toca campos VACÍOS — lo que la persona
-   * ya escribió a mano manda siempre, igual que en el escaneo de INE y en `decodeVin`.
-   */
-  async function manejarFotoEtiqueta(file: File) {
-    setLeyendoEtiqueta(true);
-    setCamposDeEtiqueta(null);
-    try {
-      const { campos, origenImei } = await leerEtiquetaGps(file);
-      const llenados: string[] = [];
-
-      if (campos.imei && !imei.trim()) {
-        setImei(campos.imei);
-        llenados.push(origenImei === "codigo" ? "IMEI (del código)" : "IMEI");
-      }
-      if (campos.numeroSerie && !numeroSerie.trim()) {
-        setNumeroSerie(campos.numeroSerie);
-        llenados.push("número de serie");
-      }
-      // La marca solo se cambia si sigue en el valor por omisión: si ya la eligieron, se respeta.
-      if (campos.marca && marcaSelect === "Coban" && !modeloDetalle.trim()) {
-        setMarcaSelect(campos.marca);
-        llenados.push("marca");
-      }
-      if (campos.modelo && !modeloDetalle.trim()) {
-        setModeloDetalle(campos.modelo);
-        llenados.push("modelo");
-      }
-
-      if (llenados.length === 0) {
-        toast.error("No pude leer datos nuevos de esa foto. Acerca más la etiqueta o captúralos a mano.");
-        return;
-      }
-      setTocado(true);
-      setCamposDeEtiqueta(llenados);
-    } catch (error) {
-      console.error(error);
-      toast.error(error instanceof Error ? error.message : "No se pudo leer la etiqueta. Puedes capturar los datos a mano.");
-    } finally {
-      setLeyendoEtiqueta(false);
-    }
-  }
-
-  useEffect(() => {
-    if (!open) return;
-    const cancelar = subscribeLineasSim(setLineas, console.error);
-    return cancelar;
-  }, [open]);
-
-  /** Elegibles: las que están en stock, más la que este equipo ya trae puesta. */
-  const lineasDisponibles = lineas.filter((l) => l.estatus === "EN_STOCK" || l.id === simIdElegida);
-  const lineaElegida = lineas.find((l) => l.id === simIdElegida) ?? null;
-
-  /** Convierte el chip escrito a mano en una línea de verdad y la deja elegida. */
-  async function convertirSimHeredado() {
-    if (!simHeredado) return;
-    setConvirtiendo(true);
-    try {
-      const nuevoId = await crearLineaSim({
-        numero: simHeredado.numero,
-        iccid: simHeredado.iccid,
-        carrier: simHeredado.carrier ?? "Otro",
-      });
-      setSimIdElegida(nuevoId);
-      setSimHeredado(null);
-      setTocado(true);
-      toast.success("Línea creada. Se guardará junto con el equipo.");
-    } catch (error) {
-      console.error(error);
-      toast.error(mensajeErrorFirestore(error, "convertir el chip en una línea"));
-    } finally {
-      setConvirtiendo(false);
-    }
-  }
-
-  /**
-   * Deja de acuerdo al equipo y a la línea DESPUÉS de guardar el GPS.
-   *
-   * Va aparte del `crear`/`actualizar` a propósito: `asignarSimAGps` y `liberarSimDeGps` escriben
-   * los dos documentos en una transacción, y son el único lugar del proyecto que sabe hacerlo bien.
-   * Duplicar esa lógica aquí habría sido la forma segura de que algún día se desincronizaran.
-   */
-  async function conciliarLinea(gpsId: string, simAnterior: string) {
-    if (simIdElegida === simAnterior) return;
-    if (simAnterior) await liberarSimDeGps(simAnterior);
-    if (simIdElegida) await asignarSimAGps(simIdElegida, gpsId);
-  }
-
-  async function handleGuardar(e: React.FormEvent) {
-    e.preventDefault();
-    const cleanImei = imei.trim();
-
-    if (!cleanImei) {
-      toast.error("El IMEI o identificador es obligatorio.");
-      return;
-    }
-
-    if (!isValidImei(cleanImei)) {
-      toast.error("El IMEI debe tener entre 8 y 20 caracteres alfanuméricos válidos.");
-      return;
-    }
-
-    // Construir texto de Marca/Modelo
-    let finalMarcaModelo = marcaSelect;
-    if (marcaSelect === "Otro") {
-      finalMarcaModelo = modeloDetalle.trim() || "Otro";
-    } else if (modeloDetalle.trim()) {
-      finalMarcaModelo = `${marcaSelect} ${modeloDetalle.trim()}`;
-    }
-
-    setGuardando(true);
-    try {
-      const existe = await imeiExists(cleanImei, gps?.id);
-      if (existe) {
-        toast.error(`El IMEI "${cleanImei}" ya está registrado en otro dispositivo.`);
-        setGuardando(false);
-        return;
-      }
-
-      if (isEditing && gps) {
-        await actualizarDispositivoGps(gps.id, {
-          imei: cleanImei,
-          marcaModelo: finalMarcaModelo,
-          numeroSerie: numeroSerie.trim() || undefined,
-          estatus: gps.vehiculoId ? gps.estatus : estatus, // no cambiar estatus a mano si está instalado en auto
-          tecnicoResponsableId: tecnicoId || null,
-        });
-        await conciliarLinea(gps.id, gps.simId ?? "");
-        toast.success("Dispositivo GPS actualizado correctamente.");
-      } else {
-        const nuevoId = await crearDispositivoGps({
-          imei: cleanImei,
-          marcaModelo: finalMarcaModelo,
-          numeroSerie: numeroSerie.trim() || undefined,
-          estatus: "EN_STOCK",
-          tecnicoResponsableId: tecnicoId || null,
-        });
-        await conciliarLinea(nuevoId, "");
-        toast.success("Dispositivo GPS registrado en stock.");
-      }
-
-      onOpenChange(false);
-      onSuccess?.();
-    } catch (error) {
-      console.error(error);
-      toast.error(error instanceof Error ? error.message : "Error al guardar dispositivo GPS.");
-    } finally {
-      setGuardando(false);
-    }
-  }
-
+  const { guardando, error, tanda, limpiarError, guardar } = useGuardarGps(gps);
   const guarda = useCierreSeguro(tocado && !guardando, onOpenChange);
 
+  useEffect(() => {
+    listarStaffActivo().then(setStaff).catch(console.error);
+  }, []);
+
+  async function alGuardar(yOtro: boolean) {
+    const marcaModelo = marca === "Otro" ? modelo.trim() || "Otro" : `${marca} ${modelo.trim()}`.trim();
+    const resultado = await guardar({ imei, marcaModelo, numeroSerie, simId, estatus, tecnicoId });
+    if (resultado === "ocupado") return; // El segundo Enter de la pistola: el primero sigue guardando.
+    if (resultado === "no") {
+      playBeep(false);
+      // Seleccionado, para que el siguiente disparo reemplace el código malo en vez de pegarse a él.
+      campoImei.current?.focus();
+      campoImei.current?.select();
+      return;
+    }
+    if (!yOtro) {
+      onOpenChange(false);
+      return;
+    }
+    setImei("");
+    setNumeroSerie("");
+    setLineaYaUsada(!!simId);
+    setSimId("");
+    setVuelta((v) => v + 1);
+    setTocado(false);
+    campoImei.current?.focus();
+    playBeep(!lecturaPerdida.current);
+    if (lecturaPerdida.current) toast.warning("Se leyó otro código mientras se guardaba el anterior, y no entró. Escanéalo otra vez.");
+    lecturaPerdida.current = false;
+  }
+
+  const boton = "h-11 rounded-xl px-4 text-xs font-semibold sm:h-10";
+
   return (
-    <Dialog open={open} onOpenChange={guarda.alCambiarApertura}>
+    <Dialog open onOpenChange={guarda.alCambiarApertura}>
       <DialogContent
-        className="w-[96vw] max-h-[96vh] overflow-y-auto rounded-2xl border-slate-200/90 p-6 shadow-2xl dark:border-slate-800 sm:max-w-2xl sm:rounded-3xl sm:p-7"
+        className="max-h-pantalla w-[96vw] overflow-y-auto rounded-2xl border-slate-200/90 p-5 shadow-2xl dark:border-slate-800 sm:max-w-xl sm:rounded-3xl sm:p-7"
         onOpenAutoFocus={(evento) => {
           evento.preventDefault();
-          document.getElementById("gps-imei")?.focus();
+          campoImei.current?.focus();
         }}
       >
-        <form onSubmit={handleGuardar} onInput={() => setTocado(true)} className="space-y-4">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void alGuardar(!gps);
+          }}
+          onInput={() => setTocado(true)}
+          className="space-y-4"
+        >
           <CabeceraDialogo
             icono={Radio}
-            titulo={isEditing ? "Editar dispositivo GPS" : "Registrar nuevo GPS"}
-            descripcion={
-              isEditing ? "Actualiza los datos técnicos o de SIM del rastreador." : "Ingreso individual al inventario general."
-            }
+            titulo={gps ? "Editar GPS" : "Nuevo GPS"}
+            descripcion={gps ? "Actualiza los datos del equipo o su línea." : "Entra al almacén, listo para instalarse."}
           />
 
-          {/* Antes esto eran dos botones sueltos en la cabecera, «Leer etiqueta» y «Escanear IMEI»,
-              y nadie sabía cuál usar ni en qué se diferenciaban. Ahora es una sección con nombre y
-              cada opción dice qué llena y qué necesita el equipo. */}
-          <SeccionFormulario
-            titulo="Capturar desde el equipo"
-            descripcion="Opcional. Puedes escribir todo a mano más abajo."
-          >
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              <button
-                type="button"
-                disabled={leyendoEtiqueta}
-                onClick={() => etiquetaInputRef.current?.click()}
-                className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left transition-all hover:border-primary/40 hover:bg-primary/5 active:scale-[0.99] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900"
-              >
-                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  {leyendoEtiqueta ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanLine className="h-4 w-4" />}
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-xs font-semibold">
-                    {leyendoEtiqueta ? "Leyendo la etiqueta…" : "Foto de la etiqueta"}
-                  </span>
-                  <span className="block text-[11px] leading-snug text-muted-foreground">
-                    Una foto y se llenan IMEI, marca, modelo y número de serie.
-                  </span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                disabled={!hayCamaraDisponible()}
-                onClick={() => setCamaraAbierta(true)}
-                className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left transition-all hover:border-primary/40 hover:bg-primary/5 active:scale-[0.99] disabled:opacity-60 disabled:hover:border-slate-200 disabled:hover:bg-white dark:border-slate-700 dark:bg-slate-900 dark:disabled:hover:bg-slate-900"
-              >
-                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  <Camera className="h-4 w-4" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-xs font-semibold">Escanear solo el código</span>
-                  <span className="block text-[11px] leading-snug text-muted-foreground">
-                    {hayCamaraDisponible()
-                      ? "Apunta la cámara al código de barras o QR. Llena únicamente el IMEI."
-                      : "Necesita cámara: este equipo no tiene o el navegador no la permite."}
-                  </span>
-                </span>
-              </button>
-            </div>
-          </SeccionFormulario>
-
-          {/* `capture="environment"` hace que el celular abra directo la cámara trasera. */}
-          <input
-            ref={etiquetaInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = "";
-              if (file) void manejarFotoEtiqueta(file);
-            }}
-          />
-
-          {camposDeEtiqueta && (
-            <div
-              role="status"
-              className="flex items-start gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-2 text-xs font-medium text-primary animate-in fade-in slide-in-from-top-1 duration-normal ease-out"
-            >
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>
-                Etiqueta leída: se llenó {camposDeEtiqueta.join(", ")}. Revisa los datos antes de guardar.
-              </span>
-            </div>
-          )}
-
-          <CampoFormulario etiqueta="IMEI / Identificador del GPS" htmlFor="gps-imei" icono={Barcode} obligatorio>
-            <Input
-              id="gps-imei"
-              value={imei}
-              onChange={(e) => setImei(e.target.value)}
-              placeholder="Ej. 865123045678901 o serie"
-              className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS, "font-mono")}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              required
+          <div>
+            <CampoFormulario etiqueta={gps ? "IMEI" : "IMEI · escanea con la pistola o escríbelo"} htmlFor="gps-imei" icono={Barcode} obligatorio error={error ?? undefined}>
+              <div className="flex gap-2">
+                <Input
+                  ref={campoImei}
+                  id="gps-imei"
+                  value={imei}
+                  // Mientras guarda, el campo no acepta otro código: se mezclaría con el que va subiendo.
+                  readOnly={guardando}
+                  aria-invalid={!!error}
+                  aria-describedby={error ? "gps-imei-error" : undefined}
+                  onChange={(e) => {
+                    setImei(e.target.value);
+                    limpiarError();
+                  }}
+                  onKeyDown={(e) => {
+                    if (guardando) {
+                      if (/^[\w-]$/.test(e.key)) lecturaPerdida.current = true;
+                      e.preventDefault();
+                      return;
+                    }
+                    if (e.key === "Enter" && !gps && !modelo.trim() && tanda.length === 0) {
+                      e.preventDefault();
+                      setFaltaModelo(true);
+                      campoModelo.current?.focus();
+                    }
+                  }}
+                  placeholder="15 dígitos"
+                  className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS, "flex-1 font-mono")}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                />
+                {hayCamaraDisponible() && (
+                  <Button type="button" variant="outline" size="icon" disabled={guardando} onClick={() => setCamaraAbierta(true)} aria-label="Escanear el código con la cámara" title="Escanear con la cámara" className="h-11 w-11 shrink-0 rounded-xl sm:h-10 sm:w-10">
+                    <Camera />
+                  </Button>
+                )}
+              </div>
+            </CampoFormulario>
+            {/* REGLA: la foto solo toca campos VACÍOS — lo escrito a mano manda siempre. */}
+            <CapturaEtiqueta
+              key={vuelta}
+              deshabilitado={guardando}
+              onLeida={({ campos, origenImei }) => {
+                const llenados: string[] = [];
+                const poner = (valor: string | undefined, libre: boolean, fijar: (v: string) => void, nombre: string) => {
+                  if (!valor || !libre) return;
+                  fijar(valor);
+                  llenados.push(nombre);
+                };
+                poner(campos.imei, !imei.trim(), setImei, origenImei === "codigo" ? "IMEI (del código)" : "IMEI");
+                poner(campos.numeroSerie, !numeroSerie.trim(), setNumeroSerie, "número de serie");
+                poner(campos.marca, marca === "Coban" && !modelo.trim(), setMarca, "marca");
+                poner(campos.modelo, !modelo.trim(), setModelo, "modelo");
+                if (llenados.length > 0) setTocado(true);
+                return llenados;
+              }}
             />
-          </CampoFormulario>
+          </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <CampoFormulario etiqueta="Marca" htmlFor="gpsMarca">
               <Select
-                value={marcaSelect}
+                value={marca}
                 onValueChange={(v) => {
                   setTocado(true);
-                  setMarcaSelect(v);
+                  setMarca(v);
                 }}
               >
                 <SelectTrigger id="gpsMarca" className={SELECT_CLS}>
@@ -393,127 +210,30 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
                 </SelectContent>
               </Select>
             </CampoFormulario>
-
-            <CampoFormulario etiqueta="Modelo / Detalle" htmlFor="gps-modelo" icono={Cpu}>
+            <CampoFormulario etiqueta="Modelo" htmlFor="gps-modelo" icono={Cpu} ayuda={faltaModelo && !modelo.trim() ? "IMEI leído. Escribe el modelo y oprime Enter: ya se queda para los que siguen." : undefined}>
               <Input
+                ref={campoModelo}
                 id="gps-modelo"
-                value={modeloDetalle}
-                onChange={(e) => setModeloDetalle(e.target.value)}
-                placeholder="Ej. TK-303G / FMB920"
+                value={modelo}
+                onChange={(e) => setModelo(e.target.value)}
+                placeholder="Ej. TK303G"
                 className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS)}
                 autoComplete="off"
               />
             </CampoFormulario>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <CampoFormulario etiqueta="Número de serie (S/N)" htmlFor="gps-serie" icono={Hash}>
-              <Input
-                id="gps-serie"
-                value={numeroSerie}
-                onChange={(e) => setNumeroSerie(e.target.value)}
-                placeholder="Opcional"
-                className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS, "font-mono")}
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="characters"
-                spellCheck={false}
-              />
-            </CampoFormulario>
+          <CampoLinea
+            gps={gps}
+            valor={simId}
+            lineaYaUsada={lineaYaUsada}
+            onCambio={(id) => {
+              setTocado(true);
+              setSimId(id);
+            }}
+          />
 
-            <CampoFormulario etiqueta="Técnico / Responsable" htmlFor="gpsTecnico">
-              <Select
-                value={tecnicoId || "NINGUNO"}
-                onValueChange={(v) => {
-                  setTocado(true);
-                  setTecnicoId(v === "NINGUNO" ? "" : v);
-                }}
-              >
-                <SelectTrigger id="gpsTecnico" className={SELECT_CLS}>
-                  <SelectValue placeholder="Sin asignar" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="NINGUNO">Sin asignar</SelectItem>
-                  {staff.map((u) => (
-                    <SelectItem key={u.uid} value={u.uid}>
-                      {u.nombre}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </CampoFormulario>
-          </div>
-
-          <SeccionFormulario
-            titulo="Conectividad celular (SIM)"
-            descripcion="Solo si el equipo lleva chip propio. Se elige de las líneas registradas para que un mismo chip no acabe en dos equipos."
-          >
-            <CampoFormulario
-              etiqueta="Línea del equipo"
-              htmlFor="gps-linea"
-              ayuda={
-                lineaElegida
-                  ? `${lineaElegida.carrier}${lineaElegida.iccid ? ` · ICCID ${lineaElegida.iccid}` : ""}${
-                      lineaElegida.costoMensual != null ? ` · ${formatMoneda(lineaElegida.costoMensual)} al mes` : ""
-                    }`
-                  : "Solo aparecen las líneas en stock, más la que ya trae este equipo."
-              }
-            >
-              {/* Los dos renglones especiales viven anclados al final del panel. El regalo del
-                  buscador: si tecleas un número que NO está y eliges «Registrar una línea nueva»,
-                  ese número viaja ya puesto al formulario de la línea. */}
-              <SelectorBuscable
-                id="gps-linea"
-                valor={simIdElegida}
-                opciones={lineasDisponibles.map((l) => ({
-                  valor: l.id,
-                  etiqueta: formatearTelefono(l.numero),
-                  detalle: l.carrier,
-                }))}
-                opcionesFijas={[
-                  { valor: "NINGUNA", etiqueta: "Sin chip" },
-                  { valor: "NUEVA", etiqueta: "＋ Registrar una línea nueva…" },
-                ]}
-                placeholder="Sin chip"
-                textoVacio="Ninguna línea coincide."
-                onCambio={(v, textoBuscado) => {
-                  setTocado(true);
-                  if (v === "NUEVA") {
-                    setNumeroPrefill(textoBuscado);
-                    setSimFormOpen(true);
-                    return;
-                  }
-                  setSimIdElegida(v === "NINGUNA" ? "" : v);
-                }}
-                className={SELECT_CLS}
-              />
-            </CampoFormulario>
-
-            {/* Equipos dados de alta ANTES de que existiera la colección de líneas: traen el chip
-                escrito a mano en el propio documento. Se muestra tal cual y se ofrece convertirlo,
-                que es lo mismo que hace el importador pero para un equipo suelto. */}
-            {simHeredado && !simIdElegida && (
-              <div className="flex flex-col gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300 sm:flex-row sm:items-center sm:justify-between">
-                <span>
-                  Este equipo trae el chip <span className="font-mono font-semibold">{simHeredado.numero}</span> escrito a
-                  mano, de antes de que existieran las líneas. Conviértelo para poder darle seguimiento.
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 shrink-0 gap-1.5 text-xs"
-                  disabled={convirtiendo}
-                  onClick={() => void convertirSimHeredado()}
-                >
-                  {convirtiendo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Smartphone className="h-3.5 w-3.5" />}
-                  Convertir en línea
-                </Button>
-              </div>
-            )}
-          </SeccionFormulario>
-
-          {isEditing && !gps.vehiculoId && (
+          {gps && !gps.vehiculoId && (
             <CampoFormulario etiqueta="Estatus del GPS" htmlFor="gpsEstatus">
               <Select
                 value={estatus}
@@ -528,7 +248,7 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
                 <SelectContent>
                   {ESTATUS_OPTIONS.map((st) => (
                     <SelectItem key={st} value={st}>
-                      {ESTATUS_GPS_LABELS[st]}
+                      {ESTATUS_EN_INVENTARIO[st]}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -536,35 +256,69 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
             </CampoFormulario>
           )}
 
-          <PieFormulario>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              disabled={guardando}
-              className="h-10 rounded-xl px-4 text-xs font-medium"
-            >
-              Cancelar
+          {/* Casi nunca se llenan: cerrados en el alta, abiertos si el equipo que se edita los trae. */}
+          <details className="group rounded-xl border px-3.5" open={!!(gps?.numeroSerie || gps?.tecnicoResponsableId)}>
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between text-xs font-semibold text-muted-foreground sm:min-h-10 [&::-webkit-details-marker]:hidden">
+              Más datos (opcional): número de serie y técnico
+              <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" />
+            </summary>
+            <div className="grid gap-3 pb-3.5 pt-1 sm:grid-cols-2">
+              <CampoFormulario etiqueta="Número de serie (S/N)" htmlFor="gps-serie" icono={Hash}>
+                <Input
+                  id="gps-serie"
+                  value={numeroSerie}
+                  onChange={(e) => setNumeroSerie(e.target.value)}
+                  className={cn(CAMPO_CLS, CAMPO_CON_ICONO_CLS, "font-mono")}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                />
+              </CampoFormulario>
+              <CampoFormulario etiqueta="Técnico / Responsable" htmlFor="gpsTecnico">
+                <Select
+                  value={tecnicoId || "NINGUNO"}
+                  onValueChange={(v) => {
+                    setTocado(true);
+                    setTecnicoId(v === "NINGUNO" ? "" : v);
+                  }}
+                >
+                  <SelectTrigger id="gpsTecnico" className={SELECT_CLS}>
+                    <SelectValue placeholder="Sin asignar" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="NINGUNO">Sin asignar</SelectItem>
+                    {staff.map((u) => (
+                      <SelectItem key={u.uid} value={u.uid}>
+                        {u.nombre}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </CampoFormulario>
+            </div>
+          </details>
+
+          <TandaRegistrada equipos={tanda} />
+
+          <div className="flex flex-col-reverse gap-2 border-t pt-3.5 sm:flex-row sm:justify-end">
+            <div className="grid grid-cols-2 gap-2 sm:flex">
+              <Button type="button" variant="outline" onClick={() => (tanda.length > 0 ? guarda.alCambiarApertura(false) : onOpenChange(false))} disabled={guardando} className={cn(boton, gps && "col-span-2")}>
+                {tanda.length > 0 ? "Terminar" : "Cancelar"}
+              </Button>
+              {!gps && (
+                <Button type="button" variant="outline" disabled={guardando} onClick={() => void alGuardar(false)} className={boton}>
+                  Guardar
+                </Button>
+              )}
+            </div>
+            <Button type="submit" disabled={guardando} className={boton}>
+              {guardando ? <Loader2 className="animate-spin" /> : gps ? <Save /> : <Plus />}
+              {guardando ? "Guardando…" : gps ? "Guardar cambios" : "Guardar y registrar otro"}
             </Button>
-            <Button type="submit" disabled={guardando} className="h-10 gap-2 rounded-xl px-5 text-xs font-semibold">
-              {guardando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-              {isEditing ? "Guardar cambios" : "Registrar GPS"}
-            </Button>
-          </PieFormulario>
+          </div>
         </form>
       </DialogContent>
-
-      <SimFormDialog
-        open={simFormOpen}
-        onOpenChange={setSimFormOpen}
-        linea={null}
-        numeroInicial={numeroPrefill}
-        onCreada={(id) => {
-          // Queda elegida sola: es lo que se venía a hacer.
-          setSimIdElegida(id);
-          setTocado(true);
-        }}
-      />
 
       <CamaraEscaner
         abierto={camaraAbierta}
@@ -573,17 +327,13 @@ export function GpsFormDialog({ open, onOpenChange, gps, onSuccess }: GpsFormDia
         descripcion="Apunta al código de barras del equipo. Al leerlo se llena el campo y se cierra."
         onLeer={(codigo) => {
           setTocado(true);
+          limpiarError();
           setImei(codigo);
           setCamaraAbierta(false);
         }}
       />
 
-      <ConfirmarDescarte
-        open={guarda.confirmandoDescarte}
-        onOpenChange={guarda.setConfirmandoDescarte}
-        onDescartar={guarda.descartar}
-        que="los datos del equipo"
-      />
+      <ConfirmarDescarte open={guarda.confirmandoDescarte} onOpenChange={guarda.setConfirmandoDescarte} onDescartar={guarda.descartar} que={tanda.length > 0 ? `solo el equipo que dejaste a medias; los ${tanda.length} ya registrados se quedan` : "los datos del equipo"} />
     </Dialog>
   );
 }

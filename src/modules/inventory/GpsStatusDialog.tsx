@@ -10,8 +10,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/context/AuthContext";
 import { useCierreSeguro } from "@/hooks/useCierreSeguro";
+import { ESTATUS_EN_INVENTARIO } from "@/modules/inventory/estatusGps";
 import { cambiarEstatusGps } from "@/services/gpsService";
-import { ESTATUS_GPS_LABELS, type DispositivoGps, type EstatusGPS } from "@/types";
+import type { DispositivoGps, EstatusGPS } from "@/types";
 
 interface GpsStatusDialogProps {
   open: boolean;
@@ -21,7 +22,7 @@ interface GpsStatusDialogProps {
 }
 
 const ESTATUS_DISPONIBLES: { value: EstatusGPS; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { value: "EN_STOCK", label: "En stock (Disponible en almacén)", icon: CheckCircle2 },
+  { value: "EN_STOCK", label: "En almacén (listo para instalar)", icon: CheckCircle2 },
   { value: "EN_REPARACION", label: "En reparación (Taller / Revisión)", icon: Wrench },
   { value: "BAJA_DEFECTUOSO", label: "Baja / Defectuoso (Descartado)", icon: AlertTriangle },
   { value: "EXTRAVIADO", label: "Extraviado / No localizado", icon: AlertTriangle },
@@ -61,7 +62,7 @@ export function GpsStatusDialog({ open, onOpenChange, gps, onSuccess }: GpsStatu
         motivo: motivo.trim() || undefined,
         tecnicoId: firebaseUser?.uid,
       });
-      toast.success(`Estatus del GPS actualizado a "${ESTATUS_GPS_LABELS[nuevoEstatus]}".`);
+      toast.success(`Estatus del GPS actualizado a "${ESTATUS_EN_INVENTARIO[nuevoEstatus]}".`);
       onOpenChange(false);
       onSuccess?.();
     } catch (error) {

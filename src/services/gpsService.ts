@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   orderBy,
@@ -20,46 +21,17 @@ import { db } from "@/lib/firebase";
 import { COLLECTIONS } from "@/lib/collections";
 import type { DispositivoGps, EstatusGPS, HistorialGpsTraspaso, SimCarrier, TipoEventoGPS } from "@/types";
 
-/** Consulta Firestore para saber si un IMEI ya existe en el inventario (valida duplicados). */
-export async function imeiExists(imei: string, excludeGpsId?: string): Promise<boolean> {
-  const q = query(collection(db, COLLECTIONS.DISPOSITIVOS_GPS), where("imei", "==", imei.trim()));
-  const snap = await getDocs(q);
-  if (snap.empty) return false;
-  if (!excludeGpsId) return true;
-  return snap.docs.some((d) => d.id !== excludeGpsId);
-}
-
-
-export interface NuevoIngresoGps {
-  imei: string;
-  marcaModelo: string;
-}
-
 /**
- * Registra un lote de dispositivos GPS nuevos como "EN_STOCK" en una sola escritura atómica.
- * Se asume que cada IMEI ya fue validado (formato + no duplicado) antes de llegar aquí.
+ * El equipo que ya tiene ese IMEI, y las placas del carro que lo trae; `null` si está libre. Las
+ * placas cuestan una lectura más, solo cuando sí hay repetido: así el aviso dice DÓNDE está.
  */
-export async function registrarIngresoLote(items: NuevoIngresoGps[]): Promise<void> {
-  if (items.length === 0) return;
-
-  const batch = writeBatch(db);
-  const colRef = collection(db, COLLECTIONS.DISPOSITIVOS_GPS);
-
-  items.forEach((item) => {
-    const ref = doc(colRef);
-    // serverTimestamp() devuelve un "sentinel" de escritura, no un Timestamp real;
-    // se resuelve a Timestamp cuando el documento se vuelve a leer desde Firestore.
-    const nuevo: Omit<DispositivoGps, "id"> = {
-      imei: item.imei,
-      marcaModelo: item.marcaModelo,
-      estatus: "EN_STOCK",
-      vehiculoId: null,
-      fechaIngreso: serverTimestamp() as unknown as Timestamp,
-    };
-    batch.set(ref, nuevo);
-  });
-
-  await batch.commit();
+export async function buscarImeiRegistrado(imei: string, exceptoId?: string): Promise<{ gps: DispositivoGps; placas: string | null } | null> {
+  const snap = await getDocs(query(collection(db, COLLECTIONS.DISPOSITIVOS_GPS), where("imei", "==", imei.trim())));
+  const repetido = snap.docs.find((d) => d.id !== exceptoId);
+  if (!repetido) return null;
+  const gps = { id: repetido.id, ...(repetido.data() as Omit<DispositivoGps, "id">) };
+  const vehiculo = gps.vehiculoId ? await getDoc(doc(db, COLLECTIONS.VEHICULOS, gps.vehiculoId)) : null;
+  return { gps, placas: vehiculo?.exists() ? ((vehiculo.data() as { placas?: string }).placas ?? null) : null };
 }
 
 /** Suscripción en tiempo real a todo el inventario de GPS. */
@@ -297,9 +269,13 @@ export interface DatosCrearGps {
   tecnicoResponsableId?: string | null;
 }
 
-/** Registra un nuevo GPS de forma individual con datos completos. */
+/**
+ * Registra un GPS nuevo y su «Alta de inventario» en la bitácora, los dos o ninguno: eran dos
+ * escrituras sueltas y un corte en medio dejaba equipos sin historia.
+ */
 export async function crearDispositivoGps(datos: DatosCrearGps): Promise<string> {
-  const colRef = collection(db, COLLECTIONS.DISPOSITIVOS_GPS);
+  const batch = writeBatch(db);
+  const docRef = doc(collection(db, COLLECTIONS.DISPOSITIVOS_GPS));
   const nuevoDoc: Omit<DispositivoGps, "id"> = {
     imei: datos.imei.trim(),
     marcaModelo: datos.marcaModelo.trim(),
@@ -313,10 +289,8 @@ export async function crearDispositivoGps(datos: DatosCrearGps): Promise<string>
     fechaIngreso: serverTimestamp() as unknown as Timestamp,
   };
 
-  const docRef = await addDoc(colRef, nuevoDoc);
-
-  // Registro en bitácora de historial
-  await addDoc(collection(db, COLLECTIONS.HISTORIAL_GPS_TRASPASOS), {
+  batch.set(docRef, nuevoDoc);
+  batch.set(doc(collection(db, COLLECTIONS.HISTORIAL_GPS_TRASPASOS)), {
     gpsId: docRef.id,
     imei: datos.imei.trim(),
     tipoEvento: "ALTA_INVENTARIO" satisfies TipoEventoGPS,
@@ -327,6 +301,7 @@ export async function crearDispositivoGps(datos: DatosCrearGps): Promise<string>
     fechaEvento: serverTimestamp(),
   });
 
+  await batch.commit();
   return docRef.id;
 }
 

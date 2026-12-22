@@ -18,7 +18,7 @@ interface UseBarcodeScannerOptions {
  * Se distingue del tecleo humano por el intervalo entre pulsaciones: un humano típicamente
  * tarda 80ms+ entre teclas, mientras que una pistola envía el código completo en milisegundos.
  * Por eso escucha en window y no requiere que ningún campo tenga foco — es el complemento
- * del patrón "input con autofoco" (ver QuickScanBar) para casos donde no hay un campo dedicado
+ * del patrón "input con autofoco" para casos donde no hay un campo dedicado
  * (ej. escanear un GPS para vincularlo sin tener que dar clic en un campo primero).
  */
 export function useBarcodeScanner({ onScan, enabled = true, maxIntervalMs = 40, minLength = 4 }: UseBarcodeScannerOptions) {
