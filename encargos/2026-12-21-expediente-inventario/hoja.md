@@ -65,10 +65,17 @@ construyen.
 - Línea, serie y fecha de ingreso salieron de la lista; se ven al abrir «Historial» y al editar. La
   línea y la serie se pueden seguir buscando.
 - Hay dos commits de pura preparación (mover código, sin cambiar nada): `eb84bee` y `33826d7`.
-- **Regresar:** las entregas 2, 3 y 4 se probaron regresándolas solas. La 1 (`2e69c09`) es la base de
-  la 2 y la 4: se regresa al último.
+- **Falla que encontró la revisión y ya se corrigió:** si la pistola disparaba mientras se guardaba el
+  equipo anterior, el final de ese código entraba como otro GPS. Ahora la lectura se tira entera y se
+  avisa (`utils/lecturaPistola.ts`, con prueba en `banco/comprobar-alta-gps.ts`).
+- **Regresar:** cada entrega tiene un commit y un ajuste («ajuste de la entrega N»); se regresan
+  juntos, primero el ajuste. Se ensayó con la 2, la 3 y la 4 por separado. La 1 (`2e69c09`) es la base
+  de la 2 y la 4: se regresa al último.
 
 ## Ideas que salieron y NO se construyeron
 - «Reportó hoy» para varios equipos a la vez.
 - Que el Dashboard y los reportes también digan «En almacén» en vez de «En stock».
 - En celular, el botón «Nuevo GPS» al lado del título y no debajo (es la cabecera de todas las pantallas).
+- El Dashboard cuenta «Extraviado» aparte, y al tocarlo abre «Reparación / baja», donde salen juntos.
+- Con la tanda hecha y el IMEI vacío, «Guardar» pide el IMEI; para acabar está «Terminar».
+- Marcar en la tanda los IMEI que no tengan 15 dígitos (hoy se aceptan de 8 a 20 letras o números).
