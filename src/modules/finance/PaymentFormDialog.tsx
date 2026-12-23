@@ -246,7 +246,6 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
       .map((v) => ({ vehiculo: v, estado: estadoCuentaVehiculo(v, periodoHoy, mesesPagadosDe(v)) }))
       .filter((r) => r.estado.mesesAtrasados > 0);
     // mesesPagadosDe depende de setsRespaldo y pago, que están en la lista; la función en sí es estable por render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vehiculosDelCliente, periodoHoy, pago, form.clienteId, setsRespaldo]);
 
   const adeudoTotal = adeudosDelCliente.reduce((sum, r) => sum + r.estado.montoAdeudado, 0);
@@ -288,7 +287,6 @@ export function PaymentFormDialog({ open, onOpenChange, pago, clientes, vehiculo
       if (meses !== undefined) porVehiculo.set(v.id, new Set(meses));
     });
     return porVehiculo;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vehiculosDelCliente, pago, setsRespaldo]);
 
   /** Devuelve TODOS los problemas de una vez, no el primero. */

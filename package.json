@@ -6,8 +6,14 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "lint": "oxlint",
-    "preview": "vite preview"
+    "lint": "eslint . --max-warnings 0",
+    "preview": "vite preview",
+    "estructura": "node scripts/revisar-estructura.mjs",
+    "tipos": "tsc -b",
+    "pruebas": "npm run pruebas:banco && npm run pruebas:reglas",
+    "pruebas:banco": "vite build -c banco/vite.banco.config.ts --logLevel warn && node banco/dist/integracion.mjs",
+    "pruebas:reglas": "firebase emulators:exec --config firebase.pruebas.json --project demo-kotan --only firestore \"vitest run\"",
+    "verificar": "npm run estructura && npm run tipos && npm run lint && npm run pruebas && npm run build"
   },
   "dependencies": {
     "@radix-ui/react-avatar": "^1.2.6",
@@ -34,16 +40,22 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "@vitejs/plugin-react": "^6.1.0",
     "autoprefixer": "^10.5.4",
-    "oxlint": "^1.79.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.1",
     "postcss": "^8.5.26",
     "tailwindcss": "^3.4.19",
     "tailwindcss-animate": "^1.0.7",
     "typescript": "~6.0.2",
-    "vite": "^8.2.2"
+    "typescript-eslint": "^8.77.0",
+    "vite": "^8.2.2",
+    "vitest": "^5.1.2"
   }
 }

@@ -30,3 +30,6 @@ dist-ssr
 
 # Restos de sincronización (paquetes ya aplicados); se pueden borrar cuando sea
 _to_delete/
+
+# Copias de trabajo de Claude
+.claude/worktrees/

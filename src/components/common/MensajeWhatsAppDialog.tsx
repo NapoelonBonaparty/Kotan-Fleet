@@ -68,7 +68,6 @@ export function MensajeWhatsAppDialog({ open, onOpenChange, cliente, vehiculos, 
     };
     // `vehiculos` cambia de identidad en cada snapshot de la página; re-ejecutar por eso
     // pisaría lo que la persona ya eligió o escribió. Solo importa el momento de abrir.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, vehiculoFijo?.id, cliente.id]);
 
   // El texto se rearma al cambiar de plantilla o de unidad. Editarlo a mano es libre; elegir
@@ -76,7 +75,6 @@ export function MensajeWhatsAppDialog({ open, onOpenChange, cliente, vehiculos, 
   useEffect(() => {
     if (!open || !plantillaActual) return;
     setTexto(rellenarPlantilla(plantillaActual.cuerpo, cliente, vehiculoElegido));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, plantillaId, plantillas, vehiculoId, vehiculoFijo?.id, cliente.id]);
 
   const linkWhatsApp = useMemo(
