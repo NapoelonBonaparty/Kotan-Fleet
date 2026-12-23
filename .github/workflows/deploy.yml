@@ -16,7 +16,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Primero la revisión completa. Si algo sale en rojo, GitHub se detiene aquí y el sitio se queda como estaba.
+  verificar:
+    uses: ./.github/workflows/verificar.yml
+
   build-and-deploy:
+    needs: verificar
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

@@ -1,0 +1,42 @@
+# La misma revisión que se corre en la computadora (npm run verificar), hecha por GitHub.
+# Revisa sola cada rama que se sube. Para main la llama deploy.yml: si sale en rojo, no se publica.
+name: Verificar
+
+on:
+  push:
+    branches-ignore:
+      - main
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    name: npm run verificar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: "npm"
+
+      # El emulador de Firestore, con el que se prueban los permisos, pide Java 21 y la herramienta de Firebase.
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm install --global firebase-tools@15.24.0
+
+      - name: Verificar
+        run: npm run verificar
